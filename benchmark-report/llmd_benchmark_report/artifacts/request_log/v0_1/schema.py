@@ -44,6 +44,8 @@ class RequestRecord(BaseModel):
     stage: int | None = None
     session: str | None = None
     turn: int | None = None
+    labels: dict[str, str] | None = None
+    """Labels the load generator put on the request, e.g. tenant or priority."""
     scheduled: AwareDatetime | None = None
     """When the load generator meant to send it. None when nothing schedules sends."""
     sent: AwareDatetime

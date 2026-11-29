@@ -53,3 +53,29 @@ def test_round_trip(tmp_path: Path) -> None:
 def test_a_naive_time_is_refused() -> None:
     with pytest.raises(ValidationError, match="timezone"):
         RequestRecord(id="r0", sent=datetime.datetime(2026, 11, 17, 10, 0))
+
+
+# A request labelled tenant=a and priority=high keeps both labels through a write
+# and a read. A request with no labels reads back with None and writes no labels key.
+def test_labels_round_trip(tmp_path: Path) -> None:
+    labelled = RequestRecord(
+        id="r0", sent=T0, labels={"tenant": "a", "priority": "high"}
+    )
+    plain = RequestRecord(id="r1", sent=T0)
+    path = tmp_path / "requests.jsonl.gz"
+    with RequestLogV01.open(LocalFileSink(path), Run(uid="r1")) as writer:
+        writer.write(labelled)
+        writer.write(plain)
+    log, complete = RequestLogV01.read(path.read_bytes())
+    assert complete
+    assert [r.labels for r in log.requests] == [
+        {"tenant": "a", "priority": "high"},
+        None,
+    ]
+    assert "labels" not in RequestLogV01.encoder().encode(plain)[0]
+
+
+# A label value that is not a string, here the number 1, is refused.
+def test_a_label_value_that_is_not_a_string_is_refused() -> None:
+    with pytest.raises(ValidationError, match="labels.tier"):
+        RequestRecord.model_validate({"id": "r0", "sent": T0, "labels": {"tier": 1}})
