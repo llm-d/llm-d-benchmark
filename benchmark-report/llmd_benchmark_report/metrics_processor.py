@@ -809,6 +809,116 @@ def _build_replica_time_series(
     return available
 
 
+def _build_gpu_hours(
+    metrics_dir: str,
+    window: tuple[Any, Any] | None = None,
+) -> dict[str, Any]:
+    """Integrate allocated and ready GPUs over the stage window.
+
+    The collector samples every pod's accelerator count into
+    ``gpu_allocation_timeseries.json``; the report otherwise keeps no record of
+    how much GPU time a stage consumed. Each sample's counts are held until the
+    next sample (zero-order hold), so a step signal integrates exactly without
+    interpolation.
+
+    ``allocated_gpu_hours`` counts every GPU on a scheduled pod -- the moment
+    the scheduler binds the pod is when the accelerator is reserved and billed,
+    which is before Ready while the weights load. ``ready_gpu_hours`` counts only
+    pods already serving. The difference is the cold-start overhead, and
+    ``coverage_fraction`` says how much of the window the samples actually
+    observe, so a collector that stopped early cannot pass as a cheap run.
+
+    Returns an empty dict when there is nothing to integrate.
+    """
+    from datetime import datetime, timezone
+
+    snapshots = _load_json(
+        os.path.join(metrics_dir, "processed", "gpu_allocation_timeseries.json")
+    ).get("snapshots", [])
+
+    samples: list[tuple[Any, float, float]] = []
+    errors = 0
+    for snapshot in snapshots:
+        if snapshot.get("collection_error"):
+            # A failed lookup is a gap, not zero GPUs.
+            errors += 1
+            continue
+        try:
+            ts = datetime.fromisoformat(
+                str(snapshot.get("timestamp", "")).replace("Z", "+00:00")
+            )
+        except ValueError:
+            continue
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        samples.append(
+            (
+                ts,
+                float(snapshot.get("scheduled_gpus") or 0),
+                float(snapshot.get("ready_gpus") or 0),
+            )
+        )
+    if not samples:
+        return {}
+
+    samples.sort(key=lambda item: item[0])
+    if window:
+        start, end = (
+            t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t for t in window
+        )
+    else:
+        start, end = samples[0][0], samples[-1][0]
+    if end < start:
+        return {}
+
+    window_seconds = (end - start).total_seconds()
+    allocated_seconds = ready_seconds = covered_seconds = 0.0
+    peak_allocated = peak_ready = 0.0
+    for index, (ts, allocated, ready) in enumerate(samples):
+        if ts > end:
+            break
+        next_ts = samples[index + 1][0] if index + 1 < len(samples) else end
+        low = max(ts, start)
+        high = min(next_ts, end)
+        if high <= low:
+            continue
+        duration = (high - low).total_seconds()
+        allocated_seconds += allocated * duration
+        ready_seconds += ready * duration
+        covered_seconds += duration
+        peak_allocated = max(peak_allocated, allocated)
+        peak_ready = max(peak_ready, ready)
+
+    if covered_seconds <= 0:
+        return {}
+
+    allocated_hours = allocated_seconds / 3600.0
+    ready_hours = ready_seconds / 3600.0
+    cold_start_hours = max(allocated_hours - ready_hours, 0.0)
+    result = {
+        "units": "gpu-hours",
+        "window_start": start.isoformat(),
+        "window_end": end.isoformat(),
+        "window_seconds": round(window_seconds, 3),
+        "samples": sum(1 for ts, _, _ in samples if start <= ts < end),
+        "collection_errors": errors,
+        "coverage_fraction": round(
+            covered_seconds / window_seconds if window_seconds > 0 else 0.0, 4
+        ),
+        "allocated_gpu_hours": round(allocated_hours, 4),
+        "ready_gpu_hours": round(ready_hours, 4),
+        "cold_start_gpu_hours": round(cold_start_hours, 4),
+        "overhead_gpu_fraction": (
+            round(cold_start_hours / allocated_hours, 4) if allocated_hours > 0 else 0.0
+        ),
+        "peak_allocated_gpus": round(peak_allocated, 3),
+        "mean_allocated_gpus": round(allocated_seconds / covered_seconds, 3),
+        "peak_ready_gpus": round(peak_ready, 3),
+        "mean_ready_gpus": round(ready_seconds / covered_seconds, 3),
+    }
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Build observability entries
 # ---------------------------------------------------------------------------
@@ -1050,5 +1160,11 @@ def add_metrics_to_benchmark_report(
     )
     if startup_times.get("pods"):
         obs["pod_startup_times"] = startup_times
+
+    # GPU-hours come from the Kubernetes API too. Embedded in every stage report
+    # so each arm has the same denominator for goodput per GPU-hour.
+    gpu_hours = _build_gpu_hours(metrics_dir, time_series_window)
+    if gpu_hours:
+        obs["gpu_hours"] = gpu_hours
 
     return br_dict
