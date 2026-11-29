@@ -19,6 +19,7 @@ METRICS_CURL_TIMEOUT="${METRICS_CURL_TIMEOUT:-30}"  # max-time for curl in secon
 EPP_METRICS_PORT="${LLMDBENCH_EPP_METRICS_PORT:-9090}"  # EPP Prometheus metrics port
 EPP_METRICS_SECRET="${LLMDBENCH_EPP_METRICS_SECRET:-inference-gateway-sa-metrics-reader-secret}"  # pragma: allowlist secret
 _EPP_AUTH_HEADER=""  # cached bearer token header for EPP scrapes
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Function to initialize metrics directory
 init_metrics_dir() {
@@ -583,6 +584,56 @@ collect_metrics_snapshot() {
     wait
 }
 
+# Record per-pod GPU allocation for GPU-hour accounting.
+#
+# GPUs are requested either as extended resources (nvidia.com/gpu and friends)
+# or, on clusters that use Dynamic Resource Allocation, through a ResourceClaim
+# whose device count never appears in it. Counting only container requests
+# reports zero GPU-hours on DRA clusters, so both are read here.
+collect_gpu_allocation() {
+    local namespace="${LLMDBENCH_VLLM_COMMON_NAMESPACE:-default}"
+    local kubectl_cmd="${KUBECTL_CMD:-kubectl}"
+    local model_filter="${LLMDBENCH_HARNESS_STACK_NAME:-}"
+    local output_file="$METRICS_DIR/processed/gpu_allocation_timeseries.json"
+    local startup_file="$METRICS_DIR/processed/pod_startup_times.json"
+    local debug_log="$METRICS_DIR/raw/collection_debug.log"
+    local pods_raw="$METRICS_DIR/raw/pods_for_gpu_allocation.json"
+    local claims_raw="$METRICS_DIR/raw/resourceclaims.json"
+
+    mkdir -p "$METRICS_DIR/processed" "$METRICS_DIR/raw"
+
+    # A failed call must not read as "no GPUs allocated": keep the error with the
+    # sample so the gap is visible instead of silently dropping GPU-hours.
+    local pods_json collect_error=""
+    if ! pods_json=$($kubectl_cmd --namespace "$namespace" get pods -o json 2>>"$debug_log"); then
+        pods_json='{"items":[]}'
+        collect_error="kubectl get pods failed (see raw/collection_debug.log)"
+    fi
+    printf '%s' "$pods_json" > "$pods_raw"
+
+    # ResourceClaims only exist on clusters with DRA. A missing API or RBAC is not
+    # a collection failure: pods using extended resources still count below.
+    if ! $kubectl_cmd --namespace "$namespace" get resourceclaims -o json \
+        > "$claims_raw" 2>>"$debug_log"; then
+        echo '{"items":[]}' > "$claims_raw"
+    fi
+
+    local output
+    if ! output=$(python3 "$SCRIPT_DIR/gpu_accounting.py" snapshot \
+        --pods "$pods_raw" \
+        --claims "$claims_raw" \
+        --out "$output_file" \
+        --startup "$startup_file" \
+        --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        --default-gpus "${LLMDBENCH_GPUS_PER_POD:-0}" \
+        --model-filter "$model_filter" \
+        --collection-error "$collect_error" 2>>"$debug_log"); then
+        echo "Warning: GPU allocation snapshot failed (see $debug_log)" >&2
+        return 0
+    fi
+    echo "$output"
+}
+
 # ---------------------------------------------------------------------------
 # Collection lifecycle
 # ---------------------------------------------------------------------------
@@ -604,6 +655,7 @@ start_continuous_collection() {
         collect_replica_status
         collect_autoscaler_state
         collect_pod_startup_times
+        collect_gpu_allocation
 
         # Collect Prometheus metrics from all pods
         collect_metrics_snapshot
@@ -641,7 +693,6 @@ stop_continuous_collection() {
 # Parse and aggregate collected logs
 process_collected_metrics() {
     echo "Processing collected logs..."
-    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     METRICS_DIR="$METRICS_DIR" python3 "${SCRIPT_DIR}/process_metrics.py"
 }
 
@@ -659,6 +710,7 @@ case "${1:-}" in
         collect_replica_status
         collect_autoscaler_state
         collect_pod_startup_times
+        collect_gpu_allocation
         ;;
     process)
         process_collected_metrics
