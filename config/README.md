@@ -1511,7 +1511,8 @@ Renders one or more `ScaledObject` resources from a user-defined list. Works on 
 **Standup wiring:**
 - `step_03` (workload monitoring) applies the `TriggerAuthentication` once per namespace (bearer-secret mode only), then the `ScaledObjects` template.
 - `step_09` (deploy modelservice) re-applies the `ScaledObjects` template per stack (idempotent).
-- Neither step is gated on `is_openshift`.
+- `step_05` (kustomize deploy) applies them for kustomize stacks, after the guide is deployed and its autoscaling commands have run: `step_03` is skipped for kustomize-only stacks unless `--full-infra`, and `step_05` removes leftover ScaledObjects before deploying.
+- None of these steps is gated on `is_openshift`.
 
 #### `keda.prometheus` — shared Prometheus connection
 
@@ -2123,10 +2124,10 @@ kustomize:
   gaieVersion: ""                    # GAIE CRD bundle version (auto-detected from README if empty)
   routerChartVersion: ""             # llm-d-router chart version (auto-detected from README; defaults to v0)
   acceleratorBackend: "gpu/vllm"     # Modelserver backend path
-  monitoring: false                  # Apply monitoring kustomize overlay
+  monitoring: false                  # Apply the monitoring kustomize overlay and the guide README's monitoring commands
   overlayPath: ""                    # Path to additional kustomize overlay directory
-  extraHelmValues: []                # Extra -f args for helm install
-  extraHelmSets: {}                  # Extra --set args for helm install
+  extraHelmValues: []                # Extra -f args for helm install/upgrade; ${VAR} and guides/... resolve as in the README's commands (e.g. ${REPO_ROOT}/guides/<guide>/router/x.values.yaml)
+  extraHelmSets: {}                  # Extra --set args for helm install/upgrade; values resolve the same way
   guideVariableOverrides: {}         # Override/fill the guide README's ${VAR} values
   deployTimeout: 900                 # Seconds to wait for pods
   patches: []                        # Inline strategic merge patches (see below)

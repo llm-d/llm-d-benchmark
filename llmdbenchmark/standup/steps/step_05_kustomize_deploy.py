@@ -22,6 +22,7 @@ from llmdbenchmark.kustomize.variable_resolver import (
     GuideVariableResolver,
 )
 from llmdbenchmark.standup import keda_saturation as keda_sat_mod
+from llmdbenchmark.standup.lib import keda as keda_mod
 from llmdbenchmark.standup.wva import _find_yaml, _has_yaml_content
 from llmdbenchmark.utilities.standup_parameters import (
     write as write_standup_parameters,
@@ -217,6 +218,13 @@ class KustomizeDeployStep(Step):
             parsed.get_commands(CommandPhase.ROUTER, DeployMode.STANDALONE),
             accel_backend,
         )
+        # The extra args join an already-resolved command, so they get the
+        # same resolution: ${VAR} placeholders (e.g. ${REPO_ROOT}) and
+        # relative guides/... paths, which then point into the llm-d repo.
+        extra_helm_values = [resolver.resolve(str(vf)) for vf in extra_helm_values]
+        extra_helm_sets = {
+            k: resolver.resolve(str(v)) for k, v in extra_helm_sets.items()
+        }
         for gc in router_cmds:
             resolved = resolver.resolve(gc.raw)
             resolved = self._inject_extra_helm_args(
@@ -304,6 +312,26 @@ class KustomizeDeployStep(Step):
                 context.logger.log_warning(
                     f"Monitoring apply failed (non-fatal): {result.stderr}"
                 )
+            # The guide's own monitoring commands (e.g. a PodMonitor for a
+            # component the shared recipe does not cover). Non-fatal, as above.
+            for gc in parsed.get_commands(CommandPhase.MONITORING):
+                if not gc.applies(resolver.variables):
+                    context.logger.log_info(
+                        f"Skipping monitoring step (only when {gc.describe_when()}): "
+                        f"{gc.raw[:80]}"
+                    )
+                    continue
+                result = self._run_resolved(
+                    cmd,
+                    resolver.resolve(gc.raw),
+                    check=False,
+                    context=context,
+                    phase="monitoring",
+                )
+                if not result.success:
+                    context.logger.log_warning(
+                        f"Monitoring step failed (non-fatal): {result.stderr}"
+                    )
 
         # --- 5. Wait ---
         context.logger.log_info(f"Waiting for pods (timeout={deploy_timeout}s)...")
@@ -321,6 +349,31 @@ class KustomizeDeployStep(Step):
                 "Pod readiness timeout",
                 context=context,
             )
+
+        # --- 5a. Coordinator (the router's HTTP front door) ---
+        # After the wait: the Coordinator calls back into the router and the
+        # model servers, so they must be Ready first.
+        for gc in parsed.get_commands(CommandPhase.COORDINATOR):
+            if not gc.applies(resolver.variables):
+                context.logger.log_info(
+                    f"Skipping coordinator step (only when {gc.describe_when()}): "
+                    f"{gc.raw[:80]}"
+                )
+                continue
+            result = self._run_resolved(
+                cmd,
+                resolver.resolve(gc.raw),
+                check=False,
+                context=context,
+                phase="coordinator",
+            )
+            if not result.success:
+                return self._fail(
+                    [f"Coordinator step failed: {result.stderr}"],
+                    stack_path,
+                    "Coordinator deployment failed",
+                    context=context,
+                )
 
         # --- 5b. Autoscaling (e.g. a KEDA ScaledObject) ---
         # After the wait: pods must be Ready before the autoscaler takes over.
@@ -340,6 +393,37 @@ class KustomizeDeployStep(Step):
                     [f"Autoscaling step failed: {result.stderr}"],
                     stack_path,
                     "Autoscaling deployment failed",
+                    context=context,
+                )
+
+        # --- 5c. Generic KEDA ScaledObjects (keda.scaledObjects) ---
+        # Applied here rather than in step 3: step 3 is skipped for kustomize
+        # stacks without --full-infra, and step 1c above removes every
+        # ScaledObject in the namespace, so ones applied earlier would not
+        # survive. Their scale targets also only exist after the guide deploy.
+        if plan_config.get("keda", {}).get("scaledObjects"):
+            keda_sat_mod.verify_keda_installed(cmd, context)
+            prom_ca_cert = None
+            if (
+                plan_config.get("keda", {}).get("prometheus", {}).get("authMode")
+                == "bearer-secret"
+            ):
+                prom_ca_cert = keda_sat_mod.extract_prometheus_ca_cert(
+                    cmd, context.logger
+                )
+            keda_mod.install_keda_for_namespace(
+                cmd=cmd,
+                context=context,
+                stack_path=stack_path,
+                namespace=namespace,
+                errors=errors,
+                prom_ca_cert=prom_ca_cert,
+            )
+            if errors:
+                return self._fail(
+                    errors,
+                    stack_path,
+                    "Generic KEDA autoscaling setup failed",
                     context=context,
                 )
 
