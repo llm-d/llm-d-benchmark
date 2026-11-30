@@ -1554,6 +1554,28 @@
       "title": "PodStartupTimes",
       "type": "object"
     },
+    "Producer": {
+      "additionalProperties": false,
+      "description": "Tool that wrote the artifact.",
+      "properties": {
+        "name": {
+          "description": "Tool name, e.g. llm-d-benchmark.",
+          "title": "Name",
+          "type": "string"
+        },
+        "version": {
+          "description": "Tool version.",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "title": "Producer",
+      "type": "object"
+    },
     "ReplicaHealth": {
       "additionalProperties": false,
       "description": "Health information for a specific replica.",
@@ -2037,7 +2059,7 @@
       "description": "Benchmark run details.",
       "properties": {
         "uid": {
-          "description": "Unique ID for this specific benchmark report.",
+          "description": "Unique ID for this specific artifact.",
           "title": "Uid",
           "type": "string"
         },
@@ -2051,7 +2073,7 @@
             }
           ],
           "default": null,
-          "description": "Experiment ID, common across benchmark reports from a particular experiment.",
+          "description": "Experiment ID, common across artifacts from a particular experiment.",
           "title": "Eid"
         },
         "cid": {
@@ -3454,6 +3476,210 @@
           ],
           "default": null,
           "description": "Endpoints the router considers ready over time."
+        },
+        "request_success": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Cumulative requests the engine finished, summed over every finish reason. Requests the client cancels are not counted."
+        },
+        "epp_inflight_requests": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Router's in-flight requests, summed over its series (endpoints, producers, flows), as a sum() trigger reads them. With P/D disaggregation a request is counted on both its prefill and its decode endpoint."
+        },
+        "epp_inflight_tokens": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Router's in-flight tokens (uncached prompt, optionally plus estimated output), summed over its series. With P/D disaggregation both stages' endpoints are included."
+        },
+        "epp_request_running": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Requests the router has dispatched whose response stream has not ended."
+        },
+        "epp_flow_control_queue_size": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Requests held in the router's flow-control queue."
+        },
+        "epp_flow_control_pool_saturation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Router's pool saturation, the highest of its per-stage series. 1.0 is the gating set point; above it the pool is oversubscribed."
+        },
+        "epp_requests": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Cumulative requests the router admitted and scheduled to an endpoint."
+        },
+        "epp_request_errors": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Cumulative router request errors, summed over error codes. Includes model-server errors (also counted in epp_requests) and requests rejected before scheduling (not counted there)."
+        },
+        "desired_replicas": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Replicas the controller asks for (spec.replicas) over time."
+        },
+        "ready_replicas": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Ready replicas of the controller over time."
+        },
+        "requests_sent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Requests the load generator sent per bin (binned by send time)."
+        },
+        "requests_errored": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Of the requests sent in the bin, those that failed."
+        },
+        "requests_errored_at_end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Failed requests binned by when they ended (aligns error bursts with their cause, e.g. a scale-down)."
+        },
+        "offered_request_rate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Requests sent per second in the bin: the offered rate for open-loop load, the achieved send rate for closed-loop."
+        },
+        "offered_input_token_rate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Prompt tokens sent per second in the bin; a failed request, which inference-perf records with no prompt tokens, counts at the run's mean."
+        },
+        "offered_output_budget_rate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Output tokens requested (max_tokens) per second in the bin: work asked for, not generated."
+        },
+        "slo_attainment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Share of the bin's requests that met every declared SLO constraint and did not fail. Only with declared constraints; no point for a bin with no requests."
         }
       },
       "title": "TimeSeriesResourceMetrics",
@@ -3625,8 +3851,38 @@
     }
   },
   "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "version": {
+            "not": {
+              "enum": [
+                "0.2",
+                "0.2.1"
+              ]
+            }
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "then": {
+        "required": [
+          "kind"
+        ]
+      }
+    }
+  ],
   "description": "Base class for a benchmark report.",
   "properties": {
+    "kind": {
+      "const": "benchmark-report",
+      "description": "Artifact kind. Reports at 0.2 and 0.2.1 may omit it.",
+      "title": "Kind",
+      "type": "string"
+    },
     "version": {
       "default": "0.2.1",
       "description": "Version of the schema.",
@@ -3635,6 +3891,34 @@
     },
     "run": {
       "$ref": "#/$defs/Run"
+    },
+    "producer": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Producer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Tool and version that wrote the artifact."
+    },
+    "derived_from": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "``run.uid`` of each artifact this one was built from.",
+      "title": "Derived From"
     },
     "scenario": {
       "anyOf": [
@@ -3657,6 +3941,6 @@
     "run",
     "results"
   ],
-  "title": "Benchmark Report v0.2.1",
+  "title": "Benchmark Report v0.2.x",
   "type": "object"
 }

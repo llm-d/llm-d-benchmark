@@ -175,18 +175,46 @@ Scraped from EPP pods (default port 9090, bearer token auth):
 - **`llm_d_inference_scheduler_pd_decision_total`** - P/D routing decisions (count)
 - **`llm_d_inference_scheduler_disagg_decision_total`** - Disaggregation decisions (count)
 
+#### Autoscaling Signals
+The router metrics the KEDA autoscaling paths scale on. Each is exported as several series (the in-flight gauges one per endpoint, pool saturation one per stage, the others one per model and flow, errors also per error code), so the report folds the series of each scrape into one value with the scaling queries' aggregation: the sum, or for pool saturation the highest stage.
+- **`llm_d_epp_inflight_requests`** - In-flight requests, summed over endpoints (count)
+- **`llm_d_epp_inflight_tokens`** - In-flight uncached prompt tokens (plus estimated output tokens when the producer sets `addEstimatedOutputTokens`, off by default), summed over endpoints (tokens)
+- **`llm_d_epp_request_running`** - Dispatched requests whose response stream has not ended (count)
+- **`llm_d_epp_flow_control_queue_size`** - Requests held in the flow-control queue (count; flow control only)
+- **`llm_d_epp_flow_control_pool_saturation`** - Pool saturation, highest stage; 1.0 is the router's gating set point and higher values mean oversubscription (ratio; flow control only)
+- **`llm_d_epp_request_total`** / **`llm_d_epp_request_error_total`** - Cumulative scheduled requests and request errors over every error code (count). Model-server errors are counted in both; requests rejected before scheduling only as errors. A pending-aware arrivals query that keeps only the shed codes (`ResourceExhausted`, `ServiceUnavailable`) cannot be rebuilt from the summed errors
+
+The engine's **`vllm:request_success_total`** (finished requests, summed over every finish reason; requests the client cancels are not counted, aborts the engine starts itself are) is collected alongside them.
+
+The sums are what a `sum()` trigger reads, including its faults. On llm-d-router `v1.0.0`, removing an endpoint deletes its series, and requests still in flight on it are released later onto a re-created series: `llm_d_epp_inflight_requests` goes negative by the requests in flight at removal and, with the default config, `llm_d_epp_inflight_tokens` by those that had not received their first token. The in-flight sums then read low after a scale-in (fixed on the router's `main`). With P/D disaggregation the router charges each request to both its prefill and its decode endpoint, so the in-flight sums count both stages; a prefill-only trigger reads a subset.
+
+These are embedded in the report as `epp_inflight_requests`, `epp_inflight_tokens`, `epp_request_running`, `epp_flow_control_queue_size`, `epp_flow_control_pool_saturation`, `epp_requests`, `epp_request_errors` and `request_success` under `results.observability.components[].time_series`, so llm-d-prism plots them with the engine metrics. `results.observability.time_series_interval` (scope and datapoint counts) describes the Prometheus scrapes only, not the replica series below.
+
 ### Infrastructure Metrics (Kubernetes API)
 
-Collected as one-time snapshots at the start of metrics collection:
+Polled on every collection interval, alongside the Prometheus scrapes:
 
-#### Replica Status (`replica_status.json`)
-Per Deployment/StatefulSet with `llm-d.ai/inferenceServing=true` pod template label:
+#### Replica Status (`replica_status.json`, `replica_status_timeseries.json`)
+Per Deployment/StatefulSet whose pod template is labelled `llm-d.ai/inferenceServing=true`, plus the KEDA dry-run shadow (`llm-d.ai/autoscaling-dry-run=true`, role `<role>-dryrun`) and FMA requesters (`llm-d.ai/role=requester`). `replica_status.json` holds the latest snapshot and `replica_status_timeseries.json` every snapshot. The report embeds `desired_replicas` and `ready_replicas` over time as one `results.observability.components[]` entry per controller (`decode-engine`, `prefill-engine`, `FMA requester`, ...), keeping only the samples around each change and not downsampling them, so every step is kept however long the run. The dry-run shadow (`<engine> (autoscaling dry-run)`) carries only `desired_replicas`, what the autoscaler would have asked for; it runs no pods:
 - **`desired_replicas`** - `spec.replicas`
 - **`ready_replicas`** - `status.readyReplicas`
 - **`available_replicas`** - `status.availableReplicas`
 - **`updated_replicas`** - `status.updatedReplicas`
 - **`model`** - From `llm-d.ai/model` label
 - **`role`** - From `llm-d.ai/role` label (decode/prefill/both)
+
+#### Offered Load and SLO Attainment (`per_request_lifecycle_metrics.json`)
+For inference-perf runs, the in-pod analyzer reads the load generator's per-request records (streamed, so the file's prompt and response bodies do not have to fit in memory) and embeds one `Load generator (inference-perf)` component per stage report, binned by the time each request was sent (`monitoring.loadBinSeconds`, 30 s by default). Bins with no sends carry 0, so a gap in the load is not drawn over:
+- **`requests_sent`** / **`requests_errored`** - requests sent in the bin, and those that failed (count). `requests_sent` is the series llm-d-prism can draw on the same axis as `desired_replicas` / `ready_replicas`; the rates below have their own units
+- **`requests_errored_at_end`** - failed requests binned by when they ended (count). A pod removed by a scale-down ends its in-flight requests together, so the burst lines up with the replica decrease, while `requests_errored` and `slo_attainment` show it up to one request latency earlier, when those requests were sent
+- **`offered_request_rate`** - requests sent per second (queries/s). For open-loop load (`poisson`, `constant`, `trace_replay`) this is the offered rate; for closed-loop load (`concurrent`, `trace_session_replay`) it is the achieved send rate, which falls when the pool slows down. `results.observability.load_generator.loop` says which, and `schedule_delay_seconds` (per stage, from inference-perf's stage summaries) shows whether open-loop sends kept to the schedule
+- **`offered_input_token_rate`** - prompt tokens sent per second (tokens/s). inference-perf records no prompt tokens for a failed request, so failures count at the run's mean prompt length (`failed_requests_with_estimated_input_tokens`)
+- **`offered_output_budget_rate`** - output tokens requested (`max_tokens`) per second: work asked for, not generated (tokens/s). Profiles that drop the request body (`per_request_fields.request: false`) have no budget; with `ignore_eos` the generated count is used instead (`output_budget_from_generated_tokens`), otherwise the series is left out
+- **`slo_attainment`** - share of the bin's requests that met every constraint in the run's `report.goodput.constraints` and did not fail (fraction). Only when constraints are declared; no point for a bin with no sends
+
+inference-perf timestamps are `perf_counter()` values, so each run is placed in UTC from the stage start and end epochs in `inference-perf.partial.stage_<n>.yaml`. Rate-mode stages schedule from 1 s after their start and end after their last completion; session-replay stages send from their start and stamp their end before the teardown that ends in-flight requests, so their last send bounds the placement instead. `clock_uncertainty_seconds` records how tightly the run was placed (tens of milliseconds when the partial reports' request counts add up); a run that cannot be placed gets no series, `load_generator.unavailable` with the reason, and a warning in the analyzer log.
+
+Not counted: requests that never produced a record (session-replay events cancelled at teardown, `client_side_warmup` requests). The series is embedded with the other time series, so only when metrics collection ran (`--monitoring` / `metricsScrapeEnabled`) and `embedTimeSeries` is on. With `loadParallelism` N, each result set (`_1` to `_N`) carries its own harness pod's share of the load next to the whole pool's replica counts: add them up to get the offered load.
 
 #### Pod Startup Times (`pod_startup_times.json`)
 Per Running vLLM pod:

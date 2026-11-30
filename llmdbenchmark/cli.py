@@ -742,7 +742,8 @@ def _do_standup(args, logger, render_plan_errors):
             "workload PVC, or data-access pod will be created. Model "
             "weights are fetched at runtime by the serving pods. Pair "
             "with 'run --no-pvc' -- a plain 'run' would create the "
-            "workload PVC on demand.",
+            "workload PVC on demand. An explicit --set of "
+            "vllmCommon.cacheMountPath still creates the workload PVC.",
             emoji="\U0001f4e6",
         )
 
@@ -2544,7 +2545,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--non-admin",
         "-i",
         action="store_true",
-        help="Run as non-cluster-level admin user.",
+        help="Run as non-cluster-level admin user (skips admin-only steps and "
+        "disables router Prometheus auth, which needs cluster-scoped RBAC).",
     )
     parser.add_argument(
         "--run-description",
@@ -2601,7 +2603,8 @@ def build_parser() -> argparse.ArgumentParser:
         "-i",
         action="store_true",
         default=argparse.SUPPRESS,
-        help="Run as non-cluster-level admin user.",
+        help="Run as non-cluster-level admin user (skips admin-only steps and "
+        "disables router Prometheus auth, which needs cluster-scoped RBAC).",
     )
     benchmark_parser.add_argument(
         "--dry-run",
@@ -2972,7 +2975,21 @@ def _no_pvc_standup_overrides(args) -> dict:
     return {
         "modelservice": {"uriProtocol": "hf"},
         "standalone": {"mountModelVolume": False},
+        "vllmCommon": {"cacheMountPath": ""},
     }
+
+
+def _non_admin_overrides(args) -> dict:
+    """Synthetic global overrides for ``--non-admin``.
+
+    Router Prometheus auth needs cluster-scoped RBAC that a namespace-level
+    user cannot create, so disable it. Applies to every command that renders
+    plans (standup, run, experiment, update). An explicit user --set of the
+    same path wins (merge-order contract at the call site).
+    """
+    if not getattr(args, "non_admin", False):
+        return {}
+    return {"router": {"monitoring": {"prometheus": {"auth": {"enabled": False}}}}}
 
 
 def _build_setup_overrides_by_stack(args, logger) -> dict[str, dict]:
@@ -3022,14 +3039,28 @@ def _build_setup_overrides_by_stack(args, logger) -> dict[str, dict]:
     no_pvc_overrides = _no_pvc_standup_overrides(args)
     if no_pvc_overrides:
         logger.log_warning(
-            "--no-pvc: forcing modelservice.uriProtocol=hf and "
-            "standalone.mountModelVolume=false -- serving pods fetch model "
+            "--no-pvc: forcing modelservice.uriProtocol=hf, "
+            "standalone.mountModelVolume=false and "
+            "vllmCommon.cacheMountPath='' -- serving pods fetch model "
             "weights from HuggingFace at startup (slower cold starts; "
             "results are comparable only to other hf-loading runs). An "
             "explicit --set of the same key overrides this."
         )
         by_selector[GLOBAL_SELECTOR] = _deep_merge_dicts(
             no_pvc_overrides,
+            by_selector.get(GLOBAL_SELECTOR, {}),
+        )
+
+    # --non-admin: router Prometheus auth needs cluster-scoped RBAC.
+    # Synthetic global override, same precedence contract (explicit --set wins).
+    non_admin_overrides = _non_admin_overrides(args)
+    if non_admin_overrides:
+        logger.log_info(
+            "--non-admin: setting router.monitoring.prometheus.auth.enabled=false. "
+            "An explicit --set of the same key overrides this."
+        )
+        by_selector[GLOBAL_SELECTOR] = _deep_merge_dicts(
+            non_admin_overrides,
             by_selector.get(GLOBAL_SELECTOR, {}),
         )
 

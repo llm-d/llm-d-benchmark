@@ -275,6 +275,10 @@ model:
   blockSize: *block_size
   gpuMemoryUtilization: *gpu_memory_util
   cacheBase: *model_cache_base
+  # HuggingFace revision (commit SHA, tag or branch) that the step 04 download
+  # Job / hostPath DaemonSet passes to `hf download --revision`. Unset fetches
+  # the repo's default branch. Pin a commit SHA for reproducible weights.
+  # revision: <commit-sha>
 
 # ============================================================================
 # MODEL ARTIFACTS CONFIGURATION
@@ -537,6 +541,9 @@ monitoring:
   # Only metrics in the _EMBED_TIME_SERIES allow-list (metrics_processor.py) qualify.
   embedTimeSeries: true
   timeSeriesMaxPoints: 256
+  # Bin width (s) of the load generator's offered-load and SLO-attainment series,
+  # binned by request send time (inference-perf runs).
+  loadBinSeconds: 30
   # Prometheus time-series metrics kept for processing and for benchmark-report
   # observability entries. Add new metrics here without changing the analysis code.
   timeSeriesMetrics:
@@ -572,6 +579,11 @@ monitoring:
     - llm_d_epp_flow_control_pool_saturation
     - llm_d_epp_flow_control_queue_size
     - llm_d_epp_request_running
+    - llm_d_epp_inflight_requests
+    - llm_d_epp_inflight_tokens
+    - llm_d_epp_request_total
+    - llm_d_epp_request_error_total
+    - vllm:request_success_total
 
 # ============================================================================
 # ACCELERATOR CONFIGURATION
@@ -898,6 +910,11 @@ vllmCommon:
   # by the non-root UID assigned by restricted-v2 SCC.
   containerHome: *container_home
   hfHome: *hf_home
+
+  # Keep the compile caches on the workload PVC, so a restarted pod does not
+  # compile again. Needs a ReadWriteMany PVC. "" keeps them in the container.
+  # See docs/developer-guide.md for the limits.
+  cacheMountPath: "/compile-cache"
 
   # Ephemeral storage resource for pod limits/requests (optional)
   # Only added to pod specs when ephemeralStorage value is non-empty.
@@ -1584,10 +1601,8 @@ fma:
 
   chart:
     # FMA release tag (drives install-fma.sh --release and the image tags
-    # below). v0.7.1 ships the LauncherConfig inferencePorts pool (PR #790)
-    # and makes InferenceServerConfig's modelServerConfig.port optional
-    # (PR #798).
-    version: 0.7.1
+    # below). v0.8.0's controller assigns ports from the LauncherConfig pool.
+    version: 0.8.0
 
   image:
     repository: ghcr.io/llm-d-incubation/llm-d-fast-model-actuation
@@ -1595,10 +1610,15 @@ fma:
   requester:
     image:
       repository: ghcr.io/llm-d-incubation/llm-d-fast-model-actuation/requester
-      tag: v0.7.1
+      tag: v0.8.0
       pullPolicy: IfNotPresent
     probePort: 8080
     spiPort: 8081
+    # Requester TCP proxy: forwards to the pool-assigned vLLM port; the
+    # EPP's targetPort in proxy mode. 8000 = vllmCommon.inferencePort, so
+    # the metrics/reset tooling and the guides
+    # ([llm-d#3019](https://github.com/llm-d/llm-d/pull/3019)) match it.
+    proxyPort: 8000
     readinessProbeInitialDelay: 5
     readinessProbePeriod: 10
     limitsGPU: 1
@@ -1607,12 +1627,10 @@ fma:
 
   launcher:
     maxInstances: 4
-    # Port pool for inference-engine instances per launcher pod (FMA v0.7.1,
-    # upstream PR #790). Deliberately unset per upstream guidance: the
-    # dual-pods controller doesn't consume it yet (#779) and still reads the
-    # InferenceServerConfig port. When set, it must hold >= maxInstances
-    # ports, excluding 8001 (the launcher service port).
-    inferencePorts: []
+    # Port pool the controller assigns to instances (running) in each
+    # launcher pod (FMA v0.8.0). Needs >= maxInstances ports (extend both
+    # together) and must skip 8001 (launcher service port).
+    inferencePorts: [8000, 8002, 8003, 8004]
     # Opt-in: pass the download job's staged local copy
     # (<modelMountPath>/<model.path>, a complete copy by construction) as
     # the launcher's --model instead of the repo ID. The repo ID resolves
@@ -1649,7 +1667,7 @@ fma:
     enforceEager: false
     image:
       repository: ghcr.io/llm-d-incubation/llm-d-fast-model-actuation/launcher
-      tag: v0.7.1
+      tag: v0.8.0
       pullPolicy: IfNotPresent
     runtimeClassName: nvidia-legacy
     podTemplate:

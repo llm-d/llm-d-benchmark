@@ -398,7 +398,7 @@ The base configuration file containing every configurable parameter with sensibl
 | `modelservice` | Modelservice deployment settings (enabled by default) |
 | `nok8s` | No-Kubernetes deployment settings (disabled by default) -- see [nok8s](../docs/nok8s.md) |
 | `images` | Container image repositories, tags, and pull policies |
-| `vllmCommon` | Shared vLLM settings (ports, KV transfer, flags, volumes) |
+| `vllmCommon` | Shared vLLM settings (ports, KV transfer, flags, volumes, compile cache) |
 | `harness` | Benchmark harness configuration |
 | `wva` | Workload Variant Autoscaler settings |
 | `keda` | Generic KEDA ScaledObjects with configurable Prometheus auth (any cluster) |
@@ -522,6 +522,8 @@ Controls how the modelservice Helm chart locates and loads model weights. Set vi
 5. The modelservice Helm chart mounts the PVC and serves from it
 
 This is the recommended protocol for production - models are pre-cached and startup is fast.
+
+Without `model.revision`, the download fetches the HuggingFace repo's default branch, so a later standup can stage different weights, config or tokenizer files. Set `model.revision` to a commit SHA (or a tag or branch) to pin what the download Job and the hostPath download DaemonSet fetch; it is passed to `hf download --revision`. It covers the step 04 download only: pods that fetch the model from HuggingFace themselves at startup (`uriProtocol: hf`, a standalone `vllm serve <model id>`) are not pinned by it. On hostPath, a node whose copy already has the `.download-complete` marker is not downloaded again, so use a new `model.path` when changing the revision there.
 
 **`hf://` protocol:**
 
@@ -748,6 +750,17 @@ prefill:
 ```
 
 The resource name used in the rendered output is controlled by `vllmCommon.ephemeralStorageResource` (default: `ephemeral-storage`). Values placed in `resources.limits.ephemeral-storage` are **not** read by the template and will be silently ignored.
+
+### Compile Caches (`vllmCommon.cacheMountPath`)
+
+Serving pods keep the vLLM, flashinfer and triton compile caches on the workload PVC, under `<cacheMountPath>/.vllm-cache/`, so a restarted pod does not compile again:
+
+```yaml
+vllmCommon:
+  cacheMountPath: /compile-cache   # default; "" keeps the caches in the container
+```
+
+The path must be absolute. It needs a ReadWriteMany workload PVC in the namespace of the serving pods, and is turned off at plan time otherwise (and for fma, nok8s, kustomize and `standup --no-pvc`). See the [developer guide](../docs/developer-guide.md#compile-caches-on-the-workload-pvc-vllmcommoncachemountpath) for sizing, cleanup and the known failure modes.
 
 ### Network Resources (RDMA/InfiniBand)
 
@@ -1132,7 +1145,7 @@ The `shared-config` emptyDir volume and volumeMount are already configured in `d
 
 #### Routing-table settle delay
 
-When the init container configures source-based routing for multi-rail networks, it appends new entries to `/etc/iproute2/rt_tables` and waits briefly for the write to settle before populating the tables. The wait defaults to 1 second and can be tuned (or disabled) with the `LLMDBENCH_RT_TABLES_SETTLE_SECONDS` environment variable — the unit tests set it to `0` to skip the delay entirely. Unparseable values fall back to the default.
+When the init container configures source-based routing for multi-rail networks, it appends new entries to `/etc/iproute2/rt_tables` and waits briefly for the write to settle before populating the tables. The wait defaults to 1 second and can be tuned (or disabled) with the `LLMDBENCH_RT_TABLES_SETTLE_SECONDS` environment variable — the unit tests set it to `0` to skip the delay entirely. Unparsable values fall back to the default.
 
 #### Image resolution
 
@@ -1416,10 +1429,19 @@ This creates a ServiceMonitor for the EPP pod, enabling Prometheus to scrape inf
 When flow control is enabled (see [KV Transfer Configuration](#kv-transfer-configuration) for EPP config), additional metrics are emitted:
 - `inference_extension_flow_control_queue_size` -- flow control queue depth
 - `inference_extension_flow_control_pool_saturation` -- pool saturation level
-- `llm_d_epp_flow_control_pool_saturation` -- pool saturation (0.0–1.0); KEDA
+- `llm_d_epp_flow_control_pool_saturation` -- pool saturation (can exceed 1.0); KEDA
   EPP-saturation scale trigger (`saturationThreshold`)
+- `llm_d_epp_flow_control_queue_size` -- requests held in the flow-control queue
+
+With or without flow control, the router metrics the other KEDA EPP triggers
+read are collected too:
 - `llm_d_epp_request_running` -- running requests; KEDA EPP-saturation scale
   trigger (`runningRequestsThreshold`)
+- `llm_d_epp_inflight_requests` / `llm_d_epp_inflight_tokens` -- in-flight
+  requests and uncached prompt tokens (optionally plus estimated output) per
+  endpoint (summed in the report)
+- `llm_d_epp_request_total` / `llm_d_epp_request_error_total` -- scheduled
+  requests and request errors
 
 #### CLI monitoring flags (`--monitoring` / `--no-monitoring`)
 
@@ -1489,7 +1511,8 @@ Renders one or more `ScaledObject` resources from a user-defined list. Works on 
 **Standup wiring:**
 - `step_03` (workload monitoring) applies the `TriggerAuthentication` once per namespace (bearer-secret mode only), then the `ScaledObjects` template.
 - `step_09` (deploy modelservice) re-applies the `ScaledObjects` template per stack (idempotent).
-- Neither step is gated on `is_openshift`.
+- `step_05` (kustomize deploy) applies them for kustomize stacks, after the guide is deployed and its autoscaling commands have run: `step_03` is skipped for kustomize-only stacks unless `--full-infra`, and `step_05` removes leftover ScaledObjects before deploying.
+- None of these steps is gated on `is_openshift`.
 
 #### `keda.prometheus` — shared Prometheus connection
 
@@ -1523,7 +1546,20 @@ Each entry in the list produces one `ScaledObject`. The list is empty by default
 | `maxReplicas` | `10` | Maximum replica count |
 | `pollingInterval` | _(omitted)_ | Seconds between KEDA polls; omit to use KEDA's default (15 s) |
 | `triggers` | `[]` | List of KEDA trigger objects (see below) |
+| `cooldownPeriod` | _(omitted)_ | Seconds after the last active trigger before scaling to `idleReplicaCount`/0; omit to use KEDA's default (300 s) |
+| `idleReplicaCount` | _(omitted)_ | Replica count while no trigger is active; must be below `minReplicas` |
 | `behavior` | _(omitted)_ | Optional HPA behavior block rendered under `spec.advanced.horizontalPodAutoscalerConfig.behavior` |
+| `fallback.failureThreshold` | _(omitted)_ | Consecutive scaler errors before KEDA falls back; required when `fallback` is set |
+| `fallback.replicas` | _(omitted)_ | Replica count to hold while in fallback; required when `fallback` is set |
+| `fallback.behavior` | _(omitted)_ | `static`, `currentReplicas`, `currentReplicasIfHigher` or `currentReplicasIfLower` (KEDA ≥ 2.15); omit for KEDA's default (`static`) |
+| `scalingModifiers.formula` | _(omitted)_ | Expression combining triggers by their `name` into one metric, rendered under `spec.advanced.scalingModifiers` |
+| `scalingModifiers.target` | _(omitted)_ | Target for the composite metric (required by KEDA when `formula` is set) |
+| `scalingModifiers.activationTarget` | _(omitted)_ | Activation target for the composite metric |
+| `scalingModifiers.metricType` | _(omitted)_ | HPA metric type of the composite metric; KEDA defaults to `AverageValue` |
+
+Each optional field is rendered only when the scenario sets it, so an entry without it keeps KEDA's default. `behavior` and `scalingModifiers` share a single `spec.advanced` block.
+
+KEDA only applies `fallback` to triggers with `metricType: AverageValue` (the default here), and rejects a `fallback` whose triggers use `Value`. With `scalingModifiers`, the composite metric's `metricType` must also be `AverageValue`.
 
 Each entry in `triggers` is a raw KEDA trigger. For Prometheus triggers, `serverAddress` is injected automatically from `keda.prometheus`; you do not set it manually.
 
@@ -1535,6 +1571,9 @@ Each entry in `triggers` is a raw KEDA trigger. For Prometheus triggers, `server
 | `query` | _(required)_ | PromQL query string |
 | `threshold` | `"1"` | Scale-up threshold |
 | `activationThreshold` | `"0"` | Activation threshold (KEDA `activationThreshold`) |
+| `ignoreNullValues` | _(omitted)_ | `"false"` makes an empty query result a scaler error instead of `0`, so a missing series fails visibly and `fallback` can fire. Omit to keep KEDA's default (`"true"`). A YAML bool is rendered as a lowercase string |
+
+Other keys on a Prometheus trigger are ignored.
 
 #### Example
 
@@ -1561,6 +1600,37 @@ keda:
             max(inference_pool_average_kv_cache_utilization{namespace="my-ns"})
           threshold: "0.7"
           activationThreshold: "0"
+```
+
+To make a missing series a scaler error and hold a fixed replica count while Prometheus can't answer, combining two signals into one:
+
+```yaml
+keda:
+  scaledObjects:
+    - name: decode-saturation
+      minReplicas: 1
+      maxReplicas: 10
+      triggers:
+        - type: prometheus
+          name: kv
+          query: |
+            max(inference_pool_average_kv_cache_utilization{namespace="my-ns"})
+          threshold: "0.7"
+          ignoreNullValues: "false"
+        - type: prometheus
+          name: queue
+          query: |
+            sum(inference_pool_average_queue_size{namespace="my-ns"})
+          threshold: "4"
+          ignoreNullValues: "false"
+      fallback:
+        failureThreshold: 3
+        replicas: 4
+        behavior: currentReplicasIfHigher
+      scalingModifiers:
+        formula: "max(kv / 0.7, queue / 4)"
+        target: "1"
+        metricType: AverageValue
 ```
 
 For `bearer-secret` auth, first create a Secret in the deploy namespace:
@@ -1667,6 +1737,17 @@ pool that was actually running. In a dry-run, or while under-provisioned,
 per-replica load and latency are higher than they would be at the demanded size,
 so treat demand as an upper bound. Sizing needs OpenShift's Thanos Querier and
 platform kube-state-metrics, the same as the rest of this path.
+
+The peak can be set by a single 15 s sample. Each row in `autoscaling-sizing.json`
+also has `demand.p95`: the replica count demand stays at or under for at least 95%
+of the samples (nearest rank). A static pool of that size covers the sustained
+level, and a spike that lasts no more than 5% of the window does not raise it. With
+fewer than 20 samples (about 5 minutes) it equals the peak. To keep every sample,
+for example to measure how long spikes last, set
+`eppKedaSaturation.sizingDemandSeries: true` (or
+`--set eppKedaSaturation.sizingDemandSeries=true`). Each row then also has
+`demand.series`, a list of `[time, replicas]` pairs, one per sample, with `time` in
+Unix seconds.
 
 When `eppKedaSaturation.scaledObject.peakPrefillThroughput` is set (the token-aware scenarios), the
 report also gives the ideal prefill:decode ratio and pool sizes, rate-matched from the measured token
@@ -2043,10 +2124,10 @@ kustomize:
   gaieVersion: ""                    # GAIE CRD bundle version (auto-detected from README if empty)
   routerChartVersion: ""             # llm-d-router chart version (auto-detected from README; defaults to v0)
   acceleratorBackend: "gpu/vllm"     # Modelserver backend path
-  monitoring: false                  # Apply monitoring kustomize overlay
+  monitoring: false                  # Apply the monitoring kustomize overlay and the guide README's monitoring commands
   overlayPath: ""                    # Path to additional kustomize overlay directory
-  extraHelmValues: []                # Extra -f args for helm install
-  extraHelmSets: {}                  # Extra --set args for helm install
+  extraHelmValues: []                # Extra -f args for helm install/upgrade; ${VAR} and guides/... resolve as in the README's commands (e.g. ${REPO_ROOT}/guides/<guide>/router/x.values.yaml)
+  extraHelmSets: {}                  # Extra --set args for helm install/upgrade; values resolve the same way
   guideVariableOverrides: {}         # Override/fill the guide README's ${VAR} values
   deployTimeout: 900                 # Seconds to wait for pods
   patches: []                        # Inline strategic merge patches (see below)

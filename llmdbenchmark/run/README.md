@@ -129,7 +129,7 @@ llmdbenchmark --spec guides/optimized-baseline run -p <NS> -z
 | `-k FILE` | `LLMDBENCH_KUBECONFIG` | Kubeconfig path |
 | `--data-access-timeout N` | `LLMDBENCH_DATA_ACCESS_TIMEOUT` | Seconds to wait for the harness data-access pod to become Ready (default: 120). |
 | `--pvc-bind-timeout N` | `LLMDBENCH_PVC_BIND_TIMEOUT` | Seconds to wait for the workload PVC to reach the Bound phase during run step 02 (default: 240). |
-| `--data-collect MODE` | `LLMDBENCH_DATA_COLLECT` | How much result data reaches this machine: `default` (`oc cp`), `fast` (a compressed `oc exec \| tar` stream -- same files, far quicker for large trees), `results` (only the benchmark reports, `run_metadata.yaml` and `experiment-summary.yaml`) or `skip` (nothing; everything stays on the PVC). Under `results` and `skip`, `--validate-failures` reads the PVC over `exec`. `skip` refuses `--no-pvc` and `-z`, and warns that `-r` uploads nothing. Replaces the deprecated `--fast-collect` |
+| `--data-collect MODE` | `LLMDBENCH_DATA_COLLECT` | How much result data reaches this machine: `default` (`oc cp`), `fast` (a compressed `oc exec \| tar` stream -- same files, far quicker for large trees), `results` (only the benchmark reports, `run_metadata.yaml`, `experiment-summary.yaml` and `per_request_lifecycle_metrics.json`) or `skip` (nothing; everything stays on the PVC). Under `results` and `skip`, `--validate-failures` reads the PVC over `exec`. `skip` refuses `--no-pvc` and `-z`, and warns that `-r` uploads nothing. Replaces the deprecated `--fast-collect` |
 | `--no-pvc` | `LLMDBENCH_NO_PVC` | Run without the workload PVC/data-access pod; results are copied straight from the harness pods into the workspace (for clusters where users cannot provision PVCs) |
 | `--no-cleanup` | `LLMDBENCH_NO_CLEANUP` | Leave harness pods and ConfigMaps in place after the run for inspection (logs, exec, re-copy); the next run removes leftovers. Pairs well with `--no-pvc`, whose kept pods stay asleep with results still in their emptyDir |
 
@@ -141,7 +141,7 @@ Steps are registered in `steps/__init__.py` via `get_run_steps()`:
 |------|------|-------------|
 | 00 | `RunPreflightStep` | Validate cluster connectivity and output destination; note (not fail) if the harness namespace doesn't exist yet -- step 02 creates it |
 | 01 | `RunCleanupPreviousStep` | Delete leftover harness pods/configmaps from previous runs |
-| 02 | `HarnessNamespaceStep` | Prepare harness namespace: namespace, HF token secret, preprocess ConfigMap; plus workload PVC + data-access pod in PVC mode. Runs in every k8s run (including --no-pvc, which skips only the PVC/data-access portion). |
+| 02 | `HarnessNamespaceStep` | Prepare harness namespace: namespace, HF token secret, preprocess ConfigMap; plus workload PVC + data-access pod in PVC mode (standup may have created the PVC already for the vLLM compile caches). Runs in every k8s run (including --no-pvc, which skips only the PVC/data-access portion). |
 | 02b | `DeployPrismStep` | Deploy the persistent in-cluster llm-d-prism dashboard over the workload PVC (`--no-prism` skips it; also skipped with `--no-pvc`). Best-effort: failures only warn. Survives teardown except `teardown --prism` or `-d`. |
 | 03 | `DetectEndpointStep` | Auto-detect model-serving endpoint (standalone service, gateway, or `-U` override) |
 | 04 | `VerifyModelStep` | Verify model is served at endpoint via `/v1/models` |
@@ -149,7 +149,7 @@ Steps are registered in `steps/__init__.py` via `get_run_steps()`:
 | 06 | `CreateProfileConfigmapStep` | Create ConfigMaps for workload profiles and harness scripts |
 | 07 | `DeployHarnessStep` | Deploy harness pod(s), wait for completion, collect results, capture logs |
 | 08 | `WaitCompletionStep` | Wait for harness pods (used when step 07 does not inline waiting) |
-| 09 | `CollectResultsStep` | Collect results from PVC to local workspace (skipped under `--data-collect skip`) |
+| 09 | `CollectResultsStep` | Collect results from PVC to local workspace when step 07 left none locally (skipped under `--data-collect skip` and `-d`) |
 | 10 | `UploadResultsStep` | Upload results to cloud storage (GCS/S3); skipped under `--data-collect skip`, which leaves nothing local to upload |
 | 11 | `RunCleanupPostStep` | Delete harness pods and ConfigMaps |
 | 12 | `AnalyzeResultsStep` | Build any benchmark report the harness pod did not build (always on; skipped under `--data-collect skip`) |
@@ -291,7 +291,7 @@ of it the driver actually takes (env: `LLMDBENCH_DATA_COLLECT`):
 |------|-------------------------|
 | `default` | Everything, via `oc cp`. |
 | `fast` | Everything, via a compressed `oc exec \| tar` stream (zstd, or gzip where the pod has no zstd). The same files; far quicker on large trees, on the flakier exec stream (retried 5x). |
-| `results` | Only the benchmark reports, `run_metadata.yaml` and `experiment-summary.yaml` -- the `KEEP_PLAIN` set that on-PVC compression already leaves as real files, so `results_store` can still index the workspace. |
+| `results` | Only the benchmark reports, `run_metadata.yaml`, `experiment-summary.yaml` and `per_request_lifecycle_metrics.json` (large: it can reach GBs) -- the `KEEP_PLAIN` set that on-PVC compression already leaves as real files, so `results_store` can still index the workspace. |
 | `skip` | Nothing. Results stay on the PVC. |
 
 On-PVC zstd compression is unchanged in every mode, `skip` included: the set is still
