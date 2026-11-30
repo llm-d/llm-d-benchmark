@@ -962,7 +962,7 @@ The preprocess script runs before the vLLM command (separated by `;` or `&&`). P
 
 ## Context-Length-Aware Routing
 
-This section explains how to configure per-pod context-length-aware routing. This feature allows different decode (or prefill) pods to handle different context length ranges, enabling the [llm-d inference scheduler](https://github.com/llm-d/llm-d-inference-scheduler) to route requests to the most appropriate pod based on token count.
+This section explains how to configure per-pod context-length-aware routing. This feature allows different decode (or prefill) pods to handle different context length ranges, enabling the [llm-d router](https://github.com/llm-d/llm-d-router) to route requests to the most appropriate pod based on token count.
 
 ### How It Works
 
@@ -1125,7 +1125,7 @@ See the commented-out sections in the example scenarios for the exact configurat
 
 ### Reference
 
-- [llm-d inference scheduler architecture: context-length-aware](https://github.com/llm-d/llm-d-inference-scheduler/blob/main/docs/architecture.md#contextlengthaware)
+- [llm-d router: context-length-aware scorer](https://github.com/llm-d/llm-d-router/blob/main/pkg/epp/framework/plugins/scheduling/scorer/contextlengthaware/README.md)
 - [GPU example scenario](scenarios/examples/gpu.yaml) -- contains commented-out `contextLengthRanges`, `vllmVariants`, and `router.epp` configuration
 - [Spyre example scenario](scenarios/examples/spyre.yaml) -- contains commented-out `contextLengthRanges`, `vllmVariants`, and `router.epp` configuration with Spyre-specific volumes
 
