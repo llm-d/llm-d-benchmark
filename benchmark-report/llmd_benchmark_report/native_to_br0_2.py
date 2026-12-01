@@ -1078,6 +1078,52 @@ def _vllm_timestamp_to_iso(date_str: str) -> str:
     )
 
 
+_VLLM_LATENCY_METRICS = (
+    ("ttft", "time_to_first_token", Units.MS),
+    ("tpot", "time_per_output_token", Units.MS_PER_TOKEN),
+    ("itl", "inter_token_latency", Units.MS_PER_TOKEN),
+    ("e2el", "request_latency", Units.MS),
+)
+
+_VLLM_PERCENTILES = (
+    ("p0p1", "p0.1"),
+    ("p1", "p1"),
+    ("p5", "p5"),
+    ("p10", "p10"),
+    ("p25", "p25"),
+    ("p50", "median"),
+    ("p75", "p75"),
+    ("p90", "p90"),
+    ("p95", "p95"),
+    ("p99", "p99"),
+    ("p99p9", "p99.9"),
+)
+
+
+def _vllm_latency(results: dict) -> dict:
+    """Build latency statistics from a vLLM benchmark result.
+
+    vLLM only writes the metrics selected with --percentile-metrics (by default
+    ttft, tpot and itl for generative models, and only e2el for pooling
+    models), so metrics with no mean in the result are left out instead of
+    being emitted as empty statistics that fail validation.
+    """
+    latency = {}
+    for native, name, units in _VLLM_LATENCY_METRICS:
+        mean = results.get(f"mean_{native}_ms")
+        if mean is None:
+            continue
+        stats = {
+            "units": units,
+            "mean": mean,
+            "stddev": results.get(f"std_{native}_ms"),
+        }
+        for field, prefix in _VLLM_PERCENTILES:
+            stats[field] = results.get(f"{prefix}_{native}_ms")
+        latency[name] = stats
+    return latency
+
+
 def import_vllm_benchmark(results_file: str) -> BenchmarkReportV02:
     """Import data from a vLLM benchmark run as a BenchmarkReport.
 
@@ -1182,72 +1228,7 @@ def import_vllm_benchmark(results_file: str) -> BenchmarkReportV02:
                                 / (results.get("completed", 0) or 1),
                             },
                         },
-                        "latency": {
-                            "time_to_first_token": {
-                                "units": Units.MS,
-                                "mean": results.get("mean_ttft_ms"),
-                                "stddev": results.get("std_ttft_ms"),
-                                "p0p1": results.get("p0.1_ttft_ms"),
-                                "p1": results.get("p1_ttft_ms"),
-                                "p5": results.get("p5_ttft_ms"),
-                                "p10": results.get("p10_ttft_ms"),
-                                "p25": results.get("p25_ttft_ms"),
-                                "p50": results.get("median_ttft_ms"),
-                                "p75": results.get("p75_ttft_ms"),
-                                "p90": results.get("p90_ttft_ms"),
-                                "p95": results.get("p95_ttft_ms"),
-                                "p99": results.get("p99_ttft_ms"),
-                                "p99p9": results.get("p99.9_ttft_ms"),
-                            },
-                            "time_per_output_token": {
-                                "units": Units.MS_PER_TOKEN,
-                                "mean": results.get("mean_tpot_ms"),
-                                "stddev": results.get("std_tpot_ms"),
-                                "p0p1": results.get("p0.1_tpot_ms"),
-                                "p1": results.get("p1_tpot_ms"),
-                                "p5": results.get("p5_tpot_ms"),
-                                "p10": results.get("p10_tpot_ms"),
-                                "p25": results.get("p25_tpot_ms"),
-                                "p50": results.get("median_tpot_ms"),
-                                "p75": results.get("p75_tpot_ms"),
-                                "p90": results.get("p90_tpot_ms"),
-                                "p95": results.get("p95_tpot_ms"),
-                                "p99": results.get("p99_tpot_ms"),
-                                "p99p9": results.get("p99.9_tpot_ms"),
-                            },
-                            "inter_token_latency": {
-                                "units": Units.MS_PER_TOKEN,
-                                "mean": results.get("mean_itl_ms"),
-                                "stddev": results.get("std_itl_ms"),
-                                "p0p1": results.get("p0.1_itl_ms"),
-                                "p1": results.get("p1_itl_ms"),
-                                "p5": results.get("p5_itl_ms"),
-                                "p10": results.get("p10_itl_ms"),
-                                "p25": results.get("p25_itl_ms"),
-                                "p50": results.get("median_itl_ms"),
-                                "p75": results.get("p75_itl_ms"),
-                                "p90": results.get("p90_itl_ms"),
-                                "p95": results.get("p95_itl_ms"),
-                                "p99": results.get("p99_itl_ms"),
-                                "p99p9": results.get("p99.9_itl_ms"),
-                            },
-                            "request_latency": {
-                                "units": Units.MS,
-                                "mean": results.get("mean_e2el_ms"),
-                                "stddev": results.get("std_e2el_ms"),
-                                "p0p1": results.get("p0.1_e2el_ms"),
-                                "p1": results.get("p1_e2el_ms"),
-                                "p5": results.get("p5_e2el_ms"),
-                                "p10": results.get("p10_e2el_ms"),
-                                "p25": results.get("p25_e2el_ms"),
-                                "p50": results.get("median_e2el_ms"),
-                                "p75": results.get("p75_e2el_ms"),
-                                "p90": results.get("p90_e2el_ms"),
-                                "p95": results.get("p95_e2el_ms"),
-                                "p99": results.get("p99_e2el_ms"),
-                                "p99p9": results.get("p99.9_e2el_ms"),
-                            },
-                        },
+                        "latency": _vllm_latency(results),
                         "throughput": {
                             "output_token_rate": {
                                 "units": Units.TOKEN_PER_S,
