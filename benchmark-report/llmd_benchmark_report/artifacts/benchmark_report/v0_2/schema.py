@@ -925,6 +925,7 @@ class TimeSeriesResourceMetrics(UnitsValidatedModel):
         "epp_request_errors": UNITS_QUANTITY,
         "desired_replicas": UNITS_QUANTITY,
         "ready_replicas": UNITS_QUANTITY,
+        "pending_replicas": UNITS_QUANTITY,
         "requests_sent": UNITS_QUANTITY,
         "requests_errored": UNITS_QUANTITY,
         "requests_errored_at_end": UNITS_QUANTITY,
@@ -1010,6 +1011,8 @@ class TimeSeriesResourceMetrics(UnitsValidatedModel):
     """Replicas the controller asks for (spec.replicas) over time."""
     ready_replicas: TimeSeriesData | None = None
     """Ready replicas of the controller over time."""
+    pending_replicas: TimeSeriesData | None = None
+    """Desired replicas that were not ready (desired minus ready, floored at zero) over time."""
     requests_sent: TimeSeriesData | None = None
     """Requests the load generator sent per bin (binned by send time)."""
     requests_errored: TimeSeriesData | None = None
