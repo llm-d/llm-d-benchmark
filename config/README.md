@@ -2132,7 +2132,7 @@ kustomize:
   gaieVersion: ""                    # GAIE CRD bundle version (auto-detected from README if empty)
   routerChartVersion: ""             # llm-d-router chart version (auto-detected from README; defaults to v0)
   acceleratorBackend: "gpu/vllm"     # Modelserver backend path
-  monitoring: false                  # Apply the monitoring kustomize overlay and the guide README's monitoring commands
+  monitoring: false                  # Apply PodMonitors for the deployed roles and the guide README's monitoring commands
   overlayPath: ""                    # Path to additional kustomize overlay directory
   extraHelmValues: []                # Extra -f args for helm install/upgrade; ${VAR} and guides/... resolve as in the README's commands (e.g. ${REPO_ROOT}/guides/<guide>/router/x.values.yaml)
   extraHelmSets: {}                  # Extra --set args for helm install/upgrade; values resolve the same way

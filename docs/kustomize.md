@@ -57,13 +57,20 @@ re-render the plan. See
 | `acceleratorBackend` | `"gpu/vllm"` | Swaps `modelserver/gpu/vllm` → `modelserver/<backend>` in guide paths. |
 | `gaieVersion` | README `GAIE_VERSION` or `v1.6.1` | GAIE CRD bundle version substituted into README commands. |
 | `routerChartVersion` | README `ROUTER_CHART_VERSION` or `v0` | llm-d-router chart version. |
-| `monitoring` | `false` | Also applies `guides/recipes/modelserver/components/monitoring`. |
+| `monitoring` | `false` | Applies PodMonitors for the deployed model-server roles and runs the guide's monitoring commands. |
 | `deployTimeout` | `900` | Pod-readiness wait (seconds). |
 | `patches` | `[]` | Inline strategic-merge patches (modelserver). See below. |
 | `overlayPath` | `""` | Directory overlay (modelserver). See below. |
 | `extraHelmValues` | `[]` | `-f <file>` appended to the router helm command. |
 | `extraHelmSets` | `{}` | `--set k=v` appended to the router helm command. |
 | `guideVariableOverrides` | `{}` | Override/fill the guide README's `${VAR}` values (cannot add new variables). |
+
+For monitoring, standup reads `llm-d.ai/role` labels from the applied model-server
+resources. It uses `monitoring` for decode, `monitoring-pd` for prefill/decode,
+and `monitoring-epd` when an encode role is present. These components come from
+the selected llm-d checkout. If an older checkout lacks a component, standup
+warns and uses the closest available component. Without role output, it uses
+`monitoring`.
 
 ## Two scopes
 

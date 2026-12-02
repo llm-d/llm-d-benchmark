@@ -176,15 +176,17 @@ class _RecordingCmd:
 
     dry_run = False
 
-    def __init__(self, fail_on: str = ""):
+    def __init__(self, fail_on: str = "", model_roles: str = ""):
         self.events: list[str] = []
         self.fail_on = fail_on
+        self.model_roles = model_roles
 
     def kube(self, *args, **_kw):
         line = " ".join(args)
         self.events.append(line)
         failed = bool(self.fail_on) and self.fail_on in line
-        return SimpleNamespace(success=not failed, stdout="", stderr="boom")
+        stdout = self.model_roles if args[0] == "apply" and "-o" in args else ""
+        return SimpleNamespace(success=not failed, stdout=stdout, stderr="boom")
 
     def wait_for_pods(self, **_kw):
         self.events.append("wait_for_pods")
@@ -270,6 +272,43 @@ def test_readme_monitoring_commands_run_only_when_monitoring_is_enabled(
 
     assert result.success, result.errors
     assert any("coordinator/monitoring" in e for e in cmd.events) is applied
+    assert any("components/monitoring" in e for e in cmd.events) is applied
+    assert any("jsonpath=" in e for e in cmd.events) is applied
+
+
+@pytest.mark.parametrize(
+    ("model_roles", "available", "expected"),
+    [
+        ("decode", ("monitoring", "monitoring-pd", "monitoring-epd"), "monitoring"),
+        (
+            "prefill decode",
+            ("monitoring", "monitoring-pd", "monitoring-epd"),
+            "monitoring-pd",
+        ),
+        (
+            "encode prefill decode",
+            ("monitoring", "monitoring-pd", "monitoring-epd"),
+            "monitoring-epd",
+        ),
+        ("encode prefill decode", ("monitoring", "monitoring-pd"), "monitoring-pd"),
+        ("prefill decode", ("monitoring",), "monitoring"),
+        ("", ("monitoring", "monitoring-pd", "monitoring-epd"), "monitoring"),
+    ],
+)
+def test_modelserver_monitoring_uses_deployed_roles(
+    deploy, tmp_path: Path, model_roles: str, available: tuple[str, ...], expected: str
+):
+    components = tmp_path / "repo" / "guides" / "recipes" / "modelserver" / "components"
+    for component in available:
+        (components / component).mkdir(parents=True)
+    cmd = _RecordingCmd(model_roles=model_roles)
+
+    result = deploy(cmd, monitoring=True)
+
+    assert result.success, result.errors
+    assert [e for e in cmd.events if "components/monitoring" in e] == [
+        f"apply -n ns -k {components / expected}"
+    ]
 
 
 def test_readme_monitoring_failure_does_not_fail_the_step(deploy):

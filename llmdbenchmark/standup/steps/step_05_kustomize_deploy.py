@@ -268,24 +268,25 @@ class KustomizeDeployStep(Step):
         ms_path = self._dedupe_path_segments(ms_path)
         needs_wrapper = patches or (overlay_path and Path(overlay_path).is_dir())
 
+        # Get only the role labels from the applied resources, including the
+        # nested pod templates of DisaggregatedSets and LeaderWorkerSets.
+        role_output = (
+            ("-o", shlex.quote(r"jsonpath={..llm-d\.ai/role}")) if monitoring else ()
+        )
+        deploy_path = ms_path
         if needs_wrapper:
-            kustomize_dir = self._build_overlay_wrapper(
-                context,
-                Path(ms_path),
-                overlay_path,
-                patches,
+            deploy_path = str(
+                self._build_overlay_wrapper(
+                    context, Path(ms_path), overlay_path, patches
+                )
             )
-            context.logger.log_info(
-                f"[modelserver] kubectl apply -n {namespace} -k {kustomize_dir} (with overrides)"
-            )
-            result = cmd.kube(
-                "apply", "-n", namespace, "-k", str(kustomize_dir), check=False
-            )
-        else:
-            context.logger.log_info(
-                f"[modelserver] kubectl apply -n {namespace} -k {ms_path}"
-            )
-            result = cmd.kube("apply", "-n", namespace, "-k", ms_path, check=False)
+        override_note = " (with overrides)" if needs_wrapper else ""
+        context.logger.log_info(
+            f"[modelserver] kubectl apply -n {namespace} -k {deploy_path}{override_note}"
+        )
+        result = cmd.kube(
+            "apply", "-n", namespace, "-k", deploy_path, *role_output, check=False
+        )
 
         if not result.success:
             errors.append(f"Model server deploy failed: {result.stderr}")
@@ -295,14 +296,24 @@ class KustomizeDeployStep(Step):
 
         # --- 4. Monitoring ---
         if monitoring:
-            mon_path = (
-                Path(repo_path)
-                / "guides"
-                / "recipes"
-                / "modelserver"
-                / "components"
-                / "monitoring"
+            components = (
+                Path(repo_path) / "guides" / "recipes" / "modelserver" / "components"
             )
+            roles = result.stdout.split()
+            recipes = ["monitoring"]
+            if "encode" in roles:
+                recipes.extend(("monitoring-pd", "monitoring-epd"))
+            elif "prefill" in roles:
+                recipes.append("monitoring-pd")
+            recipe = next(
+                (name for name in reversed(recipes) if (components / name).is_dir()),
+                "monitoring",
+            )
+            if recipe != recipes[-1]:
+                context.logger.log_warning(
+                    f"Applying {recipe} because the llm-d checkout lacks {recipes[-1]}"
+                )
+            mon_path = components / recipe
             context.logger.log_info(
                 f"[monitoring] kubectl apply -n {namespace} -k {mon_path}"
             )
