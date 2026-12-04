@@ -93,7 +93,7 @@ A `session_performance` report is generated alongside the standard `request_perf
 
 ### Additions in `0.2.1`
 
-Revision `0.2.1` adds optional multi-modal payload statistics for image, video, and audio workloads, plus optional treatment-grouping metadata on `scenario.load.metadata` (`treatment`, `treatment_group`, `concurrent_with`). `concurrent_with` names the treatments that ran at the same time against the same endpoint: when it is non-empty the metrics reflect contention from those workloads rather than this one in isolation. Every field introduced is optional, so any `0.2` report validates unchanged under `0.2.1` (enforced by `tests/test_benchmark_report_v0_2_legacy.py`).
+Revision `0.2.1` adds optional multi-modal payload statistics for image, video, and audio workloads, plus optional treatment-grouping metadata on `scenario.load.metadata` (`treatment`, `treatment_group`, `concurrent_with`). `concurrent_with` names the treatments that ran at the same time against the same endpoint: when it is non-empty the metrics reflect contention from those workloads rather than this one in isolation. Every field introduced is optional, so any `0.2` report validates unchanged under `0.2.1` (enforced by `benchmark-report/tests/test_benchmark_report_v0_2_legacy.py`).
 
 The multi-modal additions, all derived from what the client can determine from the payloads it sent, are:
 
@@ -113,6 +113,17 @@ Revision `0.2.2` adds optional autoscaling signals to the observability time ser
 - On each engine component: `request_success`, the engine's finished requests summed over every finish reason (requests the client cancels are not counted).
 - One component per Deployment or StatefulSet (`replica_id` is the controller name): `desired_replicas` and `ready_replicas`, kept at every change and not downsampled. A KEDA dry-run shadow (component label `<engine> (autoscaling dry-run)`) carries only `desired_replicas`; FMA requesters are labelled `FMA requester`.
 - One component for the load generator (`Load generator (inference-perf)`, `replica_id` `inference-perf`), binned by request send time (30 s by default): `requests_sent`, `requests_errored`, `requests_errored_at_end` (failures binned by end time), `offered_request_rate`, `offered_input_token_rate`, `offered_output_budget_rate` (output tokens requested, `max_tokens`), and, when the run declares `report.goodput.constraints`, `slo_attainment`: the share of the bin's requests that met every constraint and did not fail. Each request is judged with inference-perf's own formulas, but failed requests stay in the denominator, which inference-perf's goodput percentage leaves them out of. `results.observability.load_generator` records the bin width, the SLO used, the load type and loop (open or closed), the per-stage schedule delay, any estimated values, and how the run was placed in time (inference-perf timestamps are `perf_counter`, anchored to the partial stage reports' epochs), or why it could not be.
+
+#### Response media
+
+Revision `0.2.2` also adds optional response-side media statistics for endpoints that return media (image generation, video generation, speech):
+
+- **`results.request_performance.aggregate.requests.response_size`** (`Statistics`): total encoded response size in bytes, mirroring `request_size` for responses carrying media payloads.
+- **`results.request_performance.aggregate.requests.output_multimodal`**: the same per-modality block as `multimodal`, over the media instances the server returned. `multimodal` keeps describing what the client sent.
+- **`results.request_performance.aggregate.throughput.output_{image,video,audio}_rate`** (`Statistics`): per-modality rates of returned media (`images/s`, `videos/s`, `audios/s`).
+- **`video.duration`** (`s`), on both sides: generated video is measured by duration, and frames alone do not give it without a frame rate.
+
+A statistic covers only the instances it could be measured on: a response that returns a URL has no filesize, so that instance is left out of `filesize` but still counted in `count`.
 
 Every field is optional, so any `0.2` or `0.2.1` report validates unchanged under `0.2.2`. A report that embeds none of these fields keeps declaring `0.2.1`, so its declared version stays accurate. The published `0.2.1` package predates the top-level `kind` field, which every converter now writes, so it cannot read current reports of either version; read them with `>=0.2.2`.
 
