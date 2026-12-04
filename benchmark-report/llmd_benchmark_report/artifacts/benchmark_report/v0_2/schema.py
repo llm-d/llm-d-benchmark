@@ -17,8 +17,10 @@ Revision history:
   - 0.2.2: optional autoscaling signals on the observability time series
     (router in-flight load, running requests, flow-control queue and
     saturation, request and error counters; engine finished requests),
-    desired / ready replicas per controller, and the load generator's offered
-    load and SLO attainment by send time.
+    desired / ready replicas per controller, the load generator's offered
+    load and SLO attainment by send time, and optional response-side media
+    statistics (`response_size`, `output_multimodal`,
+    `output_{image,video,audio}_rate`, and `VideoPayloadStats.duration`).
 """
 
 import datetime
@@ -47,7 +49,6 @@ from ..base import (
     UNITS_GEN_LATENCY,
     UNITS_GEN_THROUGHPUT,
     UNITS_REQUEST_THROUGHPUT,
-    UNITS_MEDIA_THROUGHPUT,
     UNITS_POWER,
 )
 from .components import COMPONENTS
@@ -340,7 +341,7 @@ class MediaPayloadStats(UnitsValidatedModel):
     model_config = MODEL_CONFIG.copy()
 
     UNIT_RULES: ClassVar[dict[str, list[Units]]] = {
-        "count": UNITS_QUANTITY,
+        "count": [Units.COUNT],
         "filesize": UNITS_MEMORY,
     }
 
@@ -356,7 +357,7 @@ class VisualPayloadStats(MediaPayloadStats):
     model_config = MODEL_CONFIG.copy()
 
     UNIT_RULES: ClassVar[dict[str, list[Units]]] = {
-        "pixels": UNITS_QUANTITY,
+        "pixels": [Units.PIXELS],
         "aspect_ratio": UNITS_RATIO,
     }
 
@@ -378,7 +379,7 @@ class VideoPayloadStats(VisualPayloadStats):
     model_config = MODEL_CONFIG.copy()
 
     UNIT_RULES: ClassVar[dict[str, list[Units]]] = {
-        "frames": UNITS_QUANTITY,
+        "frames": [Units.COUNT],
         "duration": UNITS_TIME,
     }
 
@@ -417,9 +418,12 @@ class AggregateRequests(UnitsValidatedModel):
 
     model_config = MODEL_CONFIG.copy()
 
-    # Declarative rules for fields added in 0.2.1; the earlier fields keep
+    # Declarative rules for payload-size fields; the earlier fields keep
     # their hand-written check below.
-    UNIT_RULES: ClassVar[dict[str, list[Units]]] = {"request_size": UNITS_MEMORY}
+    UNIT_RULES: ClassVar[dict[str, list[Units]]] = {
+        "request_size": UNITS_MEMORY,
+        "response_size": UNITS_MEMORY,
+    }
 
     total: int = Field(..., ge=0)
     """Total number of requests sent."""
@@ -433,6 +437,8 @@ class AggregateRequests(UnitsValidatedModel):
     """Output sequence length."""
     request_size: Statistics | None = None
     """Total encoded request size, including all media payloads."""
+    response_size: Statistics | None = None
+    """Total encoded response size, including all media payloads."""
     multimodal: MultiModalRequests | None = None
     """Per-modality payload statistics of the media the client sent (request media)."""
     output_multimodal: MultiModalRequests | None = None
@@ -531,15 +537,15 @@ class AggregateThroughput(UnitsValidatedModel):
 
     model_config = MODEL_CONFIG.copy()
 
-    # Declarative rules for fields added in 0.2.1; the earlier fields keep
-    # their hand-written check below.
+    # Declarative per-modality rules for media throughput fields; the earlier
+    # fields keep their hand-written check below.
     UNIT_RULES: ClassVar[dict[str, list[Units]]] = {
-        "image_rate": UNITS_MEDIA_THROUGHPUT,
-        "video_rate": UNITS_MEDIA_THROUGHPUT,
-        "audio_rate": UNITS_MEDIA_THROUGHPUT,
-        "output_image_rate": UNITS_MEDIA_THROUGHPUT,
-        "output_video_rate": UNITS_MEDIA_THROUGHPUT,
-        "output_audio_rate": UNITS_MEDIA_THROUGHPUT,
+        "image_rate": [Units.IMAGE_PER_S],
+        "video_rate": [Units.VIDEO_PER_S],
+        "audio_rate": [Units.AUDIO_PER_S],
+        "output_image_rate": [Units.IMAGE_PER_S],
+        "output_video_rate": [Units.VIDEO_PER_S],
+        "output_audio_rate": [Units.AUDIO_PER_S],
     }
 
     input_token_rate: Statistics | None = None

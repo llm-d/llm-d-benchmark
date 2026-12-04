@@ -118,6 +118,7 @@ Revision `0.2.2` adds optional autoscaling signals to the observability time ser
 
 Revision `0.2.2` also adds optional response-side media statistics for endpoints that return media (image generation, video generation, speech):
 
+- **`results.request_performance.aggregate.requests.response_size`** (`Statistics`): total encoded response size in bytes, mirroring `request_size` for responses carrying media payloads.
 - **`results.request_performance.aggregate.requests.output_multimodal`**: the same per-modality block as `multimodal`, over the media instances the server returned. `multimodal` keeps describing what the client sent.
 - **`results.request_performance.aggregate.throughput.output_{image,video,audio}_rate`** (`Statistics`): per-modality rates of returned media (`images/s`, `videos/s`, `audios/s`).
 - **`video.duration`** (`s`), on both sides: generated video is measured by duration, and frames alone do not give it without a frame rate.

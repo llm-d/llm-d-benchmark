@@ -186,6 +186,18 @@
           "default": null,
           "description": "Total encoded request size, including all media payloads."
         },
+        "response_size": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Statistics"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Total encoded response size, including all media payloads."
+        },
         "multimodal": {
           "anyOf": [
             {
