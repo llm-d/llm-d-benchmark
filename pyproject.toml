@@ -25,10 +25,16 @@ dependencies = [
 # If we do not do this, we run the risk of setuptools prematurely thinking these
 # are part of the overall distribution. 
 #
+# workload/ is the exception: the run steps load its profiles and harness
+# scripts relative to the installed llmdbenchmark package (and the analysis
+# scripts import workload.harnesses), so it ships as a top-level package next
+# to llmdbenchmark. Without it, `llmdbenchmark run` only works from an
+# editable install.
+#
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["llmdbenchmark*"]
+include = ["llmdbenchmark*", "workload*"]
 exclude = ["templates*", "specification*"]
 
 [tool.setuptools.package-data]
@@ -37,6 +43,11 @@ exclude = ["templates*", "specification*"]
     "scripts/*.py",
 ]
 "llmdbenchmark.agent" = ["*.yaml"]
+"workload" = [
+    "README.md",
+    "harnesses/*.sh",
+    "profiles/**/*",
+]
 
 [project.urls]
 Homepage = "https://llm-d.ai"
