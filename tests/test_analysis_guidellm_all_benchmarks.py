@@ -10,7 +10,13 @@ import pytest
 
 from llmdbenchmark.analysis import _convert_via_api
 
-FIXTURE = Path(__file__).parent / "fixtures" / "guidellm_report_v2.json"
+FIXTURE = (
+    Path(__file__).parent.parent
+    / "benchmark-report"
+    / "tests"
+    / "fixtures"
+    / "guidellm_report_v2.json"
+)
 
 
 @pytest.mark.parametrize(
