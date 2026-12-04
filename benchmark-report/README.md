@@ -93,7 +93,7 @@ A `session_performance` report is generated alongside the standard `request_perf
 
 ### Additions in `0.2.1`
 
-Revision `0.2.1` adds optional multi-modal payload statistics for image, video, and audio workloads, plus optional treatment-grouping metadata on `scenario.load.metadata` (`treatment`, `treatment_group`, `concurrent_with`). `concurrent_with` names the treatments that ran at the same time against the same endpoint: when it is non-empty the metrics reflect contention from those workloads rather than this one in isolation. Every field introduced is optional, so any `0.2` report validates unchanged under `0.2.1` (enforced by `tests/test_benchmark_report_v0_2_legacy.py`).
+Revision `0.2.1` adds optional multi-modal payload statistics for image, video, and audio workloads, plus optional treatment-grouping metadata on `scenario.load.metadata` (`treatment`, `treatment_group`, `concurrent_with`). `concurrent_with` names the treatments that ran at the same time against the same endpoint: when it is non-empty the metrics reflect contention from those workloads rather than this one in isolation. Every field introduced is optional, so any `0.2` report validates unchanged under `0.2.1` (enforced by `benchmark-report/tests/test_benchmark_report_v0_2_legacy.py`).
 
 The multi-modal additions, all derived from what the client can determine from the payloads it sent, are:
 
