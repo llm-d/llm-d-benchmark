@@ -10,6 +10,7 @@ from llmd_benchmark_report.schema_v0_2_components import HostType
 
 from .base import BaseCollector
 from ..utils import get_node_info
+from ..vllm_args import env_lookup, resolve_env_ref, serve_tokens_from_script
 from ...models.components import Component
 
 logger = logging.getLogger(__name__)
@@ -51,9 +52,7 @@ class VLLMCollector(BaseCollector):
             pod_info = self.extract_pod_info(pod)
 
             # Parse vLLM command arguments
-            parsed_args = self.parse_command_args(
-                pod_info.get("command", []), pod_info.get("args", [])
-            )
+            parsed_args = self._parse_serve_args(pod_info)
 
             # Extract vLLM configuration
             vllm_config = self._extract_vllm_config(parsed_args, pod_info, pod)
@@ -118,6 +117,41 @@ class VLLMCollector(BaseCollector):
                 return True
 
         return False
+
+    def _parse_serve_args(self, pod_info: Dict[str, Any]) -> Dict[str, Any]:
+        """Parse the vLLM arguments of a pod into flags and positionals.
+
+        llm-d-benchmark starts vLLM from a shell script (``command: [<shell>,
+        -c]`` with the script as the only ``args`` entry, or the script as the
+        last ``command`` entry), so the flags are read from the ``vllm serve``
+        command inside it. ``$VAR`` references in flag values are resolved
+        from the container env, as the script would at runtime.
+
+        Args:
+            pod_info: Pod information from :meth:`extract_pod_info`
+
+        Returns:
+            Dict as returned by :meth:`parse_command_args`
+        """
+        command = pod_info.get("command") or []
+        args = pod_info.get("args") or []
+
+        tokens = serve_tokens_from_script(args)
+        if tokens is None and not args:
+            tokens = serve_tokens_from_script(command[-1:])
+
+        if tokens is None:
+            parsed = self.parse_command_args(command, args)
+        else:
+            parsed = self.parse_command_args([], tokens)
+            parsed["command"] = command[0] if command else None
+
+        lookup = env_lookup(pod_info.get("env", []))
+        parsed["flags"] = {
+            flag: resolve_env_ref(value, lookup) if isinstance(value, str) else value
+            for flag, value in parsed["flags"].items()
+        }
+        return parsed
 
     def _extract_vllm_config(
         self,
