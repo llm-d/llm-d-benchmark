@@ -1,5 +1,7 @@
 """Step 02 -- Prepare the harness namespace (namespace, HF secret, ConfigMap; PVC + data-access pod in PVC mode)."""
 
+import posixpath
+import shlex
 from pathlib import Path
 
 import yaml
@@ -7,7 +9,12 @@ import yaml
 from llmdbenchmark.executor.step import Step, StepResult, Phase
 from llmdbenchmark.executor.context import ExecutionContext
 from llmdbenchmark.executor.command import CommandExecutor
+from llmdbenchmark.utilities.kube_helpers import DATA_ACCESS_LABEL, find_data_access_pod
 from llmdbenchmark.utilities.preprocess_configmap import create_preprocess_configmap
+
+# Where a local --dataset is copied on the workload PVC (mounted at /requests
+# in the data-access and harness pods).
+DATASET_STAGING_DIR = "/requests/datasets"
 
 
 class HarnessNamespaceStep(Step):
@@ -70,10 +77,19 @@ class HarnessNamespaceStep(Step):
         # write already covered it, but apply is idempotent.
         create_preprocess_configmap(cmd, context, [harness_ns])
 
+        local_dataset = self._local_dataset_source(context.dataset_url)
+
         if context.no_pvc:
             context.logger.log_info(
                 "\u2139\ufe0f  Skipped workload PVC + data-access pod (--no-pvc)"
             )
+            if local_dataset is not None:
+                errors.append(
+                    f"--dataset {context.dataset_url} is a local path, which "
+                    "run copies onto the workload PVC, but --no-pvc creates no "
+                    "PVC. Use an s3:// URL, or a path already inside the "
+                    "harness image."
+                )
             if errors:
                 for err in errors:
                     context.logger.log_error(f"    {err}")
@@ -223,6 +239,9 @@ class HarnessNamespaceStep(Step):
                 )
             errors.append(msg)
 
+        if local_dataset is not None and not errors:
+            self._stage_local_dataset(cmd, context, local_dataset, harness_ns, errors)
+
         if errors:
             for err in errors:
                 context.logger.log_error(f"    {err}")
@@ -240,6 +259,96 @@ class HarnessNamespaceStep(Step):
             success=True,
             message=f"Harness namespace prepared (ns={harness_ns})",
         )
+
+    @staticmethod
+    def _local_dataset_source(dataset_url: str | None) -> Path | None:
+        """Return the local file or directory ``--dataset`` names, or None.
+
+        A URL with a scheme (s3://, https://) is fetched by the harness, and a
+        path that does not exist here is taken to be one already visible in
+        the harness pod (e.g. /requests/datasets/trace.csv): neither is staged.
+        """
+        if not dataset_url or "://" in dataset_url:
+            return None
+        path = Path(dataset_url).expanduser()
+        if path.is_file() or path.is_dir():
+            return path.resolve()
+        return None
+
+    def _stage_local_dataset(
+        self,
+        cmd: CommandExecutor,
+        context: ExecutionContext,
+        source: Path,
+        harness_ns: str,
+        errors: list,
+    ) -> None:
+        """Copy a local trace file or directory onto the workload PVC.
+
+        The data-access pod and the harness pods both mount the workload PVC
+        at /requests, so a file copied into the data-access pod's
+        /requests/datasets/ is visible to the harness. ``context.dataset_url``
+        is then rewritten to that in-pod path, which the profile rendering
+        (step 05) and the harness already handle.
+        """
+        dest = posixpath.join(DATASET_STAGING_DIR, source.name)
+        staged_url = dest + "/" if source.is_dir() else dest
+
+        if context.dry_run:
+            context.logger.log_info(
+                f"[DRY RUN] Would copy dataset {source} to {dest} on the workload PVC"
+            )
+            context.dataset_url = staged_url
+            return
+
+        pod = find_data_access_pod(
+            cmd,
+            harness_ns,
+            attempts=context.data_access_lookup_attempts,
+            delay=context.data_access_lookup_delay,
+            context=context,
+        )
+        if not pod:
+            errors.append(
+                f"Cannot copy dataset {source} onto the workload PVC: no "
+                f"data-access pod ({DATA_ACCESS_LABEL}) found in {harness_ns}"
+            )
+            return
+
+        result = cmd.kube_exec(
+            pod, "mkdir", "-p", DATASET_STAGING_DIR, namespace=harness_ns, check=False
+        )
+        if result.success:
+            # kube() runs through a shell, so quote the paths.
+            result = cmd.kube(
+                "cp",
+                "--retries=5",
+                shlex.quote(str(source)),
+                shlex.quote(f"{pod}:{dest}"),
+                namespace=harness_ns,
+                check=False,
+            )
+        if result.success:
+            # kubectl cp reports success when the pod has no tar; confirm.
+            result = cmd.kube_exec(
+                pod,
+                "test",
+                "-d" if source.is_dir() else "-f",
+                dest,
+                namespace=harness_ns,
+                check=False,
+            )
+        if not result.success:
+            errors.append(
+                f"Failed to copy dataset {source} to {pod}:{dest}: "
+                f"{(result.stderr or '').strip() or 'not found after copy'}"
+            )
+            return
+
+        context.logger.log_info(
+            f"Copied dataset {source} to {dest} on the workload PVC"
+        )
+        context.dataset_url = staged_url
 
     def _create_harness_namespace(
         self,
