@@ -87,6 +87,16 @@ def test_llm_d_router_pins_stay_in_sync_with_defaults_and_doc():
     assert _doc_pin_for("routingSidecar") == routing_sidecar_pin
 
 
+def test_prism_pin_stays_in_sync_with_defaults_and_doc():
+    defaults = yaml.safe_load(DEFAULTS_PATH.read_text(encoding="utf-8"))
+
+    prism_pin = defaults["_anchors"]["llm-d-prism_version"]
+
+    assert defaults["images"]["prism"]["tag"] == prism_pin
+    assert defaults["prism"]["image"]["tag"] == prism_pin
+    assert _doc_pin_for("prism") == prism_pin
+
+
 def test_inference_pool_pin_stays_in_sync_with_defaults_and_doc():
     defaults = yaml.safe_load(DEFAULTS_PATH.read_text(encoding="utf-8"))
 
