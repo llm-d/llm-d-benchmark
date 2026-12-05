@@ -112,7 +112,7 @@ _anchors:
   # `inferencepool` / `standalone` charts onto the llm-d-owned
   # `llm-d-router-{gateway,standalone}-dev` charts in ghcr.io/llm-d/charts).
   # Used for both the standalone and gateway router charts.
-  router_chart_version:              &router_chart_version              v1.0.0
+  router_chart_version:              &router_chart_version              v1.1.0
   # Latest version of llm-d-modelservice looks broken
   modelservice_chart_version:        &modelservice_chart_version        v0.4.16
   vllm-openai_version:               &vllm-openai_version               v0.32.0
