@@ -1838,7 +1838,7 @@ keda:
     baseUrl: http://prometheus      # host only -- port is appended separately
     port: 9090
     authMode: none                  # "none" | "bearer-secret"
-    secretName: ""                  # pre-existing Secret in deploy namespace (bearer-secret only)
+    secretName: ""                  # pre-existing Secret in deploy namespace (bearer-secret only); "" -> prometheus-auth
     unsafeSsl: false
   scaledObjects: []                 # list of ScaledObject definitions; see config/README.md
 

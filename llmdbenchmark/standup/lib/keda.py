@@ -61,7 +61,8 @@ def install_keda_for_namespace(
     auth_mode = prometheus_cfg.get("authMode", "none")
 
     if auth_mode == "bearer-secret":
-        secret_name = prometheus_cfg.get("secretName", "prometheus-auth")
+        # defaults.yaml sets secretName to "", so fall back on any empty value.
+        secret_name = prometheus_cfg.get("secretName") or "prometheus-auth"
         sa_name = prometheus_cfg.get("saName", "keda-prometheus-auth")
 
         if prom_ca_cert:
