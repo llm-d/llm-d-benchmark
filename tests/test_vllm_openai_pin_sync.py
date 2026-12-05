@@ -68,6 +68,7 @@ def test_lws_pin_stays_in_sync_with_defaults_and_doc():
 
     lws_pin = defaults["_anchors"]["lws_version"]
 
+    assert lws_pin == "v1.1.0"
     assert defaults["chartVersions"]["lws"] == lws_pin
     assert _doc_pin_for("lws") == lws_pin
 

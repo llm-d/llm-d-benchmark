@@ -53,7 +53,7 @@ ISTIO_CRDS = [
     "workloadgroups.networking.istio.io",
 ]
 
-# CRDs shipped by the lws chart (chartVersions.lws, v1.0.0). They carry no
+# CRDs shipped by the lws chart (chartVersions.lws, v1.1.0). They carry no
 # version label, so only presence is checked.
 LWS_CRDS = [
     "leaderworkersets.leaderworkerset.x-k8s.io",
