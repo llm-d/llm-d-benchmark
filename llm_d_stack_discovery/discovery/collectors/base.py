@@ -204,7 +204,12 @@ class BaseCollector(ABC):
                 continue
 
             # Check if it's a flag
-            if arg.startswith("--"):
+            if arg.startswith("--") and "=" in arg:
+                # --flag=value carries its value in the same token
+                flag, value = arg[2:].split("=", 1)
+                parsed["flags"][flag] = value
+                i += 1
+            elif arg.startswith("--"):
                 flag = arg[2:]
                 # Check if next item is a value or another flag
                 if i + 1 < len(full_command) and not full_command[i + 1].startswith(
