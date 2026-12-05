@@ -8,6 +8,7 @@ This document contains patterns for handling complex configurations when convert
 - [Extra Volumes and Mounts](#extra-volumes-and-mounts)
 - [Environment Variables](#environment-variables)
 - [GAIE Custom Plugin Configuration](#gaie-custom-plugin-configuration)
+  - [KV Events: Per-Pod Subscriptions](#kv-events-per-pod-subscriptions)
 - [Accelerator Patterns](#accelerator-patterns)
   - [XPU (Intel GPU)](#xpu-intel-gpu)
   - [P/D (Prefill/Decode) Disaggregation](#pd-prefilldecode-disaggregation)
@@ -155,8 +156,9 @@ precise-prefix-cache-config.yaml: |
         kvEventsConfig:
           topicFilter: "kv@"
           concurrency: 4
-          discoverPods: false
-          zmqEndpoint: "tcp://*:5557"
+          discoverPods: true
+          podDiscoveryConfig:
+            socketPort: 5557
     - type: kv-cache-utilization-scorer
     - type: queue-scorer
     - type: max-score-picker
@@ -172,6 +174,33 @@ precise-prefix-cache-config.yaml: |
         - pluginRef: max-score-picker
 EOF
 ```
+
+### KV Events: Per-Pod Subscriptions
+
+Precise prefix-cache routing gets KV-cache events from the engines over ZMQ.
+Use per-pod subscriptions, the llm-d-router default and what the llm-d guides
+use: the EPP discovers the serving pods (`discoverPods: true`) and dials
+`socketPort` on each, so events are attributed to the pod it dialed. Each
+engine binds its own PUB socket on that port:
+
+```bash
+--kv-events-config '{"enable_kv_cache_events":true,"publisher":"zmq","endpoint":"tcp://*:5557","topic":"kv@$(POD_IP):$(VLLM_INFERENCE_PORT)@<model>"}'
+```
+
+The engine's bound port must equal `podDiscoveryConfig.socketPort`. If the
+guide also sets `replay_endpoint`, set `podDiscoveryConfig.replaySocketPort`
+to its port. See `config/scenarios/guides/precise-prefix-cache-routing.yaml`
+for a complete scenario.
+
+Do not convert to the global socket mode (`discoverPods: false` with
+`zmqEndpoint: "tcp://*:5557"`, engines publishing to the EPP Service). That
+socket cannot tell publishers apart, so any peer that reaches it can publish
+events under any pod's identity. llm-d-router deprecates it, and an EPP that
+binds a non-loopback `zmqEndpoint` without
+`kvEventsConfig.allowUntrustedPublishers: true` fails at startup. Only if a
+setup cannot move yet, keep the old behavior by adding
+`allowUntrustedPublishers: true` next to `zmqEndpoint`, and note why in the
+scenario.
 
 ### Why This Matters
 
