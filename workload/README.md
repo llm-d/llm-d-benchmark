@@ -92,8 +92,11 @@ workload/
       sanity_random.yaml.in
       summarization_synthetic.yaml.in
     inference-perf/                         # Profiles for the inference-perf harness
+      agentic_multimodal/
+        convert_mmshopbench_to_inference_perf.py
       agent_llm_traces_v2.yaml.in
       agentic_code_generation.yaml.in
+      agentic_multimodal.yaml.in
       approx_prefix_cache_ladder.yaml.in
       approx_prefix_cache_smoke.yaml.in
       approx_prefix_cache_zero_reuse_control.yaml.in
@@ -359,7 +362,7 @@ Unknown tokens (not in the substitution map) are left unchanged.
 
 ### Available Profiles by Harness
 
-#### inference-perf (36 profiles)
+#### inference-perf (37 profiles)
 
 | Profile | Load Pattern | Data Type | Description |
 |---------|-------------|-----------|-------------|
@@ -399,6 +402,7 @@ Unknown tokens (not in the substitution map) are left unchanged.
 | `random_symmetrical.yaml.in` | Poisson 1.04 req/s, 1200s | Random 2K/2K tokens |  |
 | `shared_prefix_synthetic_heavy.yaml.in` | Constant 0.5→2 req/s | Shared prefix (32 groups, 4K prefix) |  |
 | `weka_traces.yaml.in` | Trace session replay, 64 concurrent sessions | Weka agent traces (cc-traces-weka) |  |
+| `agentic_multimodal.yaml.in` | Trace session replay, 64 concurrent sessions (576 total) | OTel trace replay (MMShopBench multi-turn VLM) | Multi-turn shopping agent sessions with Round 1 and Round 2+ product photos |
 
 #### guidellm (6 profiles)
 
