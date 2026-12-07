@@ -1885,9 +1885,10 @@ def _find_inference_perf_partial(results_file: str, stage: int) -> dict | None:
 
 
 # Native (inference-perf) field name -> (schema field name, units) for each
-# modality. The native report nests these under successes.{image,video,audio};
+# modality. The native report nests request media under successes.{image,video,audio}
+# and response media under successes.output_{image,video,audio};
 # see inference_perf/payloads/{image,video,audio}/metrics.py and
-# tests/required/reportgen/test_lifecycle_report_shape.py upstream. The schema
+# tests/required/reportgen/test_output_media.py upstream. The schema
 # names properties rather than units, hence bytes->filesize, seconds->duration.
 _MODALITY_FIELDS = {
     "image": [
@@ -1902,6 +1903,7 @@ _MODALITY_FIELDS = {
         ("pixels", "pixels", Units.PIXELS),
         ("bytes", "filesize", Units.BYTES),
         ("aspect_ratio", "aspect_ratio", Units.RATIO),
+        ("seconds", "duration", Units.S),
     ],
     "audio": [
         ("count", "count", Units.COUNT),
@@ -1915,6 +1917,9 @@ _MEDIA_RATE_FIELDS = [
     ("images_per_sec", "image_rate", Units.IMAGE_PER_S),
     ("videos_per_sec", "video_rate", Units.VIDEO_PER_S),
     ("audios_per_sec", "audio_rate", Units.AUDIO_PER_S),
+    ("output_images_per_sec", "output_image_rate", Units.IMAGE_PER_S),
+    ("output_videos_per_sec", "output_video_rate", Units.VIDEO_PER_S),
+    ("output_audios_per_sec", "output_audio_rate", Units.AUDIO_PER_S),
 ]
 
 
@@ -1953,15 +1958,16 @@ def _media_rate(value: float | None, units: Units) -> dict | None:
     return {"units": units, "mean": value}
 
 
-def _build_multimodal(successes: dict) -> dict:
-    """Build the multimodal block from the successes section of the results.
+def _build_multimodal(successes: dict, prefix: str = "") -> dict:
+    """Build a request or response multimodal block from successes.
 
     Only modalities actually present in the run are included, and within each
-    only the sub-fields the harness reported.
+    only the sub-fields the harness reported. Pass ``prefix="output_"`` to read
+    response media (``output_image``, ``output_video``, ``output_audio``).
     """
     multimodal = {}
     for modality, fields in _MODALITY_FIELDS.items():
-        native = successes.get(modality)
+        native = successes.get(f"{prefix}{modality}")
         if not isinstance(native, dict):
             continue
         stats = {
@@ -1975,8 +1981,8 @@ def _build_multimodal(successes: dict) -> dict:
 
 
 def _add_payload_statistics(br_dict: dict, results: dict) -> None:
-    """Fold inference-perf's request size, per-modality payload statistics and
-    media delivery rates into results.request_performance.aggregate.
+    """Fold inference-perf's request/response size, per-modality payload
+    statistics and media delivery rates into results.request_performance.aggregate.
 
     They live under successes; when every request failed there are no
     successes-derived statistics, and nothing is added.
@@ -1991,9 +1997,17 @@ def _add_payload_statistics(br_dict: dict, results: dict) -> None:
     if request_size:
         requests_add["request_size"] = request_size
 
+    response_size = _payload_stats(successes.get("response_size_bytes"), Units.BYTES)
+    if response_size:
+        requests_add["response_size"] = response_size
+
     multimodal = _build_multimodal(successes)
     if multimodal:
         requests_add["multimodal"] = multimodal
+
+    output_multimodal = _build_multimodal(successes, prefix="output_")
+    if output_multimodal:
+        requests_add["output_multimodal"] = output_multimodal
 
     throughput = successes.get("throughput", {})
     rates = {
