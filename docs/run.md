@@ -368,9 +368,22 @@ Limits:
 - The harness image must contain this change. On OpenShift the harness runs as a
   non-root user and cannot replace the scripts baked into the image with the ones in
   the harness-scripts ConfigMap, so an older image ignores the key (the endpoint
-  answers 401) unless `harness.runAsUser: 0` is allowed.
+  answers 401) unless `harness.runAsUser: 0` is allowed. #2254 lets non-root pods use the
+  ConfigMap's scripts.
 - nok8s: there is no Secret. Export `HARNESS_API_KEY` in the shell that runs
   `llmdbenchmark`. The container gets it with `-e HARNESS_API_KEY`, by name only.
+
+Gateways often restrict their health route to admin keys. inference-perf 0.7.1 probes the
+`vllm` server type's `/health` before the first request and stops at once on a 401 or 403
+(`Server refused the readiness probe`). For such a gateway, wait only until it answers at
+all:
+
+```bash
+  -o server.wait_for=reachable
+```
+
+`reachable` accepts any HTTP response from the health route, and skips the `/v1/models`
+lookup, which needs the model name that `-m` already sets.
 
 ### [guidellm](https://github.com/vllm-project/guidellm.git)
 
