@@ -329,6 +329,12 @@ experiment files are fine. Unless you pinned
 of band instances (up to the hard cap of 8). Env vars:
 `LLMDBENCH_PER_BAND_TRAFFIC`, `LLMDBENCH_PER_BAND_OVERRIDES`.
 
+The [`guides/keda-epp-queue-policy`](../config/scenarios/guides/keda-epp-queue-policy.yaml)
+scenario exercises this end-to-end: a full flow-control policy (priority
+bands, per-band holdback ceilings, per-band fairness, request TTL) paired
+with a KEDA queue-depth trigger, with the three InferenceObjectives applied
+at standup.
+
 ## Harnesses
 
 ### [inference-perf](https://github.com/kubernetes-sigs/inference-perf)
