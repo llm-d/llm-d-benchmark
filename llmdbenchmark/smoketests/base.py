@@ -856,6 +856,21 @@ class BaseSmoketest:
         selector = self._stack_pod_selector(plan_config, context)
         return bool(selector) and target.matches(selector)
 
+    def _stack_scale_targets(
+        self,
+        cmd: CommandExecutor,
+        context: ExecutionContext,
+        namespace: str,
+        plan_config: dict,
+    ) -> list[ScaleTarget]:
+        """This stack's autoscaled workloads."""
+        targets = discover_scale_targets(cmd, namespace, context.logger)
+        return [
+            t
+            for t in targets.values()
+            if self._is_stack_target(t, plan_config, context)
+        ]
+
     def _scaled_to_zero_targets(
         self,
         cmd: CommandExecutor,
@@ -864,11 +879,10 @@ class BaseSmoketest:
         plan_config: dict,
     ) -> list[ScaleTarget]:
         """This stack's autoscaled workloads currently held at zero."""
-        targets = discover_scale_targets(cmd, namespace, context.logger)
         return [
             t
-            for t in targets.values()
-            if t.scaled_to_zero and self._is_stack_target(t, plan_config, context)
+            for t in self._stack_scale_targets(cmd, context, namespace, plan_config)
+            if t.scaled_to_zero
         ]
 
     @staticmethod
