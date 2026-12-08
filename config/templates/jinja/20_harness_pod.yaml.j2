@@ -121,6 +121,14 @@
     - name: LLMDBENCH_METRICS_LOAD_BIN_SECONDS
       value: "{{ monitoring.loadBinSeconds }}"
 {% endif %}
+{% if monitoring.podSelector | default('') %}
+    - name: LLMDBENCH_METRICS_POD_SELECTOR
+      value: "{{ monitoring.podSelector }}"
+{% endif %}
+{% if monitoring.eppPodSelector | default('') %}
+    - name: LLMDBENCH_METRICS_EPP_POD_SELECTOR
+      value: "{{ monitoring.eppPodSelector }}"
+{% endif %}
 {% endif %}
     - name: LLMDBENCH_STANDALONE_ENABLED
       value: "{{ standalone.enabled | lower }}"
