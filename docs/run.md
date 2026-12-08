@@ -4,6 +4,9 @@ Use a specific harness to generate workloads against a stack serving a large lan
 > [!NOTE]
 > The first `run` against a namespace prepares the harness infrastructure: the harness namespace, an HF token secret, and a preprocess ConfigMap, plus (unless `--no-pvc` is set) the workload PVC and data-access pod. On a fresh namespace this first run pays the PVC bind wait (`--pvc-bind-timeout`, default 240s) before the harness pod can start; later runs against the same namespace reuse the existing infrastructure.
 
+> [!NOTE]
+> The harness pod runs `kubectl` against the cluster (vLLM metrics scraping, `collect_metrics.sh`) with the kubeconfig you ran `llmdbenchmark` with. Each run stores that kubeconfig (base64) under the key `LLMDBENCH_BASE64_CONTEXT_CONTENTS` of the Secret named by `control.contextSecretName` (default `llmdbench-context`) in the harness namespace, and the pod reads `LLMDBENCH_BASE64_CONTEXT_CONTENTS` from it via `secretKeyRef`, so no credential appears in the Pod spec or in the rendered pod YAML saved in the workspace. The run creates the Secret, or patches only that key when it exists, so standup's key in the same Secret is left untouched. Run cleanup keeps the Secret, because standup and other stacks share it; `teardown` deletes it. If the run cannot write the Secret (no `create`/`patch` on secrets), it logs a warning and starts the pod without the kubeconfig, so in-pod `kubectl` falls back to the pod's ServiceAccount.
+
 ## Metrics
 For a discussion of candidate relevant metrics, please consult this [document](https://docs.google.com/document/d/1SpSp1E6moa4HSrJnS4x3NpLuj88sMXr2tbofKlzTZpk/edit?resourcekey=0-ob5dR-AJxLQ5SvPlA4rdsg&tab=t.0#heading=h.qmzyorj64um1)
 

@@ -70,6 +70,13 @@ EVAL_HARNESS = "eval-containers"
 EVAL_ANALYZER = f"{EVAL_HARNESS}-analyze_results.sh"
 REPORT_CONTAINER = "report"
 
+#: The driver's kubeconfig reaches the harness pod through this key of the
+#: ``control.contextSecretName`` Secret (never as a literal value in the Pod
+#: spec). The key and the env var share a name, and the value is the same
+#: base64 text the in-pod scripts have always decoded.
+CONTEXT_SECRET_KEY = "LLMDBENCH_BASE64_CONTEXT_CONTENTS"
+DEFAULT_CONTEXT_SECRET = "llmdbench-context"  # pragma: allowlist secret
+
 #: Script extensions a harness entry script may ship with under
 #: ``workload/harnesses/`` (``nop`` is Python, the rest are shell).
 HARNESS_SCRIPT_SUFFIXES = (".sh", ".py")
@@ -131,6 +138,8 @@ class _TreatmentSpec:
     timeout: int
 
     siblings: tuple[str, ...] = ()
+    #: Secret holding CONTEXT_SECRET_KEY; empty when no kubeconfig is shared.
+    context_secret: str = ""
 
     @property
     def label(self) -> str:
@@ -344,6 +353,10 @@ class DeployHarnessStep(Step):
         profile_mounts = self._profile_mounts(context, harness_name)
         total_deployed = 0
 
+        context_secret = self._ensure_context_secret(
+            context, cmd, plan_config, harness_ns
+        )
+
         specs = [
             _TreatmentSpec(
                 treatment=treatment,
@@ -367,6 +380,7 @@ class DeployHarnessStep(Step):
                 pod_label=pod_label,
                 parallelism=parallelism,
                 timeout=timeout,
+                context_secret=context_secret,
             )
             for idx, treatment in enumerate(treatments, 1)
         ]
@@ -659,13 +673,13 @@ class DeployHarnessStep(Step):
                         else ""
                     )
 
-                # Inject base64-encoded kubeconfig so kubectl works inside the pod
-                # (needed by collect_metrics.sh and llm-d-benchmark.sh vLLM scraping)
-                kubeconfig_path = context.kubeconfig
-                if kubeconfig_path and Path(kubeconfig_path).exists():
-                    template_values["base64_context_contents"] = self._b64encode_filter(
-                        Path(kubeconfig_path).read_text(encoding="utf-8")
-                    )
+                # kubectl inside the pod (collect_metrics.sh, llm-d-benchmark.sh
+                # vLLM scraping) reads the kubeconfig from the context Secret.
+                if spec.context_secret:
+                    template_values["context_secret_ref"] = {
+                        "name": spec.context_secret,
+                        "key": CONTEXT_SECRET_KEY,
+                    }
 
                 # Ensure required nested keys exist with defaults
                 template_values.setdefault("harness", {})
@@ -2089,6 +2103,104 @@ class DeployHarnessStep(Step):
         if DeployHarnessStep._is_empty_filter(value):
             return default_value
         return value
+
+    @staticmethod
+    def _context_secret_manifest(name: str, namespace: str, encoded: str) -> dict:
+        """Secret carrying *encoded* (base64 kubeconfig) under CONTEXT_SECRET_KEY.
+
+        ``data`` values are base64 on the wire, so the env var a
+        ``secretKeyRef`` yields is *encoded* itself.
+        """
+        return {
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "metadata": {"name": name, "namespace": namespace},
+            "data": {
+                CONTEXT_SECRET_KEY: base64.b64encode(encoded.encode("utf-8")).decode(
+                    "utf-8"
+                )
+            },
+        }
+
+    def _ensure_context_secret(
+        self,
+        context: ExecutionContext,
+        cmd: Any,
+        plan_config: dict | None,
+        harness_ns: str,
+    ) -> str:
+        """Store the driver's kubeconfig in a Secret for the harness pods.
+
+        Returns the Secret name the pods should reference, or ``""`` when no
+        kubeconfig is shared (none configured, or the Secret could not be
+        written -- the pod then runs without it and in-pod kubectl falls back
+        to the pod's ServiceAccount).
+
+        The value goes to kubectl on stdin, which the executor never logs, and
+        is never written to the workspace. Create, or merge-patch only
+        CONTEXT_SECRET_KEY when the Secret exists: standup's key in the same
+        Secret (mounted by model pods) is left as it is. Not ``apply``: a
+        server-side apply takes over and drops standup's client-side-applied
+        key, and a client-side apply shares one last-applied annotation with
+        standup, whose next apply would drop this key. The Secret is shared
+        with standup and with concurrent stacks, so run cleanup leaves it;
+        teardown deletes it.
+        """
+        kubeconfig_path = context.kubeconfig
+        if not kubeconfig_path or not Path(kubeconfig_path).is_file():
+            return ""
+        encoded = self._b64encode_filter(
+            Path(kubeconfig_path).read_text(encoding="utf-8")
+        )
+        if not encoded:
+            return ""
+
+        secret_name = self._resolve(
+            plan_config,
+            "control.contextSecretName",
+            default=DEFAULT_CONTEXT_SECRET,
+        )
+        manifest = self._context_secret_manifest(secret_name, harness_ns, encoded)
+        result = cmd.execute(
+            cmd.kube_argv("create", "--namespace", harness_ns, "-f", "-"),
+            check=False,
+            stdin=json.dumps(manifest),
+        )
+        if not result.success and "AlreadyExists" in result.stderr:
+            result = cmd.execute(
+                cmd.kube_argv(
+                    "patch",
+                    "secret",
+                    secret_name,
+                    "--namespace",
+                    harness_ns,
+                    "--type=merge",
+                    "--patch-file=/dev/stdin",
+                ),
+                check=False,
+                stdin=json.dumps({"data": manifest["data"]}),
+            )
+        if result.dry_run:
+            context.logger.log_info(
+                f"[DRY RUN] Would store the kubeconfig in secret/{secret_name} "
+                f"(key {CONTEXT_SECRET_KEY}) in ns/{harness_ns}"
+            )
+            return secret_name
+        if not result.success:
+            context.logger.log_warning(
+                f"Could not write secret/{secret_name} in ns/{harness_ns} "
+                f"({result.stderr.strip()[:300]}). Harness pods will run WITHOUT "
+                f"the driver kubeconfig: kubectl inside them (metrics scraping, "
+                f"collect_metrics.sh) uses the pod's ServiceAccount, which may "
+                f"lack the access it needs. Grant create/patch on secrets in "
+                f"ns/{harness_ns} to restore it."
+            )
+            return ""
+        context.logger.log_info(
+            f"Kubeconfig for in-pod kubectl stored in secret/{secret_name} "
+            f"(ns/{harness_ns})"
+        )
+        return secret_name
 
     @staticmethod
     def _b64encode_filter(value: str) -> str:
