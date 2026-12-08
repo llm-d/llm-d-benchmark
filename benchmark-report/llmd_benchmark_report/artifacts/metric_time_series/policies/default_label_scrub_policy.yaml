@@ -1,0 +1,89 @@
+# Default Prometheus label scrub policy for metric-time-series artifacts.
+#
+# Labels are grouped by how they map to StackRecord's pseudonym domains so
+# cross-artifact joins survive scrubbing without leaking cluster identities.
+policy_version: "0.1"
+
+# Prometheus label keys whose values are Kubernetes Pod names -> pseudonymized
+# in the `Pod` domain (`pod-<12hex>`), matching StackRecord's `Pod.metadata.name`.
+pod_name_labels:
+  - pod
+  - pod_name
+  - exported_pod
+  - kubernetes_pod_name
+
+# Prometheus label keys whose values are Kubernetes Namespace names -> `ns-<12hex>`.
+namespace_labels:
+  - namespace
+  - namespace_name
+  - exported_namespace
+  - kubernetes_namespace
+
+# Prometheus label keys whose values are Kubernetes Node names -> `node-<12hex>`.
+node_name_labels:
+  - node
+  - node_name
+  - Hostname
+  - hostname
+  - kubernetes_node
+
+# Prometheus label keys whose values are Kubernetes Service names -> `service-<12hex>`.
+service_name_labels:
+  - service
+  - service_name
+  - exported_service
+
+# Prometheus label keys whose values are host/IP endpoints (e.g. `10.0.1.5:8000`).
+# The host/IP portion is scrubbed as an identifier alias while preserving the port.
+endpoint_labels:
+  - instance
+
+# Metric dimension labels whose values are public telemetry vocabulary and stay
+# readable (still passed through string secret/identifier scrubbers).
+allowed_public_labels:
+  - le
+  - quantile
+  - status
+  - status_code
+  - code
+  - method
+  - endpoint
+  - finished_reason
+  - finish_reason
+  - engine
+  - gpu
+  - device
+  - modelName
+  - driver_version
+  - DCGM_FI_DRIVER_VERSION
+  - GPU_I_PROFILE
+  - GPU_I_ID
+  - container
+  - container_name
+  - exported_container
+  - stage
+  - stage_id
+  - outcome
+  - error_type
+  - role
+  - component
+  - channel
+  - tier
+  - fidelity
+  - job
+  - model_name
+  - accelerator_type
+  - chip_id
+  - core_id
+
+# Label keys that carry sensitive cluster/cloud/hardware identity and are always
+# aliased per key (`REDACTED_VALUE.<12hex>`). Unknown keys also default to this rule.
+withheld_identity_labels:
+  - cluster
+  - cluster_name
+  - project_id
+  - location
+  - zone
+  - region
+  - UUID
+  - pci_bus_id

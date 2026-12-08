@@ -10,6 +10,13 @@ from .base import (
     ValidationIssue,
     is_compatible_schema_version,
 )
+from .metric_time_series import (
+    LabelScrubPolicy,
+    MetricSample,
+    MetricTimeSeries,
+    MetricTimeSeriesParquetWriter,
+    read_metric_time_series_rows,
+)
 from .payload import (
     ChunkedParquetWriter,
     PayloadFormat,
@@ -47,6 +54,10 @@ __all__ = [
     "ArtifactHeader",
     "ChunkedParquetWriter",
     "IdentityMap",
+    "LabelScrubPolicy",
+    "MetricSample",
+    "MetricTimeSeries",
+    "MetricTimeSeriesParquetWriter",
     "PayloadFormat",
     "PayloadRef",
     "PolicyScrubber",
@@ -66,6 +77,7 @@ __all__ = [
     "generate_run_salt",
     "is_compatible_schema_version",
     "load_artifact",
+    "read_metric_time_series_rows",
     "read_parquet_payload",
     "register",
     "sha256_file",
