@@ -1350,6 +1350,8 @@ Configured under the top-level `monitoring` section in `defaults.yaml`:
 | `monitoring.metricsPath` | `/metrics` | Prometheus scrape path |
 | `monitoring.scrapeInterval` | `"30s"` | Prometheus scrape interval |
 | `monitoring.timeSeriesMetrics` | See `defaults.yaml` | Metrics retained for processing and benchmark-report observability. Custom Prometheus metrics can be added without code changes. |
+| `monitoring.podSelector` | `""` | Label selector for the vLLM pods the harness scrapes when `metricsScrapeEnabled` (env `LLMDBENCH_METRICS_POD_SELECTOR`). Empty: auto-discovery, see [Pod Discovery](../docs/metrics_collection.md#pod-discovery) |
+| `monitoring.eppPodSelector` | `""` | Label selector for the EPP pods the harness scrapes (env `LLMDBENCH_METRICS_EPP_POD_SELECTOR`). Empty: auto-discovery |
 | `monitoring.installPrometheusCrds` | `false` | Install Prometheus CRDs (PodMonitor, ServiceMonitor) during standup. Required for clusters without Prometheus Operator (e.g. Kind). |
 
 When `monitoring.enabled` is `true` and running on OpenShift, the `03_cluster-monitoring-config.yaml.j2` template renders a ConfigMap to enable user workload monitoring.
