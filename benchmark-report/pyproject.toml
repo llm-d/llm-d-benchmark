@@ -18,6 +18,9 @@ dependencies = [
     "numpy",
 ]
 
+[project.optional-dependencies]
+parquet = ["pyarrow>=14.0"]
+
 [project.urls]
 Homepage = "https://llm-d.ai"
 Repository = "https://github.com/llm-d/llm-d-benchmark"
@@ -30,7 +33,12 @@ where = ["."]
 include = ["llmd_benchmark_report", "llmd_benchmark_report.*", "benchmark_report"]
 
 [tool.setuptools.package-data]
-llmd_benchmark_report = ["*.yaml", "*.json"]
+llmd_benchmark_report = [
+    "*.yaml",
+    "*.json",
+    "artifacts/**/*.yaml",
+    "artifacts/**/*.json",
+]
 
 [tool.black]
 line-length = 88
