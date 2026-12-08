@@ -58,6 +58,14 @@ from llmdbenchmark.utilities.archive import (
     remote_stream_wrap,
 )
 from llmdbenchmark.utilities.cloud_upload import upload_results_dir
+from llmdbenchmark.run.run_budget import (
+    budget_spent,
+    budgeted_timeout,
+    final_snapshot_script,
+    hook_for,
+    run_budget_settings,
+    stop_request_script,
+)
 from llmdbenchmark.utilities.endpoint import reset_caches_pods
 
 #: Scopes a wait to one treatment's pods. ``app`` stays as-is: cleanup selects
@@ -443,6 +451,14 @@ class DeployHarnessStep(Step):
             )
 
         for batch_idx, batch in enumerate(batches, 1):
+            if budget_spent(context):
+                left = sum(len(b) for b in batches[batch_idx - 1 :])
+                context.run_budget_expired = True
+                context.logger.log_warning(
+                    f"--run-budget spent: not starting the remaining {left} "
+                    f"treatment(s)"
+                )
+                break
             names = ", ".join(s.label for s in batch)
             shape = f"{len(batch)} concurrent" if len(batch) > 1 else "sequential"
             label = f"'{batch[0].group}': " if batch[0].group else ""
@@ -562,6 +578,10 @@ class DeployHarnessStep(Step):
 
         for attempt in range(1, max_attempts + 1):
             treatment_start = time.time()
+            # Serving-pod logs are captured from here on (Phase 4).
+            treatment_start_utc = time.strftime(
+                "%Y-%m-%dT%H:%M:%SZ", time.gmtime(treatment_start)
+            )
             treatment_errors = []
 
             timestamp = int(time.time())
@@ -601,6 +621,11 @@ class DeployHarnessStep(Step):
 
             summary_pod: str | None = None
             summary_done = True
+            # pod -> its results dir, for --run-budget's in-pod stop requests.
+            pod_results_dirs: dict[str, str] = {}
+            # --run-budget's backstop ran: the harness did not stop by itself, so
+            # what is collected is partial and the raw dumps are left behind.
+            budget_backstop = False
 
             for parallel_idx in range(1, spec.parallelism + 1 + int(run_summary)):
                 is_summary = parallel_idx > spec.parallelism
@@ -836,6 +861,7 @@ class DeployHarnessStep(Step):
                     )
                 else:
                     treatment_pod_names.append(pod_name)
+                    pod_results_dirs[pod_name] = results_dir
                     context.logger.log_info(
                         f"Deployed pod '{pod_name}' "
                         f"(experiment={experiment_id}, "
@@ -867,30 +893,48 @@ class DeployHarnessStep(Step):
                 and not context.harness_debug
                 and spec.timeout != 0
             ):
-                if context.no_pvc:
-                    # emptyDir pods sleep after finishing, so pod phase can't
-                    # signal completion -- poll for the sentinel instead.
-                    wait_errors = wait_for_harness_sentinels(
-                        spec.cmd,
-                        treatment_pod_names,
-                        spec.harness_ns,
-                        f"{spec.results_dir_prefix}/{HARNESS_DONE_SENTINEL}",
-                        spec.timeout,
-                        context,
-                        container=REPORT_CONTAINER if task_reports else None,
+
+                def _wait(timeout: int) -> list[str]:
+                    # Under --run-budget the wait ends on the wall clock: the
+                    # helpers' own timeout counts poll sleeps only.
+                    budget = (
+                        {"deadline": time.monotonic() + timeout}
+                        if context.run_budget is not None
+                        else {}
                     )
-                else:
+                    if context.no_pvc:
+                        # emptyDir pods sleep after finishing, so pod phase can't
+                        # signal completion -- poll for the sentinel instead.
+                        return wait_for_harness_sentinels(
+                            spec.cmd,
+                            treatment_pod_names,
+                            spec.harness_ns,
+                            f"{spec.results_dir_prefix}/{HARNESS_DONE_SENTINEL}",
+                            timeout,
+                            context,
+                            container=REPORT_CONTAINER if task_reports else None,
+                            **budget,
+                        )
                     # '!=' also matches pods without the label, so only the
                     # summary pod is left out
-                    wait_errors = wait_for_pods_by_selector(
+                    return wait_for_pods_by_selector(
                         spec.cmd,
                         f"app={spec.pod_label},{TREATMENT_LABEL}={treatment_label_value},"
                         f"{ROLE_LABEL}!={RUN_SUMMARY_ROLE}",
                         spec.harness_ns,
-                        spec.timeout,
+                        timeout,
                         context,
                         helper_containers=(REPORT_CONTAINER,) if task_reports else (),
+                        **budget,
                     )
+
+                wait_errors = _wait(budgeted_timeout(spec.timeout, context))
+                if wait_errors and budget_spent(context):
+                    budget_backstop = not self._stop_for_run_budget(
+                        spec, pod_results_dirs, context, _wait
+                    )
+                    # Partial results are the point of a budget, not a failure.
+                    wait_errors = []
                 if wait_errors:
                     treatment_errors.extend(wait_errors)
                 if summary_pod:
@@ -911,6 +955,7 @@ class DeployHarnessStep(Step):
                 )
 
             # Phase 3: collect this treatment's results
+            stop_excludes = run_budget_settings(spec.plan_config)[1]
             pvc_results: tuple[str, str, str, list[str]] | None = None
             if not no_pods and not context.dry_run and not context.harness_debug:
                 if context.no_pvc:
@@ -925,6 +970,7 @@ class DeployHarnessStep(Step):
                         treatment_pod_names,
                         context,
                         container=REPORT_CONTAINER if task_reports else None,
+                        exclude=stop_excludes if budget_backstop else (),
                     )
                 else:
                     collector = (
@@ -932,13 +978,23 @@ class DeployHarnessStep(Step):
                         if context.collect_skip
                         else self._collect_treatment_results_discovery
                     )
+                    collect_kwargs = (
+                        {"exclude": stop_excludes}
+                        if budget_backstop and not context.collect_skip
+                        else {}
+                    )
                     data_pod, discovered, collect_errors = collector(
                         spec.cmd,
                         experiment_id,
                         spec.harness_ns,
                         spec.results_dir_prefix,
                         context,
-                        harness_settled=not treatment_errors and summary_done,
+                        harness_settled=(
+                            not treatment_errors
+                            and summary_done
+                            and not budget_backstop
+                        ),
+                        **collect_kwargs,
                     )
                     if data_pod and discovered:
                         # The names the PVC actually holds: the entrypoint may not
@@ -982,6 +1038,7 @@ class DeployHarnessStep(Step):
                         spec.model_label,
                         pod_results_dir,
                         context,
+                        serving_since=treatment_start_utc,
                     )
 
             # Phase 5: clean up this treatment's pods
@@ -1016,11 +1073,13 @@ class DeployHarnessStep(Step):
             # Result validation gate (opt-in): fail the attempt if the
             # harness reported failed sessions, even when every phase above
             # succeeded.
+            # A budget-stopped harness ends with sessions cut short on purpose.
             if (
                 not treatment_errors
                 and context.validate_failures
                 and not context.dry_run
                 and not context.harness_debug
+                and not context.run_budget_expired
             ):
                 try:
                     validation_errors = self._validate_failures(
@@ -1061,6 +1120,9 @@ class DeployHarnessStep(Step):
                 f"'{treatment_label}' failed ({int(elapsed)}s){attempt_suffix}: "
                 f"{len(treatment_errors)} error(s)"
             )
+            if context.run_budget_expired:
+                # No time for another attempt, and its results are all there is.
+                break
             if attempt < max_attempts and not context.dry_run:
                 self._delete_faulty_results(context, experiment_id, spec.parallelism)
 
@@ -1071,6 +1133,96 @@ class DeployHarnessStep(Step):
             )
 
         return treatment_succeeded, errors, total_deployed
+
+    @staticmethod
+    def _stop_for_run_budget(
+        spec: "_TreatmentSpec",
+        pod_results_dirs: dict[str, str],
+        context: ExecutionContext,
+        wait,
+    ) -> bool:
+        """Stop a treatment's harness pods once --run-budget is spent.
+
+        ``wait(timeout)`` is the treatment's own completion wait. Returns True
+        when the harness ended by itself within ``harness.runBudget.graceSeconds``
+        -- its results are complete up to the stop -- and False after running the
+        backstop (a final collect_metrics.sh snapshot under --monitoring); the
+        caller then collects what is there and deletes the pods as usual.
+        """
+        context.run_budget_expired = True
+        hook = hook_for(spec.harness_name)
+        grace, excludes = run_budget_settings(spec.plan_config)
+        log = context.logger
+        log.log_warning(
+            f"--run-budget of {context.run_budget}s spent with treatment "
+            f"'{spec.label}' still running on {len(pod_results_dirs)} pod(s)"
+        )
+        if context.run_budget_profile_bounded:
+            log.log_info(
+                f"--run-budget: the workload profile was bounded to the budget; "
+                f"waiting up to {grace}s for the harness to end on its own..."
+            )
+            if not wait(grace):
+                log.log_info("--run-budget: harness ended on its own bound")
+                return True
+
+        for pod, results_dir in pod_results_dirs.items():
+            result = spec.cmd.kube_exec(
+                pod,
+                "sh",
+                "-c",
+                stop_request_script(results_dir, hook),
+                namespace=spec.harness_ns,
+                check=False,
+                timeout=60,
+            )
+            log.log_info(
+                f"--run-budget: asked pod '{pod}' to stop "
+                + (
+                    f"(SIG{hook.stop_signal} to "
+                    f"{(result.stdout or '').strip() or 0} process(es))"
+                    if result.success and hook.stop_process
+                    else "(no stop hook for this harness)"
+                    if result.success
+                    else f"(exec failed: {(result.stderr or '').strip()[:200]})"
+                )
+            )
+
+        if hook.stop_process:
+            log.log_info(
+                f"--run-budget: waiting up to {grace}s for '{spec.harness_name}' "
+                f"to write its reports and finish..."
+            )
+            if not wait(grace):
+                log.log_info("--run-budget: harness stopped gracefully")
+                return True
+
+        log.log_warning(
+            "--run-budget: harness did not stop by itself; collecting partial "
+            "results"
+            + (f" without {', '.join(excludes)}" if excludes else "")
+            + " and deleting its pods"
+        )
+        monitoring = (spec.plan_config or {}).get("monitoring", {}) or {}
+        if str(monitoring.get("metricsScrapeEnabled", False)).lower() == "true":
+            for pod, results_dir in pod_results_dirs.items():
+                result = spec.cmd.kube_exec(
+                    pod,
+                    "bash",
+                    "-c",
+                    final_snapshot_script(results_dir),
+                    namespace=spec.harness_ns,
+                    check=False,
+                    timeout=300,
+                )
+                if result.success:
+                    log.log_info(f"--run-budget: final metrics snapshot from '{pod}'")
+                else:
+                    log.log_warning(
+                        f"--run-budget: final metrics snapshot failed in '{pod}': "
+                        f"{(result.stderr or '').strip()[:200]}"
+                    )
+        return False
 
     @staticmethod
     def _treatment_group_name(treatment: dict | None) -> str | None:
@@ -1415,6 +1567,7 @@ class DeployHarnessStep(Step):
         dir_compressed: bool,
         members: tuple[str, ...] | None = None,
         container: str | None = None,
+        exclude: tuple[str, ...] = (),
     ) -> CommandResult:
         """Copy one remote results directory from ``source_pod`` to ``local_path``.
 
@@ -1424,10 +1577,13 @@ class DeployHarnessStep(Step):
         exec streams (``tar: Unexpected EOF``) are transient, and extractall
         overwrites so a partial extraction from a failed attempt is harmless.
 
-        ``members`` forces the stream path: ``kubectl cp`` copies a whole directory
-        or nothing.
+        ``members`` and ``exclude`` (basename globs left behind, as
+        ``tar --exclude``) force the stream path: ``kubectl cp`` copies a whole
+        directory or nothing.
         """
-        if not fast_collect and not members:
+        if members and exclude:
+            members = tuple(m for m in members if m not in exclude)
+        if not fast_collect and not members and not exclude:
             return cmd.kube(
                 "cp",
                 "--retries=5",
@@ -1439,7 +1595,7 @@ class DeployHarnessStep(Step):
             )
         # A selected set is never already-compressed bytes, so it takes the
         # transfer codec like any other plain tree.
-        streaming_archive = dir_compressed and not members
+        streaming_archive = dir_compressed and not members and not exclude
         # Auto-detected binary + kubeconfig/context/namespace flags.
         kube_argv = [
             cmd._kube_bin,
@@ -1459,7 +1615,9 @@ class DeployHarnessStep(Step):
             pipeline = (
                 _remote_select_script(remote_dir, members)
                 if members
-                else f"tar cf - -C {shlex.quote(remote_dir)} ."
+                else "tar cf - "
+                + "".join(f"--exclude={shlex.quote(p)} " for p in exclude)
+                + f"-C {shlex.quote(remote_dir)} ."
             )
             # bash, not sh: the wrap needs pipefail. The script goes straight
             # to Popen as argv, so no local shell ever re-parses it.
@@ -1609,6 +1767,7 @@ class DeployHarnessStep(Step):
         results_dir_prefix: str,
         context: ExecutionContext,
         harness_settled: bool = True,
+        exclude: tuple[str, ...] = (),
     ) -> tuple[str | None, dict[str, bool], list[str]]:
         # ``fast`` exists because ``oc cp`` costs ~95 min/dir: the ~1.5 GB
         # per_request_lifecycle_metrics.json crosses the exec stream at ~0.3 MB/s.
@@ -1642,6 +1801,7 @@ class DeployHarnessStep(Step):
                 fast_collect=fast_collect,
                 dir_compressed=dir_compressed,
                 members=members,
+                exclude=exclude,
             )
             if not cp_result.success:
                 errors.append(f"Failed to copy {dir_name}: {cp_result.stderr[:200]}")
@@ -1667,6 +1827,7 @@ class DeployHarnessStep(Step):
         pod_names: list[str],
         context: ExecutionContext,
         container: str | None = None,
+        exclude: tuple[str, ...] = (),
     ) -> list[str]:
         """Collect results directly from each harness pod (--no-pvc mode).
 
@@ -1743,6 +1904,7 @@ class DeployHarnessStep(Step):
                     dir_compressed=False,
                     members=KEEP_PLAIN if context.collect_results_only else None,
                     container=container,
+                    exclude=exclude,
                 )
                 if cp_result.success:
                     file_count = sum(1 for f in local_path.rglob("*") if f.is_file())

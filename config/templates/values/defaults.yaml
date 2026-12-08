@@ -2022,6 +2022,17 @@ harness:
     memoryLimit: 2Gi
   runSummary:
     waitTimeout: 300
+  # What `run --run-budget` does once the budget runs out with the harness still
+  # running (see "Run budget" in llmdbenchmark/run/README.md).
+  runBudget:
+    # Seconds the harness gets, after being asked to stop, to write its reports.
+    graceSeconds: 300
+    # Basename globs left behind when the harness had to be stopped without
+    # finishing: raw per-request dumps that can reach GBs. A harness that stops
+    # by itself keeps them, as does a run with no budget.
+    excludeOnStop:
+      - per_request_lifecycle_metrics.json   # inference-perf
+      - profile_export.jsonl                 # aiperf
 
 # ============================================================================
 # EXPERIMENT RUNTIME DEFAULTS
