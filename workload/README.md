@@ -255,10 +255,14 @@ generates reports and llm-d-benchmark collects results. Sweep-generated stages
 do not emit the event because their final stage is not known from the rendered
 profile before load generation starts.
 
-For shared-prefix chat multi-turn workloads, the inference-perf wrapper loads
-`inference_perf_chat_multiturn.py` before invoking inference-perf. The adapter
-keeps multi-turn history as chat messages, which is required for profiles such
-as `speculative_prefill_multi_turn.yaml.in` that use `api.type: chat`. It also
+For shared-prefix chat multi-turn workloads, the inference-perf wrapper runs
+inference-perf through `python -m inference_perf_chat_multiturn`, which patches
+inference-perf first. Running the adapter as the main module also patches the
+load generator workers, which inference-perf 0.7.1 and later start with
+`forkserver`. The adapter keeps multi-turn history as chat messages, which is
+required for profiles such as `speculative_prefill_multi_turn.yaml.in` that use
+`api.type: chat`; inference-perf itself supports multi-turn shared prefix only
+with `api.type: completion`. It also
 removes Qwen-style `<think>...</think>` content from assistant history so hidden
 reasoning is not fed into the next request.
 The `speculative_prefill_multi_turn.yaml.in` profile enables client-side

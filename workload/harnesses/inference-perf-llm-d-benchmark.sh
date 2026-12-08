@@ -41,7 +41,9 @@ if [[ "${LLMDBENCH_VLLM_COMMON_METRICS_SCRAPE_ENABLED:-false}" == "true" ]]; the
 fi
 
 start=$(date +%s.%N)
-python -c 'import inference_perf_chat_multiturn; inference_perf_chat_multiturn.apply_patch(); import inference_perf; inference_perf.main_cli()' $LLMDBENCH_HARNESS_ARGS \
+# Run the adapter as the main module so inference-perf's forkserver workers
+# re-import it and apply the patch too (see inference_perf_chat_multiturn.py).
+python -m inference_perf_chat_multiturn $LLMDBENCH_HARNESS_ARGS \
   > >(inference_perf_capture_stream \
     "$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR" \
     stdout.log \
