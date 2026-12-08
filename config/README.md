@@ -1270,6 +1270,10 @@ The `llm-d-benchmark.sh` entrypoint handles:
 4. **Post-benchmark metrics scrape** -- Collects final vLLM metrics after the benchmark completes
 5. **In-container analysis** -- Runs analyzer scripts to produce benchmark reports
 
+#### Which copy of the scripts runs
+
+The harness scripts, their analyzers and `llm-d-benchmark.sh` itself come from your checkout, not the image: step 06 puts them in the `llmdbench-harness-scripts` ConfigMap, and before the entrypoint starts the pod copies them over the image's copies in `/usr/local/bin`. When the pod cannot write there (OpenShift runs it under a random non-root UID), it copies them to `/tmp/llmdbench-harness-scripts` and puts that directory first on `PATH`; the launcher found there runs the harness and analyzer scripts beside it, and falls back to `/usr/local/bin` for any script the ConfigMap lacks. A copy that fails is logged as `WARNING: could not copy ...` in the harness log, and the image's copy runs.
+
 ---
 
 #### eval-containers
@@ -1700,7 +1704,7 @@ pod wait selects it.
 |---|---|
 | `kubectl get deploy -n <ns> -l llm-d.ai/autoscaling-dry-run-of` | `READY 0/N`: `N` is the current decision |
 | `kubectl get hpa -n <ns>` | the usual KEDA HPA: targets, desired replicas, `SuccessfulRescale` events |
-| run results `metrics/processed/replica_status_timeseries.json` (with `monitoring.metricsScrapeEnabled: true`) | the shadow is recorded with role `<role>-dryrun`: `desired_replicas` is the decision over time, next to the real pool. Needs a harness image built with this change; on OpenShift the harness runs non-root and cannot replace its baked-in scripts unless `harness.runAsUser: 0` |
+| run results `metrics/processed/replica_status_timeseries.json` (with `monitoring.metricsScrapeEnabled: true`) | the shadow is recorded with role `<role>-dryrun`: `desired_replicas` is the decision over time, next to the real pool. The harness scripts come from your checkout (see [Which copy of the scripts runs](#which-copy-of-the-scripts-runs)), also on OpenShift |
 | run results `cluster-state` capture (step 09a) | HPA describe/events and the shadow Deployment |
 | run results `<experiment>/autoscaling-sizing.txt` / `.json` | replicas needed for the traffic shape (below) |
 

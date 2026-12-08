@@ -33,6 +33,7 @@ from llmdbenchmark.executor.step import Phase, Step, StepResult
 from llmdbenchmark.run.steps.step_07_deploy_harness import (
     EVAL_ANALYZER,
     EVAL_HARNESS,
+    HARNESS_SCRIPTS_STAGING,
     DeployHarnessStep,
     resolve_harness_executable,
 )
@@ -196,12 +197,7 @@ class DeployHarnessLocalStep(Step):
                 mount_entry = mount_results / entry_host.name
                 if not context.dry_run:
                     entry_host.write_text(
-                        "#!/bin/sh\n"
-                        "for s in /workspace/harnesses/*.sh; do "
-                        'cp "$s" /usr/local/bin/ 2>/dev/null; '
-                        'chmod +x "/usr/local/bin/$(basename "$s")" 2>/dev/null; '
-                        "done\n"
-                        f"{harness_command}\n",
+                        f"#!/bin/sh\n{HARNESS_SCRIPTS_STAGING}\n{harness_command}\n",
                         encoding="utf-8",
                     )
                     # The entry script is a bind-mount source too, so a remote
