@@ -4,6 +4,9 @@ Use a specific harness to generate workloads against a stack serving a large lan
 > [!NOTE]
 > The first `run` against a namespace prepares the harness infrastructure: the harness namespace, an HF token secret, and a preprocess ConfigMap, plus (unless `--no-pvc` is set) the workload PVC and data-access pod. On a fresh namespace this first run pays the PVC bind wait (`--pvc-bind-timeout`, default 240s) before the harness pod can start; later runs against the same namespace reuse the existing infrastructure.
 
+> [!NOTE]
+> The harness pod runs `kubectl` against the cluster (vLLM metrics scraping, `collect_metrics.sh`) with the kubeconfig you ran `llmdbenchmark` with. Each run stores that kubeconfig (base64) under the key `LLMDBENCH_BASE64_CONTEXT_CONTENTS` of the Secret named by `control.contextSecretName` (default `llmdbench-context`) in the harness namespace, and the pod reads `LLMDBENCH_BASE64_CONTEXT_CONTENTS` from it via `secretKeyRef`, so no credential appears in the Pod spec or in the rendered pod YAML saved in the workspace. The run creates the Secret, or patches only that key when it exists, so standup's key in the same Secret is left untouched. Run cleanup keeps the Secret, because standup and other stacks share it; `teardown` deletes it. If the run cannot write the Secret (no `create`/`patch` on secrets), it logs a warning and starts the pod without the kubeconfig, so in-pod `kubectl` falls back to the pod's ServiceAccount.
+
 ## Metrics
 For a discussion of candidate relevant metrics, please consult this [document](https://docs.google.com/document/d/1SpSp1E6moa4HSrJnS4x3NpLuj88sMXr2tbofKlzTZpk/edit?resourcekey=0-ob5dR-AJxLQ5SvPlA4rdsg&tab=t.0#heading=h.qmzyorj64um1)
 
@@ -338,6 +341,55 @@ at standup.
 ## Harnesses
 
 ### [inference-perf](https://github.com/kubernetes-sigs/inference-perf)
+
+#### Endpoints that need an API key
+
+To benchmark an endpoint that rejects requests without a key, such as a LiteLLM
+gateway, put the key in a Secret in the harness namespace and point
+`harness.apiKeySecret` at it:
+
+```bash
+# key.txt holds only the key; --from-file keeps it out of your shell history
+kubectl -n <harness-namespace> create secret generic my-gateway-key --from-file=api-key=key.txt  # pragma: allowlist secret
+
+llmdbenchmark --spec <spec> run -p <harness-namespace> \
+  --endpoint-url http://<gateway>:4000 -l inference-perf -w sanity_random.yaml \
+  --set harness.apiKeySecret.name=my-gateway-key,harness.apiKeySecret.key=api-key
+```
+
+The harness pod gets the key as `HARNESS_API_KEY` through a `secretKeyRef`, and
+inference-perf sends it as `Authorization: Bearer <key>`. The key is never written to a
+ConfigMap, the pod spec, the rendered profile, a shell command line or the results.
+
+| Setting | Default | Meaning |
+| ------- | ------- | ------- |
+| `harness.apiKeySecret.name` | `""` | Secret holding the key. Empty: no key is sent. |
+| `harness.apiKeySecret.key` | `api-key` | Key inside that Secret. |
+
+Limits:
+
+- Only inference-perf sends the key. Other harnesses log a warning and send none.
+- inference-perf 0.7.1 or later is required, since older versions print and save the
+  key in plain text. With an older one the harness stops before sending any request.
+- The harness image must contain this change. On OpenShift the harness runs as a
+  non-root user and cannot replace the scripts baked into the image with the ones in
+  the harness-scripts ConfigMap, so an older image ignores the key (the endpoint
+  answers 401) unless `harness.runAsUser: 0` is allowed. #2254 lets non-root pods use the
+  ConfigMap's scripts.
+- nok8s: there is no Secret. Export `HARNESS_API_KEY` in the shell that runs
+  `llmdbenchmark`. The container gets it with `-e HARNESS_API_KEY`, by name only.
+
+Gateways often restrict their health route to admin keys. inference-perf 0.7.1 probes the
+`vllm` server type's `/health` before the first request and stops at once on a 401 or 403
+(`Server refused the readiness probe`). For such a gateway, wait only until it answers at
+all:
+
+```bash
+  -o server.wait_for=reachable
+```
+
+`reachable` accepts any HTTP response from the health route, and skips the `/v1/models`
+lookup, which needs the model name that `-m` already sets.
 
 ### [guidellm](https://github.com/vllm-project/guidellm.git)
 

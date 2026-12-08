@@ -1991,6 +1991,13 @@ harness:
   loadParallelism: 1
   podLabel: llmdbench-harness-launcher
   debug: false
+  # API key for an endpoint that requires one (a gateway such as LiteLLM), read from a
+  # Kubernetes Secret in the harness namespace. The harness pod gets it as
+  # HARNESS_API_KEY through a secretKeyRef, so the key never enters a ConfigMap, the
+  # pod spec or a rendered profile. inference-perf only (0.7.1+). Empty name: no key.
+  apiKeySecret:
+    name: ""
+    key: api-key
   resources:
     cpu: 16
     memory: 32Gi

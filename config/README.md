@@ -399,7 +399,7 @@ The base configuration file containing every configurable parameter with sensibl
 | `nok8s` | No-Kubernetes deployment settings (disabled by default) -- see [nok8s](../docs/nok8s.md) |
 | `images` | Container image repositories, tags, and pull policies |
 | `vllmCommon` | Shared vLLM settings (ports, KV transfer, flags, volumes, compile cache) |
-| `harness` | Benchmark harness configuration |
+| `harness` | Benchmark harness configuration (`harness.apiKeySecret`: Secret with the endpoint API key, see [run.md](../docs/run.md#endpoints-that-need-an-api-key)) |
 | `wva` | Workload Variant Autoscaler settings |
 | `keda` | Generic KEDA ScaledObjects with configurable Prometheus auth (any cluster) |
 | `control` | Context secret name |
@@ -1264,7 +1264,7 @@ The custom script must be present in the harness container image. It receives th
 
 The `llm-d-benchmark.sh` entrypoint handles:
 
-1. **Kubeconfig setup** -- Configures cluster access inside the pod using the base64-encoded context from `LLMDBENCH_BASE64_CONTEXT_CONTENTS`
+1. **Kubeconfig setup** -- Configures cluster access inside the pod using the base64-encoded context from `LLMDBENCH_BASE64_CONTEXT_CONTENTS`, which the pod reads from the `control.contextSecretName` Secret via `secretKeyRef` (see [docs/run.md](../docs/run.md#concept))
 2. **Pre-benchmark metrics scrape** -- Collects baseline vLLM metrics before the benchmark starts
 3. **Harness execution** -- Runs the selected harness script (e.g., `inference-perf-llm-d-benchmark.sh`) with retry logic
 4. **Post-benchmark metrics scrape** -- Collects final vLLM metrics after the benchmark completes

@@ -81,9 +81,13 @@
           fieldPath: metadata.uid
     - name: LLMDBENCH_VLLM_COMMON_NAMESPACE
       value: "{{ namespace.name }}"
-{% if base64_context_contents is defined and base64_context_contents %}
+{% if context_secret_ref is defined and context_secret_ref %}
+    # The driver's kubeconfig (base64) comes from a Secret, never inline.
     - name: LLMDBENCH_BASE64_CONTEXT_CONTENTS
-      value: "{{ base64_context_contents }}"
+      valueFrom:
+        secretKeyRef:
+          name: {{ context_secret_ref.name }}
+          key: {{ context_secret_ref.key }}
 {% endif %}
     - name: LLMDBENCH_VLLM_COMMON_INFERENCE_PORT
       value: "{{ vllmCommon.inferencePort }}"
@@ -139,6 +143,15 @@
       value: "{{ fma.iterations }}"
     - name: LLMDBENCH_FMA_MAX_INSTANCES
       value: "{{ fma.launcher.maxInstances }}"
+{% endif %}
+{% if harness.apiKeySecret is defined and harness.apiKeySecret.name %}
+    # Endpoint API key (harness.apiKeySecret). Not LLMDBENCH_-prefixed: the
+    # entrypoint prints every LLMDBENCH_* variable to the pod log.
+    - name: HARNESS_API_KEY
+      valueFrom:
+        secretKeyRef:
+          name: {{ harness.apiKeySecret.name }}
+          key: {{ harness.apiKeySecret.key | default('api-key', true) }}
 {% endif %}
 {% if harness.extraEnvVars is defined and harness.extraEnvVars %}
 {% for env_entry in harness.extraEnvVars %}

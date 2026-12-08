@@ -46,6 +46,10 @@ from llmdbenchmark.utilities.kube_helpers import RUN_SUMMARY_SCRIPT, TASK_EXIT_M
 
 EVAL_ANALYZER_PATH = Path("llmdbenchmark/analysis/scripts") / EVAL_ANALYZER
 
+# Endpoint API key the inference-perf harness sends (see harness.apiKeySecret). In
+# nok8s there is no Secret, so it comes from the driver's environment.
+HARNESS_API_KEY_ENV = "HARNESS_API_KEY"
+
 
 class DeployHarnessLocalStep(Step):
     """Run harness container(s) locally against the nok8s endpoint."""
@@ -219,8 +223,15 @@ class DeployHarnessLocalStep(Step):
                 # ssh transport the command is quoted as a unit, so appending to
                 # an already-wrapped prefix would strand these flags outside the
                 # quotes. The HF token is forwarded the same way as in standup.
+                # HARNESS_API_KEY (an endpoint API key, see harness.apiKeySecret)
+                # travels the same way, by name only, and only when it is set.
+                forwarded = [hf_token_env]
+                api_key_flag = ""
+                if os.environ.get(HARNESS_API_KEY_ENV):
+                    forwarded.append(HARNESS_API_KEY_ENV)
+                    api_key_flag = f"-e {HARNESS_API_KEY_ENV} "
                 token_prefix, token_stdin = host.env_forward_stdin(
-                    [hf_token_env], os.environ
+                    forwarded, os.environ
                 )
                 run_tail = (
                     f"run -d --name {name} --network host "
@@ -242,6 +253,7 @@ class DeployHarnessLocalStep(Step):
                     # keep it in sync with the profiles bind-mount below.
                     f"-e LLMDBENCH_RUN_WORKSPACE_DIR=/workspace "
                     f"-e {hf_token_env} "
+                    f"{api_key_flag}"
                     f"-v {mount_results}:/requests "
                     f"-v {mount_profiles}:/workspace/profiles "
                     f"-v {mount_harnesses}:/workspace/harnesses:ro "

@@ -447,6 +447,18 @@ class HarnessRunSummaryConfig(BaseModel):
     waitTimeout: int = Field(ge=1)
 
 
+class HarnessApiKeySecretConfig(BaseModel):
+    """Secret holding the API key the harness sends to the endpoint.
+
+    An empty ``name`` turns it off.
+    """
+
+    model_config = STRICT_CONFIG
+
+    name: str
+    key: str
+
+
 class HarnessConfig(BaseModel):
     """Benchmark harness configuration."""
 
@@ -474,6 +486,7 @@ class HarnessConfig(BaseModel):
     runSummary: HarnessRunSummaryConfig
     helperResources: HarnessResourcesConfig
     evalImage: HarnessImageConfig | None = None
+    apiKeySecret: HarnessApiKeySecretConfig | None = None
     namespace: str | None = None
     pvcSize: str | None = None
     # Cluster-specific overrides supplied via --cluster-config (deep-merged onto
