@@ -14,6 +14,7 @@ Harness Pod (in-cluster)
   |-- collect_metrics.sh start     # continuous Prometheus scraping (every 15s)
   |     |-- collect_replica_status()       # one-time: Deployment/StatefulSet replica counts
   |     |-- collect_pod_startup_times()    # one-time: pod creation-to-Ready durations
+  |     |-- collect_gpu_allocation()        # repeated: GPUs held per pod, DRA-aware
   |     \-- collect_metrics_snapshot()     # repeated: curl /metrics from each vLLM pod
   |
   |-- collect_metrics.sh stop      # sends SIGTERM to collector process
@@ -22,15 +23,19 @@ Harness Pod (in-cluster)
   \-- Results directory:
         metrics/
           raw/                     # per-pod, per-snapshot .log files
+            pods_for_gpu_allocation.json   # last pod list used for GPU accounting
+            resourceclaims.json            # last ResourceClaim list (DRA clusters)
           processed/
             metrics_summary.json   # aggregated statistics per pod per metric
             replica_status.json    # desired vs ready vs available replicas
-            pod_startup_times.json # creation-to-Ready time per pod per node
+            replica_status_timeseries.json  # every replica snapshot, for the report
+            pod_startup_times.json # creation-to-Ready and scheduled-to-Ready per pod
+            gpu_allocation_timeseries.json  # GPUs held per pod, every snapshot
 ```
 
 ### Data Flow
 
-1. **Collection** (`collect_metrics.sh`): Discovers vLLM pods via label selectors, scrapes Prometheus `/metrics` endpoints every 15s via direct HTTP to pod IPs. Also collects one-time infrastructure snapshots (replica counts, startup times).
+1. **Collection** (`collect_metrics.sh`): Discovers vLLM pods via label selectors, scrapes Prometheus `/metrics` endpoints every 15s via direct HTTP to pod IPs. Also collects one-time infrastructure snapshots (replica counts, startup times) and one GPU-allocation sample per interval (see [GPU-Hour Accounting](#gpu-hour-accounting)).
 2. **Processing** (`process_metrics.py`): Parses raw `.log` files, aggregates per-pod statistics (mean, stddev, min, max, p25/p50/p75/p90/p95/p99). Computes ratio metrics (e.g., prefix cache hit rate).
 3. **Report Integration** (`metrics_processor.py`): Loads processed summaries and feeds them into the benchmark report under `results.observability`.
 
@@ -63,6 +68,7 @@ display metadata receive a generated title, filename, and report key.
 | `LLMDBENCH_TIME_SERIES_METRICS` | Rendered from config | JSON representation of `monitoring.timeSeriesMetrics` passed to the harness pod |
 | `METRICS_CURL_TIMEOUT` | `30` | Max seconds per curl request |
 | `LLMDBENCH_METRICS_POD_PATTERN` | `decode` | Fallback pod name pattern for discovery |
+| `LLMDBENCH_GPUS_PER_POD` | `0` | Accelerators per pod when neither container requests nor a ResourceClaim exposes them (simulators that model GPUs as pods). `0` disables the fallback. |
 
 ## Pod Discovery
 
@@ -87,8 +93,9 @@ Only pods with `status.phase=Running` are scraped.
 7. **Pod Startup Times** - Creation-to-Ready duration per pod, per node, grouped by model and role
 8. **EPP Log-Derived Metrics** - Dispatch latency, endpoint scores, request distribution, plugin latencies, saturation config from EPP pod logs
 9. **Benchmark Report Integration** - All metrics surfaced in `results.observability` section
-10. **RBAC Setup** - Automatic ServiceAccount creation with required permissions
-11. **Metrics Storage** - Raw and processed metrics saved to results directory
+10. **GPU-Hour Accounting** - Per-interval scheduled and ready GPUs per pod, from container requests, DRA ResourceClaims, or `LLMDBENCH_GPUS_PER_POD`; windowed `allocated_gpu_hours`, `ready_gpu_hours`, cold-start overhead, and coverage in `results.observability.gpu_hours`
+11. **RBAC Setup** - Automatic ServiceAccount creation with required permissions
+12. **Metrics Storage** - Raw and processed metrics saved to results directory
 
 ### Not Yet Implemented
 
@@ -222,6 +229,34 @@ Per Running vLLM pod:
 - **`node`** - `spec.nodeName`
 - **`model`** - From `llm-d.ai/model` label
 - **`role`** - From `llm-d.ai/role` label
+- **`scheduled_timestamp`** - `conditions[PodScheduled=True].lastTransitionTime`
+- **`cold_start_seconds`** - `ready_timestamp - scheduled_timestamp`: the part of the pod's life it held GPUs without serving
+- **`gpus`** / **`gpu_source`** - Accelerator count and where it came from (`container`, `dra`, `container+dra`, `default`, `none`)
+
+### GPU-Hour Accounting (`gpu_allocation_timeseries.json`)
+
+Every collection interval, `collect_gpu_allocation()` records one sample of how many accelerators each pod holds and whether it is already serving. At report time `metrics_processor.py` integrates the samples over the stage window with a zero-order hold (each sample's counts hold until the next sample) and embeds the result as `results.observability.gpu_hours`:
+
+| Field | Meaning |
+|---|---|
+| `allocated_gpu_hours` | `H_alloc = (1/3600) Σ G_scheduled(t) Δt` - GPUs on scheduled pods, billed from the moment the scheduler binds the pod, including weight loading and graceful drain |
+| `ready_gpu_hours` | `H_ready = (1/3600) Σ G_ready(t) Δt` - GPUs on pods already Ready and serving |
+| `cold_start_gpu_hours` | `H_alloc - H_ready` - allocated GPU time that served no request |
+| `overhead_gpu_fraction` | `cold_start_gpu_hours / allocated_gpu_hours` |
+| `coverage_fraction` | Share of the stage window the samples actually observe. A collector that stopped early cannot pass as a cheap run. |
+| `peak_*_gpus` / `mean_*_gpus` | Peak and time-weighted mean GPU counts |
+| `samples` / `collection_errors` | Snapshots inside the window, and failed lookups excluded as gaps rather than counted as zero GPUs |
+| `units` / `window_start` / `window_end` / `window_seconds` | Scope of the integral |
+
+`H_alloc` is the denominator for goodput per GPU-hour, so it must not depend on how GPUs are requested. Both mechanisms are read and summed:
+
+- **Extended resources** - `nvidia.com/gpu`, `amd.com/gpu`, `intel.com/gpu`, `google.com/tpu` in each container's `resources`. Requests and limits are maxed, not summed (Kubernetes requires them equal for extended resources; summing would double-count), and the value may be an integer or a string quantity.
+- **Dynamic Resource Allocation** - on DRA clusters the pod spec requests no `nvidia.com/gpu` (allocatable is often `0`); the GPUs live in a `ResourceClaim`. Claims are resolved from `spec.resourceClaims[].resourceClaimName` and `status.resourceClaimStatuses[].resourceClaimName` (a template-generated claim name is only written to the status), and the count is the number of devices in `status.allocation.devices.results[]`. A claim whose requested `deviceClassName` names a non-accelerator (`example.com/nic`) contributes nothing; with no class information at all the claim is counted, since a single-purpose claim is normally a GPU claim.
+- **Explicit fallback** - `LLMDBENCH_GPUS_PER_POD` applies only when a pod exposes neither, for stacks that model GPUs as pods (for example inference simulators). `gpu_source=default` records that the count was assumed, so a report cannot pass an assumption off as a measurement.
+
+Pods are filtered to `LLMDBENCH_HARNESS_STACK_NAME` when that matches at least one pod's `llm-d.ai/model` (or `app`) label, so a shared namespace does not bill another stack's GPUs to this stage. A stack whose pods carry no model label is still accounted. Pending pods that are not yet bound hold no GPUs (`scheduled=false`); Succeeded and Failed pods are dropped.
+
+Sampling is only as fine as `METRICS_COLLECTION_INTERVAL` (15 s by default), so a scale-up or scale-down between samples is attributed at the sample boundary. Read `coverage_fraction` alongside the hours: below `1.0` part of the window was not observed, and `collection_errors > 0` means some snapshots were gaps.
 
 ### EPP Log-Derived Metrics (`epp_metrics_summary.json`)
 
@@ -238,6 +273,7 @@ Extracted from EPP pod structured JSON logs by `process_epp_logs.py`:
 | File | Purpose |
 |---|---|
 | `workload/harnesses/collect_metrics.sh` | Main collection driver (pod discovery, scraping, infrastructure snapshots) |
+| `workload/harnesses/gpu_accounting.py` | Per-interval GPU allocation samples (container requests + DRA claims) and startup enrichment |
 | `workload/harnesses/process_metrics.py` | Raw metric aggregation into `metrics_summary.json` |
 | `workload/harnesses/process_epp_logs.py` | EPP log parsing into `epp_metrics_summary.json` |
 | `benchmark-report/llmd_benchmark_report/metrics_processor.py` | Benchmark report integration |
