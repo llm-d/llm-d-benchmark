@@ -34,6 +34,11 @@ from .scrub import (
     alias_scope,
     generate_run_salt,
 )
+from .stack_record import (
+    PublicationPolicy,
+    StackRecord,
+    evaluate_publication,
+)
 
 __all__ = [
     "ARTIFACT_SCHEMA_VERSION",
@@ -46,15 +51,18 @@ __all__ = [
     "PayloadRef",
     "PolicyScrubber",
     "Producer",
+    "PublicationPolicy",
     "Run",
     "RunTime",
     "ScrubPolicy",
     "ScrubPolicyRef",
     "ScrubProfile",
+    "StackRecord",
     "ValidationIssue",
     "alias_scope",
     "artifact_model",
     "atomic_write_bytes",
+    "evaluate_publication",
     "generate_run_salt",
     "is_compatible_schema_version",
     "load_artifact",
