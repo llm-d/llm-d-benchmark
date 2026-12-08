@@ -3,9 +3,51 @@
 import datetime
 import inspect
 from abc import abstractmethod
+from collections.abc import Sequence
 from typing import Any, ClassVar, Literal, get_args, get_origin
 
 from pydantic import BaseModel, ConfigDict, model_validator
+
+# Package-tracked schema version shared by all artifact kinds introduced on the
+# 0.2.x line (see benchmark-report/README.md, "Versioning and compatibility").
+ARTIFACT_SCHEMA_VERSION = "0.2.3"
+
+
+def _parse_version_tuple(version: str) -> tuple[int, int] | None:
+    parts = version.strip().lstrip("v").split(".")
+    if not parts or not parts[0].isdigit():
+        return None
+    major = int(parts[0])
+    minor = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+    return major, minor
+
+
+def is_compatible_schema_version(
+    incoming: str,
+    supported: Sequence[str],
+) -> bool:
+    """Return True when ``incoming`` is on the same compatibility line as ``supported``.
+
+    Matches ``benchmark-report/README.md``: within ``0.y.z``, releases are additive
+    within the same ``(0, y)`` minor line (so ``0.2.4`` is compatible with ``0.2.3``,
+    while ``0.3.0`` is breaking). At ``>=1.0``, compatibility tracks the major version.
+    """
+    inc = _parse_version_tuple(incoming)
+    if inc is None:
+        return False
+    inc_major, inc_minor = inc
+    for ver in supported:
+        sup = _parse_version_tuple(ver)
+        if sup is None:
+            continue
+        sup_major, sup_minor = sup
+        if sup_major == 0:
+            if inc_major == 0 and inc_minor == sup_minor:
+                return True
+        elif inc_major == sup_major:
+            return True
+    return False
+
 
 # Default model_config to apply to Pydantic classes
 MODEL_CONFIG = ConfigDict(
