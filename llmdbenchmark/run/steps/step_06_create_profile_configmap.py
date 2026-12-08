@@ -8,6 +8,8 @@ from llmdbenchmark.utilities.kube_helpers import RUN_SUMMARY_SCRIPT
 
 # ConfigMap name used by the harness pod template (20_harness_pod.yaml.j2).
 HARNESS_SCRIPTS_CONFIGMAP = "llmdbench-harness-scripts"
+# The harness entrypoint (the image's ENTRYPOINT), relative to the repo root.
+HARNESS_LAUNCHER = Path("build") / "llm-d-benchmark.sh"
 
 
 class CreateProfileConfigmapStep(Step):
@@ -258,6 +260,14 @@ class CreateProfileConfigmapStep(Step):
                         f"--from-file={analyzer_file.name}={analyzer_file}",
                     )
                     script_count += 1
+
+        # The launcher travels with the scripts it runs: the pod puts the
+        # ConfigMap copies first on PATH, and this launcher looks for harness
+        # scripts beside itself. The image's launcher only knows
+        # /usr/local/bin, which a non-root pod cannot overwrite.
+        launcher = base_dir / HARNESS_LAUNCHER
+        if launcher.is_file():
+            from_file_args.append(f"--from-file={launcher.name}={launcher}")
 
         run_summary = base_dir / RUN_SUMMARY_SCRIPT
         if run_summary.is_file():

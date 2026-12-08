@@ -74,6 +74,24 @@ REPORT_CONTAINER = "report"
 #: ``workload/harnesses/`` (``nop`` is Python, the rest are shell).
 HARNESS_SCRIPT_SUFFIXES = (".sh", ".py")
 
+#: Copies the mounted scripts ConfigMap over the image's scripts before the
+#: harness runs. A user that cannot write /usr/local/bin (OpenShift's random
+#: UID) gets a directory under /tmp, put first on PATH; the launcher found
+#: there runs the harness scripts beside it. The nok8s entry script runs this;
+#: the harness pod template carries the same commands.
+HARNESS_SCRIPTS_STAGING = """\
+scripts_dir=/usr/local/bin
+if [ ! -w "$scripts_dir" ]; then
+  scripts_dir=/tmp/llmdbench-harness-scripts
+  mkdir -p "$scripts_dir"
+  export PATH="$scripts_dir:$PATH"
+fi
+for script in /workspace/harnesses/*; do
+  [ -f "$script" ] || continue
+  cp "$script" "$scripts_dir/" && chmod +x "$scripts_dir/$(basename "$script")" ||
+    echo "WARNING: could not copy $script to $scripts_dir; the image's copy runs instead" >&2
+done"""
+
 
 def resolve_harness_executable(
     harness_name: str, executable: str, harnesses_dir: Path

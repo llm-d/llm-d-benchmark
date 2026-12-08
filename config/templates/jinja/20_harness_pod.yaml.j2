@@ -191,10 +191,16 @@ spec:
     command: ["sh", "-c"]
     args:
     - >-
+      scripts_dir=/usr/local/bin;
+      if [ ! -w "$scripts_dir" ]; then
+        scripts_dir=/tmp/llmdbench-harness-scripts;
+        mkdir -p "$scripts_dir";
+        export PATH="$scripts_dir:$PATH";
+      fi;
       for script in /workspace/harnesses/*; do
         [ -f "$script" ] || continue;
-        cp "$script" /usr/local/bin/;
-        chmod +x "/usr/local/bin/$(basename "$script")";
+        cp "$script" "$scripts_dir/" && chmod +x "$scripts_dir/$(basename "$script")" ||
+        echo "WARNING: could not copy $script to $scripts_dir; the image's copy runs instead" >&2;
       done;
       {{ harness_command }}
 {% set pod_resources = pod_resources | default(harness.resources, true) %}

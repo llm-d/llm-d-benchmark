@@ -312,6 +312,8 @@ For example, with harness `inference-perf` and executable `llm-d-benchmark.sh`:
 /workspace/harnesses/inference-perf-llm-d-benchmark.sh
 ```
 
+Before the harness runs, the pod copies every script from `/workspace/harnesses/` over the image's copies in `/usr/local/bin`, so the scripts in your checkout win over the ones baked into the image. A pod that cannot write `/usr/local/bin` (OpenShift's random non-root UID) copies them to `/tmp/llmdbench-harness-scripts` and puts that directory first on `PATH` instead; `llm-d-benchmark.sh` ships in the ConfigMap too, and it runs the harness and analyzer scripts found beside it. A harness script that calls a helper (`collect_metrics.sh`, `inference-perf-lifecycle.sh`, a Python module) should look for it in its own directory, not at a fixed path, so the copy it was shipped with is used.
+
 ---
 
 ## Workload Profiles
