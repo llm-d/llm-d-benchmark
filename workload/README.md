@@ -68,6 +68,7 @@ workload/
     guidellm-llm-d-benchmark.sh             # guidellm harness wrapper
     inference-perf-lifecycle.sh
     inference-perf-llm-d-benchmark.sh       # inference-perf harness wrapper
+    inference_perf_api_key.py
     inference_perf_chat_multiturn.py
     inferencemax-llm-d-benchmark.sh         # inferencemax harness wrapper
     lm-eval-llm-d-benchmark.sh              # lm-eval (accuracy) harness wrapper

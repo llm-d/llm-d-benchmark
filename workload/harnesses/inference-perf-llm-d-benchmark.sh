@@ -43,6 +43,9 @@ fi
 start=$(date +%s.%N)
 # Run the adapter as the main module so inference-perf's forkserver workers
 # re-import it and apply the patch too (see inference_perf_chat_multiturn.py).
+# Its main() also adds the harness.apiKeySecret key to argv inside Python
+# (inference_perf_api_key), so the key is never on a shell command line; nothing
+# changes when HARNESS_API_KEY is unset.
 python -m inference_perf_chat_multiturn $LLMDBENCH_HARNESS_ARGS \
   > >(inference_perf_capture_stream \
     "$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR" \

@@ -144,6 +144,15 @@
     - name: LLMDBENCH_FMA_MAX_INSTANCES
       value: "{{ fma.launcher.maxInstances }}"
 {% endif %}
+{% if harness.apiKeySecret is defined and harness.apiKeySecret.name %}
+    # Endpoint API key (harness.apiKeySecret). Not LLMDBENCH_-prefixed: the
+    # entrypoint prints every LLMDBENCH_* variable to the pod log.
+    - name: HARNESS_API_KEY
+      valueFrom:
+        secretKeyRef:
+          name: {{ harness.apiKeySecret.name }}
+          key: {{ harness.apiKeySecret.key | default('api-key', true) }}
+{% endif %}
 {% if harness.extraEnvVars is defined and harness.extraEnvVars %}
 {% for env_entry in harness.extraEnvVars %}
     - name: {{ env_entry.name }}

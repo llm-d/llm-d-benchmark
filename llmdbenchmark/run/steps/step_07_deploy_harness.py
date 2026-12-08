@@ -242,6 +242,14 @@ class DeployHarnessStep(Step):
             context_value=context.harness_name,
             default="inference-perf",
         )
+        if (
+            self._resolve(plan_config, "harness.apiKeySecret.name", default="")
+            and harness_name != "inference-perf"
+        ):
+            context.logger.log_warning(
+                f"harness.apiKeySecret is only read by inference-perf; "
+                f"'{harness_name}' will send no API key"
+            )
         if harness_name == "eval-containers" and context.no_pvc:
             context.logger.log_warning(
                 "--no-pvc: each task has its own emptyDir, so no run summary is "

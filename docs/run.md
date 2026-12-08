@@ -336,6 +336,42 @@ of band instances (up to the hard cap of 8). Env vars:
 
 ### [inference-perf](https://github.com/kubernetes-sigs/inference-perf)
 
+#### Endpoints that need an API key
+
+To benchmark an endpoint that rejects requests without a key, such as a LiteLLM
+gateway, put the key in a Secret in the harness namespace and point
+`harness.apiKeySecret` at it:
+
+```bash
+# key.txt holds only the key; --from-file keeps it out of your shell history
+kubectl -n <harness-namespace> create secret generic my-gateway-key --from-file=api-key=key.txt  # pragma: allowlist secret
+
+llmdbenchmark --spec <spec> run -p <harness-namespace> \
+  --endpoint-url http://<gateway>:4000 -l inference-perf -w sanity_random.yaml \
+  --set harness.apiKeySecret.name=my-gateway-key,harness.apiKeySecret.key=api-key
+```
+
+The harness pod gets the key as `HARNESS_API_KEY` through a `secretKeyRef`, and
+inference-perf sends it as `Authorization: Bearer <key>`. The key is never written to a
+ConfigMap, the pod spec, the rendered profile, a shell command line or the results.
+
+| Setting | Default | Meaning |
+| ------- | ------- | ------- |
+| `harness.apiKeySecret.name` | `""` | Secret holding the key. Empty: no key is sent. |
+| `harness.apiKeySecret.key` | `api-key` | Key inside that Secret. |
+
+Limits:
+
+- Only inference-perf sends the key. Other harnesses log a warning and send none.
+- inference-perf 0.7.1 or later is required, since older versions print and save the
+  key in plain text. With an older one the harness stops before sending any request.
+- The harness image must contain this change. On OpenShift the harness runs as a
+  non-root user and cannot replace the scripts baked into the image with the ones in
+  the harness-scripts ConfigMap, so an older image ignores the key (the endpoint
+  answers 401) unless `harness.runAsUser: 0` is allowed.
+- nok8s: there is no Secret. Export `HARNESS_API_KEY` in the shell that runs
+  `llmdbenchmark`. The container gets it with `-e HARNESS_API_KEY`, by name only.
+
 ### [guidellm](https://github.com/vllm-project/guidellm.git)
 
 ### [vLLM benchmark](https://github.com/vllm-project/vllm/tree/main/benchmarks)

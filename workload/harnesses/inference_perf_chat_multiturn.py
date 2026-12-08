@@ -142,7 +142,9 @@ async def _warm_next_turn(
         config = yaml.safe_load(config_file)
     endpoint = config["server"]["base_url"].rstrip("/")
     headers = {"Content-Type": "application/json"}
-    if api_key := config["server"].get("api_key"):
+    # harness.apiKeySecret passes the key on inference-perf's argv, not in this
+    # file, so fall back to the variable inference_perf_api_key reads.
+    if api_key := config["server"].get("api_key") or os.environ.get("HARNESS_API_KEY"):
         headers["Authorization"] = f"Bearer {api_key}"
     api_config = config["api"]
     for key, value in (api_config.get("headers") or {}).items():
@@ -372,6 +374,11 @@ def apply_patch() -> None:
 
 
 def main() -> None:
+    # harness.apiKeySecret: add the endpoint key to argv before inference-perf
+    # parses it. A no-op when HARNESS_API_KEY is unset.
+    import inference_perf_api_key
+
+    inference_perf_api_key.add_to_argv()
     apply_patch()
     import inference_perf
 
