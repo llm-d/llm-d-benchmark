@@ -458,8 +458,11 @@ images:
 #                NOT consumed by templates)
 #
 helmRepositories:
+  # Metadata only -- Istio is installed by step 02 with `istioctl` from the
+  # GitHub release archive, not from a chart repo. The Google-hosted chart
+  # endpoints (storage.googleapis.com and the gcr.io / *.pkg.dev mirrors in
+  # the `istio-release` project) reject anonymous requests with 403.
   istio:
-    url: https://istio-release.storage.googleapis.com/charts
     sourceRepo: https://github.com/istio/istio
   llmDModelservice:
     url: https://llm-d-incubation.github.io/llm-d-modelservice/
@@ -1942,6 +1945,10 @@ prism:
 # GATEWAY PROVIDERS
 # ============================================================================
 gatewayProviders:
+  istio:
+    namespace: istio-system
+    # Version comes from chartVersions.istiod
+    releaseBaseUrl: https://github.com/istio/istio/releases/download
   agentgateway:
     # Chart version managed in chartVersions.agentgateway
     namespace: agentgateway-system
