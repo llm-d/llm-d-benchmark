@@ -24,8 +24,8 @@ GATEWAY_API_EXTENSION_CRDS = (
     "inferencepoolimports.inference.networking.x-k8s.io",
 )
 
-# CRDs shipped by the agentgateway-crds chart (chartVersions.agentgateway,
-# v1.6.0). They carry no version label, so only presence is checked.
+# CRDs shipped by the agentgateway-crds chart (chartVersions.agentgateway).
+# They carry no version label, so only presence is checked.
 AGENTGATEWAY_CRDS = [
     "agentgatewaybackends.agentgateway.dev",
     "agentgatewayparameters.agentgateway.dev",

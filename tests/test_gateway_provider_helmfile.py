@@ -77,3 +77,23 @@ def test_agentgateway_still_installs_via_helmfile() -> None:
         releases["agentgateway"]["chart"]
         == "oci://cr.agentgateway.dev/charts/agentgateway"
     )
+    assert releases["agentgateway-crds"]["version"] == "0.9.0"
+    assert releases["agentgateway"]["version"] == "0.9.0"
+
+
+def test_agentgateway_default_version_is_used_for_both_charts() -> None:
+    defaults_path = (
+        Path(__file__).resolve().parent.parent
+        / "config"
+        / "templates"
+        / "values"
+        / "defaults.yaml"
+    )
+    defaults = yaml.safe_load(defaults_path.read_text(encoding="utf-8"))
+    values = _agentgateway_values()
+    values["chartVersions"] = defaults["chartVersions"]
+
+    document = yaml.safe_load(_render(values))
+    releases = {release["name"]: release for release in document["releases"]}
+    for name in ("agentgateway-crds", "agentgateway"):
+        assert releases[name]["version"] == defaults["chartVersions"]["agentgateway"]

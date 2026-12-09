@@ -565,7 +565,7 @@ All Helm chart and component versions are centralized in the `chartVersions` sec
 | `chartVersions.llmDModelservice` | `v0.4.16` | llm-d-modelservice Helm chart version |
 | `chartVersions.inferencePool` | `v1.3.0` | Inference pool chart version |
 | `chartVersions.wva` | `auto` | Workload Variant Autoscaler chart (auto-resolved) |
-| `chartVersions.agentgateway` | `v2.2.3` | agentgateway chart version |
+| `chartVersions.agentgateway` | `v1.8.1` | agentgateway chart version |
 | `chartVersions.lws` | `v0.11.0` | LeaderWorkerSet chart version |
 
 Versions set to `auto` are resolved at plan time by `VersionResolver` using `helm search repo` or OCI registry queries. Fixed versions are used as-is.
