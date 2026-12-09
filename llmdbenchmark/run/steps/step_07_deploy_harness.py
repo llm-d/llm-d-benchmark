@@ -30,10 +30,15 @@ from jinja2 import Environment
 
 from llmdbenchmark.executor.command import CommandResult
 from llmdbenchmark.executor.step import Step, StepResult, Phase
-from llmdbenchmark.executor.context import ExecutionContext, is_fma_only_mode
+from llmdbenchmark.executor.context import (
+    RUN_ID_LABEL,
+    ExecutionContext,
+    is_fma_only_mode,
+)
 from llmdbenchmark.utilities.kube_helpers import (
     DATA_ACCESS_LABEL,
     HARNESS_DONE_SENTINEL,
+    LEFTOVER_MIN_IDLE_SECONDS,
     RUN_SUMMARY_SCRIPT,
     TASK_EXIT_MARKER,
     TASK_PID_MARKER,
@@ -680,6 +685,7 @@ class DeployHarnessStep(Step):
                         "cluster_type": context.platform_type,
                         "profile_mounts": spec.profile_mounts,
                         "treatment_label_value": treatment_label_value,
+                        "run_id": context.run_id,
                         "no_pvc": context.no_pvc,
                         "load_parallelism": spec.parallelism,
                     }
@@ -995,15 +1001,18 @@ class DeployHarnessStep(Step):
                 if context.no_cleanup:
                     # Safe across retries: each attempt's pods carry a unique
                     # treatment label value, so leftovers never match the next
-                    # attempt's wait selector. Next run's step 01 removes them.
+                    # attempt's wait selector. A later run's step 01 removes
+                    # them once they have been finished for a while.
                     kube_bin = "oc" if context.is_openshift else "kubectl"
                     context.logger.log_info(
                         f"--no-cleanup: leaving {len(treatment_pod_names)} "
                         f"pod(s) in namespace '{spec.harness_ns}': "
-                        f"{', '.join(treatment_pod_names)}. Delete with: "
-                        f"{kube_bin} delete pod -n {spec.harness_ns} "
-                        f"-l app={spec.pod_label} (the next run also cleans "
-                        f"them up automatically)."
+                        f"{', '.join(treatment_pod_names)}. Delete them and "
+                        f"this run's ConfigMaps with: {kube_bin} delete "
+                        f"pod,configmap -n {spec.harness_ns} "
+                        f"-l {RUN_ID_LABEL}={context.run_id} (a later run also "
+                        f"removes the pods once they have been finished for "
+                        f"{LEFTOVER_MIN_IDLE_SECONDS // 60} min)."
                     )
                 else:
                     delete_pods_by_names(
