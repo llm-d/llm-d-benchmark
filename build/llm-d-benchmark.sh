@@ -128,6 +128,14 @@ counter=1
 while [[ $LLMDBENCH_RUN_EXPERIMENT_HARNESS_LOADGEN_EC -ne 0 && "${counter}" -le $LLMDBENCH_RUN_EXPERIMENT_HARNESS_MAX_TRIES ]]; do
   ${LLMDBENCH_RUN_EXPERIMENT_HARNESS_PATH}
   ec=$?
+  # llmdbenchmark run --run-budget writes this when it asks the harness to stop:
+  # whatever the load generator returned, it was stopped on purpose, so neither
+  # retry it nor fail the pod -- go on to the analyzer with what it wrote.
+  if [[ -f "${LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR}/.llmdbench_stop_requested" ]]; then
+    echo "Stop requested by llmdbenchmark (--run-budget); harness returned ${ec}, not retrying"
+    export LLMDBENCH_RUN_EXPERIMENT_HARNESS_LOADGEN_EC=0
+    break
+  fi
   if [[ $ec -ne 0 ]]; then
     echo "execution of ${LLMDBENCH_RUN_EXPERIMENT_HARNESS_PATH} failed, wating 30 seconds and trying again"
     sleep 30

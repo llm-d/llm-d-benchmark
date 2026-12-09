@@ -537,6 +537,7 @@ llmdbenchmark --version
 | `--generate-config` | | Generate config and exit |
 | `-x DATASET` | `LLMDBENCH_DATASET` | Dataset URL for harness replay |
 | `--wait-timeout N` | `LLMDBENCH_WAIT_TIMEOUT` | Seconds to wait for harness completion |
+| `--run-budget SECONDS` | `LLMDBENCH_RUN_BUDGET` | Overall run budget; stops the harness when it runs out and exits 124 |
 | `--monitoring` | | Enable metrics scraping and EPP log capture during benchmark |
 | `-q` / `--serviceaccount` | `LLMDBENCH_SERVICE_ACCOUNT` | Service account name for harness pods |
 | `-g` / `--envvarspod` | `LLMDBENCH_HARNESS_ENVVARS_TO_YAML` | Comma-separated env var names to propagate into harness pod |

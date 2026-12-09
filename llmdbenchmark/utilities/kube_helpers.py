@@ -215,6 +215,11 @@ def force_remove_finalizers_by_selector(
         )
 
 
+def _past(deadline: float | None) -> bool:
+    """True once a ``time.monotonic()`` deadline, if any, has passed."""
+    return deadline is not None and time.monotonic() >= deadline
+
+
 def wait_for_pods_by_label(
     cmd,
     label: str,
@@ -233,10 +238,13 @@ def wait_for_pods_by_selector(
     timeout: int,
     context: ExecutionContext,
     helper_containers: tuple[str, ...] = (),
+    deadline: float | None = None,
 ) -> list[str]:
     """Wait for pods matching ``selector`` to start and then complete.
 
-    A failure in one of ``helper_containers`` is only a warning.
+    A failure in one of ``helper_containers`` is only a warning. ``timeout``
+    counts poll sleeps only; ``deadline`` (a ``time.monotonic()`` value) also
+    ends the wait on the wall clock.
 
     Uses the same two-phase approach as the original bash:
 
@@ -280,7 +288,7 @@ def wait_for_pods_by_selector(
     waited = 0
     poll = 5
     arrived = False
-    while waited < timeout:
+    while waited < timeout and not _past(deadline):
         ph = _phases()
         if ph and all(p in ARRIVED for p in ph):
             arrived = True
@@ -297,7 +305,7 @@ def wait_for_pods_by_selector(
         f"Waiting for pods (selector={selector}) to complete (timeout={timeout}s)..."
     )
     done = False
-    while waited < timeout:
+    while waited < timeout and not _past(deadline):
         ph = _phases()
         if not ph or all(p in TERMINAL for p in ph):
             done = True
@@ -350,8 +358,11 @@ def wait_for_harness_sentinels(
     timeout: int,
     context: ExecutionContext,
     container: str | None = None,
+    deadline: float | None = None,
 ) -> list[str]:
     """Wait for --no-pvc harness pods to write their completion sentinel.
+
+    ``deadline``: as in :func:`wait_for_pods_by_selector`.
 
     Under ``--no-pvc`` the harness command ends with
     ``echo $? > <sentinel>; sleep infinity`` so the pod stays Running and
@@ -403,7 +414,11 @@ def wait_for_harness_sentinels(
             phase = phase_result.stdout.strip() if phase_result.success else ""
             if phase in ("Succeeded", "Failed"):
                 status[pod] = f"terminal:{phase}"
-        if all(v is not None for v in status.values()) or waited >= timeout:
+        if (
+            all(v is not None for v in status.values())
+            or waited >= timeout
+            or _past(deadline)
+        ):
             break
         _time.sleep(poll)
         waited += poll
@@ -769,10 +784,15 @@ def capture_label_logs(
     dest: Path,
     label_name: str,
     context: ExecutionContext,
+    since: str | None = None,
 ) -> None:
-    """Capture aggregated logs for all pods matching *label* in *namespace*."""
+    """Capture aggregated logs for all pods matching *label* in *namespace*.
+
+    ``since`` (RFC 3339) keeps only lines logged from then on.
+    """
     result = cmd.kube(
         "logs",
+        *((f"--since-time={since}",) if since else ()),
         "--tail=-1",
         "--prefix=true",
         "--all-containers=true",
@@ -798,8 +818,12 @@ def capture_infrastructure_logs(
     model_label: str | None,
     results_dir: Path,
     context: ExecutionContext,
+    serving_since: str | None = None,
 ) -> None:
     """Capture pod status snapshot and infrastructure logs.
+
+    ``serving_since`` (RFC 3339) scopes the model-serving logs to the run; EPP
+    and IGW logs stay whole, since process_epp_logs.py reads their startup lines.
 
     Captures:
     - Pod status (``kubectl get pods -o wide``) \u2192 ``pod_status.txt``
@@ -835,6 +859,7 @@ def capture_infrastructure_logs(
             log_dir / "modelserving_pods.log",
             "model-serving",
             context,
+            since=serving_since,
         )
         # The llm-d-router chart migration renamed the EPP chart and
         # dropped the legacy `inferencepool=<release>-epp` label. The new

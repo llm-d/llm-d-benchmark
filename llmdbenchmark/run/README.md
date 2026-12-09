@@ -121,6 +121,7 @@ llmdbenchmark --spec guides/optimized-baseline run -p <NS> -z
 | `-r DEST` | `LLMDBENCH_OUTPUT` | Results destination: local path, `gs://bucket`, or `s3://bucket` |
 | `-x DATASET` | `LLMDBENCH_DATASET` | Dataset URL for harness replay |
 | `--wait-timeout N` | `LLMDBENCH_WAIT_TIMEOUT` | Seconds to wait for harness completion (default: 3600) |
+| `--run-budget SECONDS` | `LLMDBENCH_RUN_BUDGET` | Overall wall-clock budget for the run; when it runs out the harness is stopped (gracefully where it has a hook), results are collected, pods cleaned up, and the run exits 124. See [Bounding a run](#bounding-a-run---run-budget). Default: none |
 | `--data-access-lookup-attempts N` | `LLMDBENCH_DATA_ACCESS_LOOKUP_ATTEMPTS` | Tries to locate the data-access pod before abandoning result collection (default: 5) |
 | `--data-access-lookup-delay S` | `LLMDBENCH_DATA_ACCESS_LOOKUP_DELAY` | Seconds between those attempts (default: 3.0) |
 | `-z` | `LLMDBENCH_SKIP` | Skip execution, only collect existing results from PVC |
@@ -348,6 +349,63 @@ on-PVC zstd pre-compression does not apply; `emptyDir` usage counts
 against the node's ephemeral storage instead of a provisioned volume.
 
 For a fully PVC-less flow, stand the stack up with `standup --no-pvc` as well.
+
+### Bounding a run (`--run-budget`)
+
+Use `--run-budget SECONDS` when a run must finish within a fixed time, for
+example in CI or on a shared cluster:
+
+```bash
+llmdbenchmark --spec guides/optimized-baseline run -p my-ns -l inference-perf \
+  -w sanity_random.yaml --run-budget 900
+```
+
+The clock starts with the run phase (after plan rendering). Without the flag
+nothing changes. With it:
+
+1. **Profile bound (harnesses with a profile hook).** When the workload profile
+   is rendered, the harness's hook bounds it to the budget left, so the harness
+   ends its own traffic even if the driver goes away. inference-perf:
+   `constant`/`poisson` stages are cut to fit (the run then completes normally,
+   with complete reports for what it ran); each `trace_session_replay` stage
+   gets a wall-clock cap (`timeout`, or `max_stage_duration` when the stage
+   already uses it; a planned `duration` is capped instead). `concurrent` loads
+   have no time bound.
+2. **Deadline.** The harness wait is capped at the budget left. If harness pods
+   are still running when it runs out, the driver:
+   - lets a fully bounded profile end on its own, for up to
+     `harness.runBudget.graceSeconds` (default 300);
+   - asks the harness to stop: it writes `.llmdbench_stop_requested` into each
+     pod's results dir (the launcher, `build/llm-d-benchmark.sh`, then does not
+     retry the load generator and lets the pod finish successfully), and, if the
+     harness has a stop hook, signals its load generator, then waits up to
+     `graceSeconds` for it to write its reports and finish;
+   - otherwise runs the **backstop**: under `--monitoring`, a final
+     `collect_metrics.sh stop`/`snapshot`/`process` in each harness pod;
+     collection of what the harness wrote so far, minus the raw dumps listed in
+     `harness.runBudget.excludeOnStop`; then the usual pod deletion.
+3. Results are collected, analyzed and uploaded as for any run, no further
+   treatments (or retries) start, `--validate-failures` is skipped, and the run
+   exits **124** (as GNU `timeout`). Any other failure still exits 1.
+
+Under `--monitoring`, model-serving pod logs (`logs/modelserving_pods.log`)
+are captured from the start of each treatment, with or without a budget.
+
+| Harness | Profile bound | Stop hook | Budget outcome |
+| --- | --- | --- | --- |
+| inference-perf | `constant`/`poisson` stage durations; `trace_session_replay` stage cap | SIGINT: ends the stage, writes reports, exits 0 | graceful |
+| guidellm, vllm-benchmark, inferencemax, aiperf, nop, eval-containers | -- | -- | backstop |
+
+**Adding a harness.** Add an entry to `HARNESS_HOOKS` in
+`llmdbenchmark/run/run_budget.py`: `stop_process` (a regex for the load
+generator's command line), `stop_signal` (a signal it turns into "stop, write
+reports, exit"), and/or `bound_profile` (a function that bounds a parsed
+profile to N seconds). Both are optional; a harness without an entry gets the
+backstop. Add any large raw output of the harness to
+`harness.runBudget.excludeOnStop` in `config/templates/values/defaults.yaml`.
+
+nok8s runs get the same deadline and stop request through `docker`/`podman exec`;
+their results are bind-mounted, so there is nothing to exclude.
 
 ### Upload results to cloud storage
 

@@ -123,6 +123,7 @@ Executes benchmark experiments against deployed infrastructure.
 | `-r` / `--output` | `LLMDBENCH_OUTPUT` | Results destination (local, gs://, s3://) |
 | `-j` / `--parallelism` | `LLMDBENCH_PARALLELISM` | Parallel harness pods |
 | `--wait-timeout` | `LLMDBENCH_WAIT_TIMEOUT` | Wait timeout in seconds (0 = don't wait) |
+| `--run-budget` | `LLMDBENCH_RUN_BUDGET` | Overall run budget in seconds; stops the harness when it runs out and exits 124 (see `llmdbenchmark/run/README.md`) |
 | `-x` / `--dataset` | `LLMDBENCH_DATASET` | Dataset URL for replay |
 | `--monitoring` | -- | Enable metrics scraping and log capture |
 | `-q` / `--serviceaccount` | `LLMDBENCH_SERVICE_ACCOUNT` | Service account for harness pods |

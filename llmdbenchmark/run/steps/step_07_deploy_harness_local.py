@@ -23,6 +23,7 @@ harness invocation matches the pod path exactly.
 """
 
 import os
+import shlex
 import time
 from pathlib import Path
 
@@ -43,6 +44,13 @@ from llmdbenchmark.utilities.container_host import (
     expand_remote_path,
 )
 from llmdbenchmark.utilities.kube_helpers import RUN_SUMMARY_SCRIPT, TASK_EXIT_MARKER
+from llmdbenchmark.run.run_budget import (
+    budget_spent,
+    budgeted_timeout,
+    hook_for,
+    run_budget_settings,
+    stop_request_script,
+)
 
 EVAL_ANALYZER_PATH = Path("llmdbenchmark/analysis/scripts") / EVAL_ANALYZER
 
@@ -181,6 +189,12 @@ class DeployHarnessLocalStep(Step):
         )
 
         for treatment in treatments:
+            if budget_spent(context):
+                context.run_budget_expired = True
+                context.logger.log_warning(
+                    "--run-budget spent: not starting the remaining treatment(s)"
+                )
+                break
             experiment_id = self._experiment_id(harness_name, treatment)
             pod_profile_name = (
                 DeployHarnessStep._treatment_profile_name(profile_name, treatment)
@@ -363,14 +377,20 @@ class DeployHarnessLocalStep(Step):
                 # `timeout` bounds the client-side wait; the runtime client is
                 # what blocks, so this stays local even for a remote daemon.
                 cmd.execute(
-                    f"timeout {timeout} {host.runtime_cmd('wait', *names)}",
+                    f"timeout {budgeted_timeout(timeout, context)} "
+                    f"{host.runtime_cmd('wait', *names)}",
                     check=False,
                     force=True,
                 )
+                if not context.harness_debug and budget_spent(context):
+                    self._stop_for_run_budget(
+                        cmd, host, task_results, harness_name, plan_config, context
+                    )
                 for name in names:
                     # In debug mode the container runs 'sleep infinity', so the
                     # wait always times out -- there is no harness status to read.
-                    if not context.harness_debug:
+                    # A budget-stopped harness is partial on purpose.
+                    if not context.harness_debug and not context.run_budget_expired:
                         error = self._exit_status_error(cmd, host, name, timeout)
                         if error:
                             errors.append(error)
@@ -577,6 +597,66 @@ class DeployHarnessLocalStep(Step):
                     f"results dir"
                 )
             self._capture_and_remove(cmd, host, name, results_dir)
+
+    @staticmethod
+    def _stop_for_run_budget(
+        cmd, host, task_results: dict[str, str], harness_name, plan_config, context
+    ) -> None:
+        """--run-budget for local containers: the k8s step's stop, minus collection.
+
+        Results are bind-mounted, so whatever the harness wrote is already on
+        the host; the caller removes the containers as usual.
+        """
+
+        def _running() -> list[str]:
+            running = []
+            for name in task_results:
+                state = cmd.execute(
+                    host.runtime_cmd("inspect", "-f", "'{{.State.Running}}'", name),
+                    check=False,
+                    force=True,
+                )
+                if (state.stdout or "").strip() == "true":
+                    running.append(name)
+            return running
+
+        def _wait(grace: int, names: list[str]) -> list[str]:
+            cmd.execute(
+                f"timeout {grace} {host.runtime_cmd('wait', *names)}",
+                check=False,
+                force=True,
+            )
+            return _running()
+
+        running = _running()
+        if not running:
+            return
+        context.run_budget_expired = True
+        hook = hook_for(harness_name)
+        grace, _ = run_budget_settings(plan_config)
+        context.logger.log_warning(
+            f"--run-budget of {context.run_budget}s spent with "
+            f"{len(running)} harness container(s) still running"
+        )
+        if context.run_budget_profile_bounded:
+            running = _wait(grace, running)
+        if running:
+            for name in running:
+                script = stop_request_script(task_results[name], hook)
+                cmd.execute(
+                    host.runtime_cmd("exec", name, "sh", "-c", shlex.quote(script)),
+                    check=False,
+                    force=True,
+                )
+            if hook.stop_process:
+                running = _wait(grace, running)
+        if running:
+            context.logger.log_warning(
+                f"--run-budget: {len(running)} container(s) did not stop by "
+                f"themselves; removing them with what they wrote so far"
+            )
+        else:
+            context.logger.log_info("--run-budget: harness stopped gracefully")
 
     def _exit_status_error(self, cmd, host, name, timeout) -> str | None:
         """Return an error string if harness container *name* did not exit 0.

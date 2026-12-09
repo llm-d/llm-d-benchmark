@@ -245,6 +245,17 @@ class ExecutionContext:  # pylint: disable=too-many-instance-attributes
     # removes leftovers by label.
     no_cleanup: bool = False
 
+    # --run-budget (llmdbenchmark/run/run_budget.py): wall-clock seconds the run
+    # phase may take. None = no budget, today's behaviour. The deadline is a
+    # time.monotonic() value set when the run phase starts (never under
+    # --dry-run). run_budget_expired records that the budget cut the run short,
+    # so the CLI exits RUN_BUDGET_EXIT_CODE. run_budget_profile_bounded is set by
+    # step 05: True when every rendered profile ends its own traffic in time.
+    run_budget: int | None = None
+    run_budget_deadline: float | None = None
+    run_budget_expired: bool = False
+    run_budget_profile_bounded: bool = False
+
     # Teardown timeouts
     fma_teardown_timeout: int = 120
 
@@ -279,6 +290,12 @@ class ExecutionContext:  # pylint: disable=too-many-instance-attributes
 
             self._restart_budget = RestartBudget(self.pod_restart_budget)
         return self._restart_budget
+
+    def run_budget_remaining(self) -> float | None:
+        """Seconds left in the run budget (<= 0 once spent), or None without one."""
+        if self.run_budget_deadline is None:
+            return None
+        return self.run_budget_deadline - time.monotonic()
 
     def record_experiment_id(self, experiment_id: str) -> None:
         """Append a successful treatment's experiment ID under the lock."""

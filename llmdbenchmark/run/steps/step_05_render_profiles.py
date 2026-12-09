@@ -1,5 +1,6 @@
 """Step 04 -- Render workload profile templates with runtime values."""
 
+import copy
 import posixpath
 import shutil
 from pathlib import Path
@@ -25,6 +26,7 @@ from llmdbenchmark.experiment.bands import (
     load_per_band_overrides,
     pair_bands_with_objectives,
 )
+from llmdbenchmark.run.run_budget import hook_for
 from llmdbenchmark.parser.cli_overrides import (
     coerce_value,
     split_override_pairs,
@@ -206,6 +208,10 @@ class RenderProfilesStep(Step):
                 if src_file.is_file() and not src_file.name.endswith(".yaml.in"):
                     shutil.copy2(src_file, output_dir / src_file.name)
 
+        # One entry per profile rendered below: whether --run-budget's profile
+        # hook bounded it (see _apply_run_budget).
+        budget_bounded: list[bool] = []
+
         # Determine treatments. Band discovery fails as a step error (not
         # an exception) so the message reaches the run report.
         try:
@@ -241,6 +247,9 @@ class RenderProfilesStep(Step):
                     )
                 else:
                     render_profile_file(source_file, dest_file, env_map)
+                    budget_bounded.append(
+                        self._apply_run_budget(dest_file, harness_name, context)
+                    )
                     context.logger.log_info(f"Rendered profile: {dest_file.name}")
             else:
                 errors.append(
@@ -313,6 +322,9 @@ class RenderProfilesStep(Step):
                             + classify_override_miss(missed_key)
                         )
 
+                budget_bounded.append(
+                    self._apply_run_budget(dest_file, harness_name, context)
+                )
                 context.logger.log_info(
                     f"Rendered profile: {dest_file.name} (treatment={treatment_name})"
                 )
@@ -332,6 +344,10 @@ class RenderProfilesStep(Step):
                 stack_name=stack_name,
             )
 
+        if getattr(context, "run_budget", None) is not None:
+            context.run_budget_profile_bounded = bool(budget_bounded) and all(
+                budget_bounded
+            )
         context.logger.log_info(f"Profiles rendered to {output_dir}")
         return StepResult(
             step_number=self.number,
@@ -340,6 +356,49 @@ class RenderProfilesStep(Step):
             message=f"Profiles rendered for {stack_name}",
             stack_name=stack_name,
         )
+
+    @staticmethod
+    def _apply_run_budget(
+        dest_file: Path, harness_name: str, context: ExecutionContext
+    ) -> bool:
+        """Let the harness's --run-budget hook bound a rendered profile in place.
+
+        Uses the budget left now, so the harness ends its own traffic by then
+        even if the driver goes away. Returns whether the profile is now fully
+        bounded; a harness without a profile hook leaves it untouched (False).
+        """
+        if getattr(context, "run_budget", None) is None:
+            return False
+        remaining = context.run_budget_remaining()
+        hook = hook_for(harness_name).bound_profile
+        if remaining is None or hook is None:
+            return False
+        try:
+            profile = yaml.safe_load(dest_file.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError) as exc:
+            context.logger.log_warning(
+                f"--run-budget: cannot read {dest_file.name} to bound it: {exc}"
+            )
+            return False
+        if not isinstance(profile, dict):
+            return False
+        seconds = max(1, int(remaining))
+        original = copy.deepcopy(profile)
+        result = hook(profile, seconds)
+        if profile == original:
+            return result.bounded
+        dest_file.write_text(yaml.safe_dump(profile, sort_keys=False), encoding="utf-8")
+        if result.truncated:
+            context.run_budget_expired = True
+            context.logger.log_warning(
+                f"--run-budget: {dest_file.name} plans more traffic than the "
+                f"{seconds}s left; its load stages were cut to fit"
+            )
+        context.logger.log_info(
+            f"--run-budget: bounded {dest_file.name} to {seconds}s of traffic"
+            + ("" if result.bounded else " per stage (the driver stops the rest)")
+        )
+        return result.bounded
 
     def _render_all_debug_profiles(
         self,
