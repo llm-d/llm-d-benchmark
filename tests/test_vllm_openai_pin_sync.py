@@ -79,6 +79,7 @@ def test_llm_d_router_pins_stay_in_sync_with_defaults_and_doc():
     endpoint_picker_pin = defaults["_anchors"]["llm-d-router-endpoint-picker_version"]
     routing_sidecar_pin = defaults["_anchors"]["llm-d-routing-sidecar_version"]
 
+    assert router_chart_pin == endpoint_picker_pin == routing_sidecar_pin
     assert defaults["chartVersions"]["llmDRouter"] == router_chart_pin
     assert defaults["images"]["routerEndpointPicker"]["tag"] == endpoint_picker_pin
     assert defaults["images"]["routingSidecar"]["tag"] == routing_sidecar_pin

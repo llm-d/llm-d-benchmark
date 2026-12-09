@@ -42,7 +42,7 @@ OCI registry at generation (and plan) time.
 | **istiod** | `1.30.6` | tag | `config/templates/values/defaults.yaml` line 504 (`chartVersions.istiod`) | (unknown) |
 | **llmDInfra** | `v1.4.0` | tag (auto-resolved) | `config/templates/values/defaults.yaml` line 505 (`chartVersions.llmDInfra`) | [llm-d-incubation/llm-d-infra](https://github.com/llm-d-incubation/llm-d-infra) (`https://llm-d-incubation.github.io/llm-d-infra/`) |
 | **llmDModelservice** | `v0.4.16` | tag | `config/templates/values/defaults.yaml` line 506 (`chartVersions.llmDModelservice`) | [llm-d-incubation/llm-d-modelservice](https://github.com/llm-d-incubation/llm-d-modelservice) (`https://llm-d-incubation.github.io/llm-d-modelservice/`) |
-| **llmDRouter** | `v1.0.0` | tag | `config/templates/values/defaults.yaml` line 510 (`chartVersions.llmDRouter`) | [llm-d/llm-d-router](https://github.com/llm-d/llm-d-router) |
+| **llmDRouter** | `v1.1.0` | tag | `config/templates/values/defaults.yaml` line 510 (`chartVersions.llmDRouter`) | [llm-d/llm-d-router](https://github.com/llm-d/llm-d-router) |
 | **lws** | `v1.0.0` | tag | `config/templates/values/defaults.yaml` line 516 (`chartVersions.lws`) | [kubernetes-sigs/lws](https://github.com/kubernetes-sigs/lws) |
 
 
@@ -58,8 +58,8 @@ generation (and plan) time.
 | **inferenceSim** | `v1.0.0` | tag | `config/templates/values/defaults.yaml` line 408 (`images.inferenceSim`) | [llm-d/llm-d-inference-sim](https://github.com/llm-d/llm-d-inference-sim) (`ghcr.io/llm-d/llm-d-inference-sim`) |
 | **prism** | `v1.0.0` | tag | `config/templates/values/defaults.yaml` line 414 (`images.prism`) | [llm-d/llm-d-prism](https://github.com/llm-d/llm-d-prism) (`ghcr.io/llm-d/llm-d-prism`) |
 | **python** | `3.10` | tag | `config/templates/values/defaults.yaml` line 445 (`images.python`) | [Docker Hub: python](https://hub.docker.com/_/python) (`python`) |
-| **routerEndpointPicker** | `v1.0.0` | tag | `config/templates/values/defaults.yaml` line 422 (`images.routerEndpointPicker`) | [llm-d/llm-d-router](https://github.com/llm-d/llm-d-router) (`ghcr.io/llm-d/llm-d-router-endpoint-picker`) |
-| **routingSidecar** | `v1.0.0` | tag | `config/templates/values/defaults.yaml` line 428 (`images.routingSidecar`) | [llm-d/llm-d-router](https://github.com/llm-d/llm-d-router) (`ghcr.io/llm-d/llm-d-router-disagg-sidecar`) |
+| **routerEndpointPicker** | `v1.1.0` | tag | `config/templates/values/defaults.yaml` line 422 (`images.routerEndpointPicker`) | [llm-d/llm-d-router](https://github.com/llm-d/llm-d-router) (`ghcr.io/llm-d/llm-d-router-endpoint-picker`) |
+| **routingSidecar** | `v1.1.0` | tag | `config/templates/values/defaults.yaml` line 428 (`images.routingSidecar`) | [llm-d/llm-d-router](https://github.com/llm-d/llm-d-router) (`ghcr.io/llm-d/llm-d-router-disagg-sidecar`) |
 | **udsTokenizer** | `v0.32.0` | tag | `config/templates/values/defaults.yaml` line 434 (`images.udsTokenizer`) | [vllm-project/vllm](https://github.com/vllm-project/vllm) (`docker.io/vllm/vllm-openai`) |
 | **vllm** | `v0.32.0` | tag | `config/templates/values/defaults.yaml` line 394 (`images.vllm`) | [vllm-project/vllm](https://github.com/vllm-project/vllm) (`docker.io/vllm/vllm-openai`) |
 | **vllmOpenai** | `v0.32.0` | tag | `config/templates/values/defaults.yaml` line 400 (`images.vllmOpenai`) | [vllm-project/vllm](https://github.com/vllm-project/vllm) (`docker.io/vllm/vllm-openai`) |
