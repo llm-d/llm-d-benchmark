@@ -119,7 +119,7 @@ llmdbenchmark --spec guides/optimized-baseline run -p <NS> -z
 | `-o OVERRIDES` | `LLMDBENCH_OVERRIDES` | Workload parameter overrides (`param=value,...`) |
 | `-j N` | `LLMDBENCH_PARALLELISM` | Number of parallel harness pods (default: 1) |
 | `-r DEST` | `LLMDBENCH_OUTPUT` | Results destination: local path, `gs://bucket`, or `s3://bucket` |
-| `-x DATASET` | `LLMDBENCH_DATASET` | Dataset URL for harness replay |
+| `-x DATASET` | `LLMDBENCH_DATASET` | Dataset for harness replay: an `s3://` URL, a path in the harness pod, or a local file/directory copied to `/requests/datasets/` on the workload PVC |
 | `--wait-timeout N` | `LLMDBENCH_WAIT_TIMEOUT` | Seconds to wait for harness completion (default: 3600) |
 | `--run-budget SECONDS` | `LLMDBENCH_RUN_BUDGET` | Overall wall-clock budget for the run; when it runs out the harness is stopped (gracefully where it has a hook), results are collected, pods cleaned up, and the run exits 124. See [Bounding a run](#bounding-a-run---run-budget). Default: none |
 | `--data-access-lookup-attempts N` | `LLMDBENCH_DATA_ACCESS_LOOKUP_ATTEMPTS` | Tries to locate the data-access pod before abandoning result collection (default: 5) |

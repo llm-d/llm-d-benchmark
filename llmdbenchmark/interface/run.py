@@ -264,7 +264,13 @@ def add_subcommands(
         "-x",
         "--dataset",
         default=env("LLMDBENCH_DATASET"),
-        help="URL for dataset to be replayed by the harness.",
+        help=(
+            "Dataset to be replayed by the harness: an s3:// URL the harness "
+            "downloads, a path already inside the harness pod (e.g. "
+            "/requests/datasets/trace.csv), or a local file or directory, "
+            "which run copies to /requests/datasets/ on the workload PVC "
+            "before starting the harness (not with --no-pvc)."
+        ),
     )
     run_parser.add_argument(
         "--data-access-timeout",

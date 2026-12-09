@@ -510,7 +510,7 @@ llmdbenchmark --version
 | `-r DEST` | `LLMDBENCH_OUTPUT` | Results destination (local, gs://, s3://) |
 | `-j N` | `LLMDBENCH_PARALLELISM` | Parallel harness pods |
 | `--wait-timeout N` | `LLMDBENCH_WAIT_TIMEOUT` | Seconds to wait for harness completion |
-| `-x DATASET` | `LLMDBENCH_DATASET` | Dataset URL for harness replay |
+| `-x DATASET` | `LLMDBENCH_DATASET` | Dataset for harness replay: an `s3://` URL, a path in the harness pod, or a local file/directory copied to `/requests/datasets/` on the workload PVC |
 | `-d` / `--debug` | `LLMDBENCH_DEBUG` | Debug mode: start harness pods with sleep infinity |
 | `--stop-on-error` | | Abort on first setup treatment failure |
 | `--skip-teardown` | | Leave stacks running for debugging |
@@ -535,7 +535,7 @@ llmdbenchmark --version
 | `-U URL` | `LLMDBENCH_ENDPOINT_URL` | Explicit endpoint URL (run-only mode) |
 | `-c FILE` | | Run config YAML (run-only mode) |
 | `--generate-config` | | Generate config and exit |
-| `-x DATASET` | `LLMDBENCH_DATASET` | Dataset URL for harness replay |
+| `-x DATASET` | `LLMDBENCH_DATASET` | Dataset for harness replay: an `s3://` URL, a path in the harness pod, or a local file/directory copied to `/requests/datasets/` on the workload PVC |
 | `--wait-timeout N` | `LLMDBENCH_WAIT_TIMEOUT` | Seconds to wait for harness completion |
 | `--run-budget SECONDS` | `LLMDBENCH_RUN_BUDGET` | Overall run budget; stops the harness when it runs out and exits 124 |
 | `--monitoring` | | Enable metrics scraping and EPP log capture during benchmark |
