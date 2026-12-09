@@ -122,7 +122,7 @@ _anchors:
   llm-d-uds-tokenizer_version:       &llm-d-uds-tokenizer_version       v0.32.0
   llm-d-inference-sim_version:       &llm-d-inference-sim_version       v1.0.0
   llm-d-benchmark_version:           &llm-d-benchmark_version           nightly
-  llm-d-prism_version:               &llm-d-prism_version               v1.0.0
+  llm-d-prism_version:               &llm-d-prism_version               v1.1.0
 
   # Common labels
   app_label: &app_label llm-d-benchmark-harness
