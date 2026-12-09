@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 
@@ -294,6 +295,50 @@ def test_helm_diff_pinned_from_tool_version_for(
     assert by_name["helm-diff"].pin == "v3.15.7"
     assert by_name["helm-diff"].pin_type == "plugin (version)"
     assert "tool_version_for" in by_name["helm-diff"].location
+
+
+@pytest.mark.parametrize(
+    ("helm_version", "expected_diff"),
+    [("v3.19.0", "v3.13.0"), ("v4.3.3", "v3.15.7"), ("v5.0.0", "v3.15.7")],
+)
+def test_installer_selects_helm_diff_for_helm_major(
+    helm_version: str, expected_diff: str
+) -> None:
+    install = (_REPO_ROOT / "install.sh").read_text(encoding="utf-8")
+    pin_function = "tool_version_for() {" + install.split(
+        "tool_version_for() {", 1
+    )[1].split("\n}", 1)[0] + "\n}"
+    selection = install.split("helm_major=0\n", 1)[1].split(
+        "\n_install_helm_diff()", 1
+    )[0]
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f'{pin_function}\nhelm() {{ echo "$HELM_VERSION"; }}\n'
+            f"helm_major=0\n{selection}\n"
+            'printf "%s %s" "$(tool_version_for helm)" "$helm_diff_version"',
+        ],
+        env={"HELM_VERSION": helm_version, "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    assert result.stdout == f"v4.3.3 {expected_diff}"
+
+
+def test_installer_helm_pins_match_upstream_table(sbom_module) -> None:
+    entries = sbom_module.parse_install_sh(_REPO_ROOT / "install.sh")
+    by_name = {entry.name: entry for entry in entries}
+    table = (_REPO_ROOT / "docs" / "upstream-versions.md").read_text(
+        encoding="utf-8"
+    )
+    for name in ("helm", "helm-diff"):
+        entry = by_name[name]
+        assert (
+            f"| **{name}** | `{entry.pin}` | {entry.pin_type} | {entry.location} |"
+            in table
+        )
 
 
 # --------------------------------------------------------------------------- #
