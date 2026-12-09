@@ -141,3 +141,93 @@ def test_missing_version_is_an_error(tmp_path: Path) -> None:
 
     assert errors == ["Cannot install Istio: chartVersions.istiod is unset"]
     assert not any(" install " in c for c in cmd.executed)
+
+
+@dataclass
+class _HelmCmd:
+    """Records helm invocations so repo add/update can be asserted."""
+
+    fail_repos: tuple[str, ...] = ()
+    calls: list[tuple[str, ...]] = field(default_factory=list)
+    logger: MagicMock = field(default_factory=MagicMock)
+
+    def helm(self, *args: str, **_: Any) -> _Result:
+        self.calls.append(args)
+        if len(args) >= 3 and args[0] == "repo" and args[1] == "add":
+            if args[2] in self.fail_repos:
+                return _Result(success=False, stderr=f"boom: {args[2]}")
+        return _Result()
+
+
+def _repo_config(gateway_class: str = "epponly") -> dict[str, Any]:
+    return {
+        "gateway": {"className": gateway_class},
+        "helmRepositories": {
+            "istio": {"url": "https://istio-release.storage.googleapis.com/charts"},
+            "llmDModelservice": {
+                "url": "https://llm-d-incubation.github.io/llm-d-modelservice/"
+            },
+            "agentgateway": {
+                "name": "agentgateway",
+                "url": "oci://cr.agentgateway.dev/charts/",
+            },
+            "metadataOnly": {"sourceRepo": "https://example.invalid/src"},
+        },
+    }
+
+
+def _update_calls(cmd: _HelmCmd) -> list[tuple[str, ...]]:
+    return [c for c in cmd.calls if c[:2] == ("repo", "update")]
+
+
+def test_repo_update_is_scoped_to_the_repos_this_standup_added() -> None:
+    """A bare `helm repo update` refreshes every repo in the caller's config.
+
+    One unreachable entry -- such as a stale `istio` repo pointing at the
+    Google-hosted charts, which now answers 403 -- then fails the whole
+    standup even for scenarios that never use it.
+    """
+    step = AdminPrerequisitesStep.__new__(AdminPrerequisitesStep)
+    cmd = _HelmCmd()
+    errors: list[str] = []
+
+    step._add_helm_repos(cmd, _repo_config(), errors)
+
+    assert errors == []
+    assert _update_calls(cmd) == [("repo", "update", "llmDModelservice")]
+    # istio is skipped for epponly, agentgateway is OCI, metadataOnly has no url
+    added = [c[2] for c in cmd.calls if c[:2] == ("repo", "add")]
+    assert added == ["llmDModelservice"]
+
+
+def test_repo_update_includes_istio_only_when_istio_is_the_gateway() -> None:
+    step = AdminPrerequisitesStep.__new__(AdminPrerequisitesStep)
+    cmd = _HelmCmd()
+
+    step._add_helm_repos(cmd, _repo_config(gateway_class="istio"), [])
+
+    assert _update_calls(cmd) == [("repo", "update", "istio", "llmDModelservice")]
+
+
+def test_a_failed_repo_add_is_left_out_of_the_update() -> None:
+    step = AdminPrerequisitesStep.__new__(AdminPrerequisitesStep)
+    cmd = _HelmCmd(fail_repos=("llmDModelservice",))
+    errors: list[str] = []
+
+    step._add_helm_repos(cmd, _repo_config(), errors)
+
+    assert errors == [
+        "Failed to add helm repo llmDModelservice: boom: llmDModelservice"
+    ]
+    assert _update_calls(cmd) == []
+
+
+def test_no_update_when_every_repo_is_oci_or_metadata_only() -> None:
+    step = AdminPrerequisitesStep.__new__(AdminPrerequisitesStep)
+    cmd = _HelmCmd()
+    config = _repo_config()
+    del config["helmRepositories"]["llmDModelservice"]
+
+    step._add_helm_repos(cmd, config, [])
+
+    assert _update_calls(cmd) == []

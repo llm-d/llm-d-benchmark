@@ -367,7 +367,7 @@ class AdminPrerequisitesStep(Step):
         """Add configured Helm repositories."""
         helm_repos = plan_config.get("helmRepositories", {})
         gateway_class = plan_config.get("gateway", {}).get("className")
-        added_classic_repo = False
+        added_repos: list[str] = []
 
         for repo_key, repo_info in helm_repos.items():
             # The Istio repository is only required when Istio is the selected
@@ -394,10 +394,16 @@ class AdminPrerequisitesStep(Step):
             if not result.success:
                 errors.append(f"Failed to add helm repo {repo_name}: {result.stderr}")
             else:
-                added_classic_repo = True
+                added_repos.append(repo_name)
 
-        if added_classic_repo:
-            cmd.helm("repo", "update")
+        # Update only the repositories this standup added. A bare
+        # `helm repo update` refreshes every repo in the caller's helm
+        # config and fails the whole standup if any one of them is
+        # unreachable -- e.g. a stale `istio` entry pointing at the
+        # Google-hosted chart repo, which now answers 403, breaks even an
+        # `epponly` scenario that never needed Istio.
+        if added_repos:
+            cmd.helm("repo", "update", *added_repos)
 
     def _install_gateway_api_crds(
         self,
