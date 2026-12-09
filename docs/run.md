@@ -340,16 +340,15 @@ at standup.
 
 ## Harnesses
 
-### [inference-perf](https://github.com/kubernetes-sigs/inference-perf)
-
-#### Endpoints that need an API key
+### Endpoints that need an API key
 
 To benchmark an endpoint that rejects requests without a key, such as a LiteLLM
 gateway, put the key in a Secret in the harness namespace and point
 `harness.apiKeySecret` at it:
 
 ```bash
-# key.txt holds only the key; --from-file keeps it out of your shell history
+# key.txt holds only the key, with no trailing newline (printf '%s' "$KEY" > key.txt);
+# --from-file keeps it out of your shell history
 kubectl -n <harness-namespace> create secret generic my-gateway-key --from-file=api-key=key.txt  # pragma: allowlist secret
 
 llmdbenchmark --spec <spec> run -p <harness-namespace> \
@@ -357,27 +356,45 @@ llmdbenchmark --spec <spec> run -p <harness-namespace> \
   --set harness.apiKeySecret.name=my-gateway-key,harness.apiKeySecret.key=api-key
 ```
 
-The harness pod gets the key as `HARNESS_API_KEY` through a `secretKeyRef`, and
-inference-perf sends it as `Authorization: Bearer <key>`. The key is never written to a
-ConfigMap, the pod spec, the rendered profile, a shell command line or the results.
+The harness pod gets the key as `HARNESS_API_KEY` through a `secretKeyRef`, and every
+harness that sends requests passes it on as `Authorization: Bearer <key>`. The key is
+never written to a ConfigMap, the pod spec, the rendered profile, a shell command line
+or the results.
 
 | Setting | Default | Meaning |
 | ------- | ------- | ------- |
 | `harness.apiKeySecret.name` | `""` | Secret holding the key. Empty: no key is sent. |
 | `harness.apiKeySecret.key` | `api-key` | Key inside that Secret. |
 
+How each harness gets it:
+
+| Harness | How |
+| ------- | --- |
+| inference-perf | `--server.api_key`, added to argv inside Python (`inference_perf_api_key.py`). Needs inference-perf 0.7.1 or later, since older versions print and save the key in plain text; with an older one the harness stops before sending any request. |
+| vllm-benchmark, inferencemax, lm-eval | exported as `OPENAI_API_KEY`, which `vllm bench serve`, `bench_serving` and lm-eval's `local-completions` send |
+| aiperf | `--api-key`, added to argv inside Python (`aiperf_api_key.py`); aiperf's exports redact it |
+| guidellm | `spec.backend.api_key` in a private copy of the scenario (mode 600, deleted when the run ends), which guidellm keeps as a secret value. The copy also routes guidellm's startup check, `GET /health`, to `/v1/models`, unless the scenario routes `/health` itself: gateways such as LiteLLM answer `/health` only for admin keys. |
+| nop | sends no requests |
+
+The endpoint-readiness waits of vllm-benchmark and aiperf (`GET /v1/models`) send the key
+too, through a curl config on a file descriptor. A Secret key that exists but is empty,
+or holds a line break, stops the harness before its first request.
+
+When the endpoint serves the model under a name that is not a Hugging Face id (a
+gateway alias), give the harness the tokenizer: `-o tokenizer=<id>` for aiperf,
+vllm-benchmark and inferencemax, `-o tokenizer.pretrained_model_name_or_path=<id>` for
+inference-perf, `GUIDELLM_TOKENIZER=<id>` with `-g GUIDELLM_TOKENIZER` for guidellm,
+`-o evaluation.tokenizer=<id>` (or `LM_EVAL_TOKENIZER` with `-g`) for lm-eval.
+
 Limits:
 
-- Only inference-perf sends the key. Other harnesses log a warning and send none.
-- inference-perf 0.7.1 or later is required, since older versions print and save the
-  key in plain text. With an older one the harness stops before sending any request.
-- The harness image must contain this change. On OpenShift the harness runs as a
-  non-root user and cannot replace the scripts baked into the image with the ones in
-  the harness-scripts ConfigMap, so an older image ignores the key (the endpoint
-  answers 401) unless `harness.runAsUser: 0` is allowed. #2254 lets non-root pods use the
-  ConfigMap's scripts.
+- The harness image must contain these scripts, or the pod must be able to use the
+  harness-scripts ConfigMap's copies, which non-root pods can since #2254.
 - nok8s: there is no Secret. Export `HARNESS_API_KEY` in the shell that runs
   `llmdbenchmark`. The container gets it with `-e HARNESS_API_KEY`, by name only.
+
+### [inference-perf](https://github.com/kubernetes-sigs/inference-perf)
+
 
 Gateways often restrict their health route to admin keys. inference-perf 0.7.1 probes the
 `vllm` server type's `/health` before the first request and stops at once on a 401 or 403

@@ -62,10 +62,12 @@ experiments/                                # DoE experiment definitions (repo r
 workload/
   harnesses/                                # Benchmark entry-point scripts
     aiperf-llm-d-benchmark.sh
+    aiperf_api_key.py
     collect_metrics.sh
     dpc_log_parser.py
     fma_functions.py
     guidellm-llm-d-benchmark.sh             # guidellm harness wrapper
+    harness_api_key.sh
     inference-perf-lifecycle.sh
     inference-perf-llm-d-benchmark.sh       # inference-perf harness wrapper
     inference_perf_api_key.py

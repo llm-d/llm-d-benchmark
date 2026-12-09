@@ -90,6 +90,19 @@ REPORT_CONTAINER = "report"
 CONTEXT_SECRET_KEY = "LLMDBENCH_BASE64_CONTEXT_CONTENTS"
 DEFAULT_CONTEXT_SECRET = "llmdbench-context"  # pragma: allowlist secret
 
+#: Harnesses whose scripts pass harness.apiKeySecret's key (HARNESS_API_KEY) to
+#: the endpoint; see workload/harnesses/harness_api_key.sh.
+HARNESSES_SENDING_API_KEY = frozenset(
+    {
+        "inference-perf",
+        "vllm-benchmark",
+        "inferencemax",
+        "guidellm",
+        "aiperf",
+        "lm-eval",
+    }
+)
+
 #: Script extensions a harness entry script may ship with under
 #: ``workload/harnesses/`` (``nop`` is Python, the rest are shell).
 HARNESS_SCRIPT_SUFFIXES = (".sh", ".py")
@@ -316,11 +329,11 @@ class DeployHarnessStep(Step):
         )
         if (
             self._resolve(plan_config, "harness.apiKeySecret.name", default="")
-            and harness_name != "inference-perf"
+            and harness_name not in HARNESSES_SENDING_API_KEY
         ):
             context.logger.log_warning(
-                f"harness.apiKeySecret is only read by inference-perf; "
-                f"'{harness_name}' will send no API key"
+                f"harness.apiKeySecret: '{harness_name}' sends no API key "
+                f"(the harnesses that do: {', '.join(sorted(HARNESSES_SENDING_API_KEY))})"
             )
         try:
             harness_env_from_secrets(plan_config)
