@@ -55,7 +55,7 @@ generation (and plan) time.
 | Dependency | Current Pin | Pin Type | File Location | Upstream Repo |
 |---|---|---|---|---|
 | **benchmark** | `nightly` | tag | `config/templates/values/defaults.yaml` line 388 (`images.benchmark`) | [llm-d/llm-d-benchmark](https://github.com/llm-d/llm-d-benchmark) (`ghcr.io/llm-d/llm-d-benchmark`) |
-| **inferenceSim** | `v1.0.0` | tag | `config/templates/values/defaults.yaml` line 408 (`images.inferenceSim`) | [llm-d/llm-d-inference-sim](https://github.com/llm-d/llm-d-inference-sim) (`ghcr.io/llm-d/llm-d-inference-sim`) |
+| **inferenceSim** | `v1.1.0` | tag | `config/templates/values/defaults.yaml` line 408 (`images.inferenceSim`) | [llm-d/llm-d-inference-sim](https://github.com/llm-d/llm-d-inference-sim) (`ghcr.io/llm-d/llm-d-inference-sim`) |
 | **prism** | `v1.0.0` | tag | `config/templates/values/defaults.yaml` line 414 (`images.prism`) | [llm-d/llm-d-prism](https://github.com/llm-d/llm-d-prism) (`ghcr.io/llm-d/llm-d-prism`) |
 | **python** | `3.10` | tag | `config/templates/values/defaults.yaml` line 445 (`images.python`) | [Docker Hub: python](https://hub.docker.com/_/python) (`python`) |
 | **routerEndpointPicker** | `v1.0.0` | tag | `config/templates/values/defaults.yaml` line 422 (`images.routerEndpointPicker`) | [llm-d/llm-d-router](https://github.com/llm-d/llm-d-router) (`ghcr.io/llm-d/llm-d-router-endpoint-picker`) |

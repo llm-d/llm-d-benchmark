@@ -72,6 +72,15 @@ def test_lws_pin_stays_in_sync_with_defaults_and_doc():
     assert _doc_pin_for("lws") == lws_pin
 
 
+def test_inference_sim_pin_stays_in_sync_with_defaults_and_doc():
+    defaults = yaml.safe_load(DEFAULTS_PATH.read_text(encoding="utf-8"))
+
+    inference_sim_pin = defaults["_anchors"]["llm-d-inference-sim_version"]
+
+    assert defaults["images"]["inferenceSim"]["tag"] == inference_sim_pin
+    assert _doc_pin_for("inferenceSim") == inference_sim_pin
+
+
 def test_llm_d_router_pins_stay_in_sync_with_defaults_and_doc():
     defaults = yaml.safe_load(DEFAULTS_PATH.read_text(encoding="utf-8"))
 
