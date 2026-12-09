@@ -10,6 +10,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULTS_PATH = PROJECT_ROOT / "config" / "templates" / "values" / "defaults.yaml"
 UPSTREAM_VERSIONS_PATH = PROJECT_ROOT / "docs" / "upstream-versions.md"
 CPU_SCENARIO_PATH = PROJECT_ROOT / "config" / "scenarios" / "examples" / "cpu.yaml"
+NOK8S_SCENARIO_PATH = PROJECT_ROOT / "config" / "scenarios" / "guides" / "nok8s.yaml"
 BUILD_DOCKERFILE_PATH = PROJECT_ROOT / "build" / "Dockerfile"
 
 
@@ -32,6 +33,7 @@ def _docker_arg_value(content: str, name: str) -> str:
 def test_vllm_and_vllm_openai_pins_stay_in_sync():
     defaults = yaml.safe_load(DEFAULTS_PATH.read_text(encoding="utf-8"))
     cpu_scenario = yaml.safe_load(CPU_SCENARIO_PATH.read_text(encoding="utf-8"))
+    nok8s_scenario = yaml.safe_load(NOK8S_SCENARIO_PATH.read_text(encoding="utf-8"))
     dockerfile = BUILD_DOCKERFILE_PATH.read_text(encoding="utf-8")
 
     vllm_pin = defaults["_anchors"]["vllm-openai_version"]
@@ -39,6 +41,8 @@ def test_vllm_and_vllm_openai_pins_stay_in_sync():
 
     assert defaults["images"]["vllm"]["tag"] == vllm_pin
     assert defaults["images"]["vllmOpenai"]["tag"] == vllm_pin
+    assert defaults["standalone"]["image"]["tag"] == vllm_pin
+    assert defaults["nok8s"]["vllm"]["tag"] == vllm_pin
     assert _doc_pin_for("vllm") == vllm_pin
     assert _doc_pin_for("vllmOpenai") == vllm_pin
     scenarios = cpu_scenario["scenario"]
@@ -49,6 +53,12 @@ def test_vllm_and_vllm_openai_pins_stay_in_sync():
         assert cpu_images["vllmOpenai"]["tag"] == vllm_pin
 
     assert _docker_arg_value(dockerfile, "VLLM_BENCHMARK_BRANCH") == vllm_pin
+    assert _docker_arg_value(dockerfile, "VLLM_BENCHMARK_COMMIT") == vllm_pin
+
+    nok8s_scenarios = nok8s_scenario["scenario"]
+    assert nok8s_scenarios, f"No scenarios defined in {NOK8S_SCENARIO_PATH}"
+    for scenario in nok8s_scenarios:
+        assert scenario["nok8s"]["vllm"]["tag"] == vllm_pin
 
     assert defaults["images"]["udsTokenizer"]["tag"] == uds_tokenizer_pin
     assert _doc_pin_for("udsTokenizer") == uds_tokenizer_pin
