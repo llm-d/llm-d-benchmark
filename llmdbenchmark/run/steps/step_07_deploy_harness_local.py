@@ -54,7 +54,7 @@ from llmdbenchmark.run.run_budget import (
 
 EVAL_ANALYZER_PATH = Path("llmdbenchmark/analysis/scripts") / EVAL_ANALYZER
 
-# Endpoint API key the inference-perf harness sends (see harness.apiKeySecret). In
+# Endpoint API key the harness sends (see harness.apiKeySecret). In
 # nok8s there is no Secret, so it comes from the driver's environment.
 HARNESS_API_KEY_ENV = "HARNESS_API_KEY"
 

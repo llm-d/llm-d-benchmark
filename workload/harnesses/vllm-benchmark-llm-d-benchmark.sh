@@ -4,6 +4,11 @@
 # the pod's writable copy of the scripts ConfigMap, or /usr/local/bin in the image.
 HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# Endpoint API key (harness.apiKeySecret): exported as OPENAI_API_KEY, which
+# vllm bench serve sends as a bearer token. A no-op without a key.
+. "${HARNESS_DIR}/harness_api_key.sh"
+harness_api_key_export_openai || exit 1
+
 # vllm bench serve --save-result writes its result file into the working
 # directory. Run from the results directory: the image's vllm checkout belongs
 # to the image's build user, and a pod running as another UID (OpenShift's
@@ -30,7 +35,7 @@ if [[ -n "$ENDPOINT_URL" && "$ENDPOINT_URL" != "null" ]]; then
   INTERVAL=10
   echo "Waiting for vLLM endpoint at ${ENDPOINT_URL}/v1/models ..."
   for i in $(seq 1 $MAX_WAIT); do
-    if curl -sf -o /dev/null --max-time 5 "${ENDPOINT_URL}/v1/models" 2>/dev/null; then
+    if harness_curl -sf -o /dev/null --max-time 5 "${ENDPOINT_URL}/v1/models" 2>/dev/null; then
       echo "vLLM endpoint is ready (attempt $i/${MAX_WAIT})"
       break
     fi

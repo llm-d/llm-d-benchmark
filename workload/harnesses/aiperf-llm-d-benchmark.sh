@@ -4,6 +4,11 @@
 # the pod's writable copy of the scripts ConfigMap, or /usr/local/bin in the image.
 HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# Endpoint API key (harness.apiKeySecret): aiperf_api_key.py adds --api-key inside
+# Python, never on this command line. A no-op without a key.
+. "${HARNESS_DIR}/harness_api_key.sh"
+harness_api_key_check || exit 1
+
 mkdir -p "$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR"
 
 # Download dataset from S3 if configured
@@ -50,7 +55,7 @@ if [[ -n "$ENDPOINT_URL" && "$ENDPOINT_URL" != "null" ]]; then
   INTERVAL=10
   echo "Waiting for endpoint at ${ENDPOINT_URL}/v1/models ..."
   for i in $(seq 1 $MAX_WAIT); do
-    if curl -sf -o /dev/null --max-time 5 "${ENDPOINT_URL}/v1/models" 2>/dev/null; then
+    if harness_curl -sf -o /dev/null --max-time 5 "${ENDPOINT_URL}/v1/models" 2>/dev/null; then
       echo "Endpoint is ready (attempt $i/${MAX_WAIT})"
       break
     fi
@@ -84,7 +89,28 @@ if [[ -z "$AIPERF_BIN" ]]; then
   exit 1
 fi
 start=$(date +%s.%N)
-$AIPERF_BIN profile $LLMDBENCH_HARNESS_ARGS > >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stdout.log) 2> >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stderr.log >&2)
+AIPERF_CMD=("$AIPERF_BIN")
+if [[ -n "${HARNESS_API_KEY:-}" ]]; then
+  # The interpreter aiperf is installed in, from its entry point's shebang
+  # ("/path/python3" or "/usr/bin/env python3"). When that path is long, the
+  # installer writes a /bin/sh launcher whose second line runs the interpreter:
+  # '''exec' /path/python3 "$0" "$@" (pip; "/path" when it has spaces) or
+  # '''exec' '/path/python3' "$0" "$@" (uv).
+  read -r -a AIPERF_PYTHON <<< "$(head -n 1 "$AIPERF_BIN" | sed -e 's/^#!//')"
+  if [[ "${AIPERF_PYTHON[*]}" != *python* ]]; then
+    launcher=$(sed -n 2p "$AIPERF_BIN")
+    launcher=${launcher#"'''exec' "}
+    case "$launcher" in
+      \"*) launcher=${launcher#\"}; launcher=${launcher%%\"*} ;;
+      \'*) launcher=${launcher#\'}; launcher=${launcher%%\'*} ;;
+      *) launcher=${launcher%% *} ;;
+    esac
+    AIPERF_PYTHON=(python3)
+    [[ "$launcher" == */*python* ]] && AIPERF_PYTHON=("$launcher")
+  fi
+  AIPERF_CMD=("${AIPERF_PYTHON[@]}" "${HARNESS_DIR}/aiperf_api_key.py")
+fi
+"${AIPERF_CMD[@]}" profile $LLMDBENCH_HARNESS_ARGS > >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stdout.log) 2> >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stderr.log >&2)
 export LLMDBENCH_RUN_EXPERIMENT_HARNESS_RC=$?
 stop=$(date +%s.%N)
 

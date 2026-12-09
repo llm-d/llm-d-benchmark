@@ -4,6 +4,11 @@
 # the pod's writable copy of the scripts ConfigMap, or /usr/local/bin in the image.
 HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# Endpoint API key (harness.apiKeySecret): exported as OPENAI_API_KEY, which
+# bench_serving sends as a bearer token. A no-op without a key.
+. "${HARNESS_DIR}/harness_api_key.sh"
+harness_api_key_export_openai || exit 1
+
 # benchmark_serving.py --save-result writes its result file into the working
 # directory. Run from the results directory: the image's bench_serving checkout
 # belongs to the image's build user, and a pod running as another UID
