@@ -711,8 +711,13 @@ class DeployHarnessStep(Step):
                 template_values.setdefault("harness", {})
                 template_values["harness"]["name"] = spec.harness_name
                 template_values["harness"]["namespace"] = spec.harness_ns
+                # namespace.name feeds LLMDBENCH_VLLM_COMMON_NAMESPACE, where
+                # collect_metrics.sh finds the vLLM/EPP pods: the model's
+                # namespace, not the harness's (pod placement is harness.namespace).
                 template_values.setdefault("namespace", {})
-                template_values["namespace"]["name"] = spec.harness_ns
+                template_values["namespace"]["name"] = (
+                    spec.deploy_namespace or spec.harness_ns
+                )
                 template_values.setdefault("model", {})
                 if spec.model_name:
                     template_values["model"]["name"] = spec.model_name
