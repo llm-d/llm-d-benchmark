@@ -75,9 +75,9 @@ def test_video_stats_mapped(report, native):
     _assert_maps(vid.pixels, raw["pixels"], Units.PIXELS)
     _assert_maps(vid.filesize, raw["bytes"], Units.BYTES)
     _assert_maps(vid.aspect_ratio, raw["aspect_ratio"], Units.RATIO)
-    # inference-perf does not emit a video duration, so the schema must not
-    # invent one.
-    assert not hasattr(vid, "duration")
+    # inference-perf does not emit a request-side video duration, so the
+    # converter must not invent one.
+    assert vid.duration is None
 
 
 def test_audio_stats_mapped(report, native):
@@ -110,7 +110,7 @@ def test_inherited_v0_2_content_preserved(report, native):
     )
     assert (
         agg.throughput.output_token_rate.mean
-        == (native["successes"]["throughput"]["output_tokens_per_sec"])
+        == native["successes"]["throughput"]["output_tokens_per_sec"]
     )
     # A v0.2 latency block is still populated.
     assert agg.latency.request_latency.mean is not None
@@ -118,3 +118,133 @@ def test_inherited_v0_2_content_preserved(report, native):
 
 def test_roundtrips(report):
     assert BenchmarkReportV021(**report.dump()).version == "0.2.1"
+
+
+def _stat_dict(val: float) -> dict:
+    return {
+        "mean": val,
+        "min": val,
+        "p0.1": val,
+        "p1": val,
+        "p5": val,
+        "p10": val,
+        "p25": val,
+        "median": val,
+        "p75": val,
+        "p90": val,
+        "p95": val,
+        "p99": val,
+        "p99.9": val,
+        "max": val,
+    }
+
+
+def test_response_media_and_video_duration_mapped(tmp_path: Path, native: dict):
+    """Response media, response_size_bytes, and video.seconds map onto BR v0.2."""
+    import copy
+
+    augmented = copy.deepcopy(native)
+    succ = augmented["successes"]
+    succ["response_size_bytes"] = _stat_dict(65536.0)
+    succ["video"]["seconds"] = _stat_dict(4.5)
+    succ["output_image"] = {
+        "count": _stat_dict(1.0),
+        "pixels": _stat_dict(1048576.0),
+        "bytes": _stat_dict(42000.0),
+        "aspect_ratio": _stat_dict(1.0),
+    }
+    succ["output_video"] = {
+        "count": _stat_dict(1.0),
+        "frames": _stat_dict(120.0),
+        "pixels": _stat_dict(921600.0),
+        "bytes": _stat_dict(1500000.0),
+        "aspect_ratio": _stat_dict(16 / 9),
+        "seconds": _stat_dict(5.0),
+    }
+    succ["output_audio"] = {
+        "count": _stat_dict(1.0),
+        "seconds": _stat_dict(3.25),
+        "bytes": _stat_dict(96000.0),
+    }
+    succ["throughput"]["output_images_per_sec"] = 2.5
+    succ["throughput"]["output_videos_per_sec"] = 0.25
+    succ["throughput"]["output_audios_per_sec"] = 1.75
+
+    out_file = tmp_path / "stage_0_lifecycle_metrics.yaml"
+    out_file.write_text(yaml.safe_dump(augmented))
+
+    converted = import_inference_perf(str(out_file))
+    agg = converted.results.request_performance.aggregate
+
+    _assert_maps(agg.requests.response_size, succ["response_size_bytes"], Units.BYTES)
+    _assert_maps(
+        agg.requests.multimodal.video.duration, succ["video"]["seconds"], Units.S
+    )
+
+    out_mm = agg.requests.output_multimodal
+    assert out_mm is not None
+    _assert_maps(out_mm.image.count, succ["output_image"]["count"], Units.COUNT)
+    _assert_maps(out_mm.image.pixels, succ["output_image"]["pixels"], Units.PIXELS)
+    _assert_maps(out_mm.image.filesize, succ["output_image"]["bytes"], Units.BYTES)
+    _assert_maps(
+        out_mm.image.aspect_ratio, succ["output_image"]["aspect_ratio"], Units.RATIO
+    )
+
+    _assert_maps(out_mm.video.count, succ["output_video"]["count"], Units.COUNT)
+    _assert_maps(out_mm.video.frames, succ["output_video"]["frames"], Units.COUNT)
+    _assert_maps(out_mm.video.pixels, succ["output_video"]["pixels"], Units.PIXELS)
+    _assert_maps(out_mm.video.filesize, succ["output_video"]["bytes"], Units.BYTES)
+    _assert_maps(
+        out_mm.video.aspect_ratio, succ["output_video"]["aspect_ratio"], Units.RATIO
+    )
+    _assert_maps(out_mm.video.duration, succ["output_video"]["seconds"], Units.S)
+
+    _assert_maps(out_mm.audio.count, succ["output_audio"]["count"], Units.COUNT)
+    _assert_maps(out_mm.audio.duration, succ["output_audio"]["seconds"], Units.S)
+    _assert_maps(out_mm.audio.filesize, succ["output_audio"]["bytes"], Units.BYTES)
+
+    tp = agg.throughput
+    assert tp.output_image_rate.units == Units.IMAGE_PER_S
+    assert tp.output_image_rate.mean == 2.5
+    assert tp.output_video_rate.units == Units.VIDEO_PER_S
+    assert tp.output_video_rate.mean == 0.25
+    assert tp.output_audio_rate.units == Units.AUDIO_PER_S
+    assert tp.output_audio_rate.mean == 1.75
+
+
+def test_response_media_omitted_when_absent(report):
+    """A run without response media leaves output_multimodal and response_size unset."""
+    agg = report.results.request_performance.aggregate
+    assert agg.requests.response_size is None
+    assert agg.requests.output_multimodal is None
+    assert agg.throughput.output_image_rate is None
+    assert agg.throughput.output_video_rate is None
+    assert agg.throughput.output_audio_rate is None
+
+
+def test_response_media_skips_unmeasured_none_subfields(tmp_path: Path, native: dict):
+    """URL-only returned media reports count while leaving filesize/pixels None."""
+    import copy
+
+    augmented = copy.deepcopy(native)
+    augmented["successes"]["output_image"] = {
+        "count": _stat_dict(1.0),
+        "pixels": None,
+        "bytes": None,
+        "aspect_ratio": None,
+    }
+    augmented["successes"]["throughput"]["output_images_per_sec"] = 1.0
+
+    out_file = tmp_path / "stage_0_lifecycle_metrics.yaml"
+    out_file.write_text(yaml.safe_dump(augmented))
+
+    converted = import_inference_perf(str(out_file))
+    img = (
+        converted.results.request_performance.aggregate.requests.output_multimodal.image
+    )
+    _assert_maps(
+        img.count, augmented["successes"]["output_image"]["count"], Units.COUNT
+    )
+    assert img.filesize is None
+    assert img.pixels is None
+    assert img.aspect_ratio is None
