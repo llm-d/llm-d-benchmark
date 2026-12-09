@@ -63,6 +63,16 @@ def test_agentgateway_pin_stays_in_sync_with_upstream_versions_doc():
     assert _doc_pin_for("agentgateway") == agentgateway_pin
 
 
+def test_benchmark_pin_stays_in_sync_with_defaults_and_doc():
+    defaults = yaml.safe_load(DEFAULTS_PATH.read_text(encoding="utf-8"))
+
+    benchmark_pin = defaults["_anchors"]["llm-d-benchmark_version"]
+
+    assert benchmark_pin == "v1.0.0"
+    assert defaults["images"]["benchmark"]["tag"] == benchmark_pin
+    assert _doc_pin_for("benchmark") == benchmark_pin
+
+
 def test_lws_pin_stays_in_sync_with_defaults_and_doc():
     defaults = yaml.safe_load(DEFAULTS_PATH.read_text(encoding="utf-8"))
 
