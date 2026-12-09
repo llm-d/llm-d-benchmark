@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
+import yaml
+
 _STEP_PATH = (
     Path(__file__).resolve().parent.parent
     / "llmdbenchmark"
@@ -90,6 +92,29 @@ def test_lws_enabled_installs_when_crds_missing() -> None:
     (call,) = _lws_installs(cmd)
     assert "v0.11.1" in call
     assert "enableDisaggregatedSet=true" in call
+    assert not errors
+
+
+def test_default_lws_chart_version_is_used_for_install() -> None:
+    defaults_path = (
+        Path(__file__).resolve().parent.parent
+        / "config"
+        / "templates"
+        / "values"
+        / "defaults.yaml"
+    )
+    defaults = yaml.safe_load(defaults_path.read_text(encoding="utf-8"))
+    cmd = _Cmd()
+    errors: list[str] = []
+    defaults["lws"]["enabled"] = True
+
+    AdminPrerequisitesStep()._install_lws_if_needed(
+        cmd, defaults, errors, existing_crds=[]
+    )
+
+    (call,) = _lws_installs(cmd)
+    assert call[4] == "oci://registry.k8s.io/lws/charts/lws"
+    assert call[call.index("--version") + 1] == "v1.1.0"
     assert not errors
 
 

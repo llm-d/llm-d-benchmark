@@ -566,9 +566,18 @@ All Helm chart and component versions are centralized in the `chartVersions` sec
 | `chartVersions.inferencePool` | `v1.3.0` | Inference pool chart version |
 | `chartVersions.wva` | `auto` | Workload Variant Autoscaler chart (auto-resolved) |
 | `chartVersions.agentgateway` | `v2.2.3` | agentgateway chart version |
-| `chartVersions.lws` | `v0.11.0` | LeaderWorkerSet chart version |
+| `chartVersions.lws` | `v1.1.0` | LeaderWorkerSet chart version |
 
 Versions set to `auto` are resolved at plan time by `VersionResolver` using `helm search repo` or OCI registry queries. Fixed versions are used as-is.
+
+LWS v1.1.0 enables metadata protection by default. Installation requires permission
+to create ValidatingAdmissionPolicies and their bindings, and clusters using
+shared controller credentials or custom schedulers may need additional setup.
+Existing DisaggregatedSets must pass validation when updated. Existing LWS CRDs
+are checked for presence, so changing the pin does not automatically upgrade an
+installed controller or its CRDs. Before upgrading, follow the
+[LWS v1.1.0 upgrade notes](https://github.com/kubernetes-sigs/lws/releases/tag/v1.1.0)
+and [chart upgrade instructions](https://github.com/kubernetes-sigs/lws/blob/v1.1.0/charts/lws/README.md#upgrading-the-chart).
 
 ### Overriding versions in a scenario
 

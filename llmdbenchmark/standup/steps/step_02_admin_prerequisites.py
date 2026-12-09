@@ -53,7 +53,7 @@ ISTIO_CRDS = [
     "workloadgroups.networking.istio.io",
 ]
 
-# CRDs shipped by the lws chart (chartVersions.lws, v1.0.0). They carry no
+# CRDs shipped by the lws chart (chartVersions.lws, v1.1.0). They carry no
 # version label, so only presence is checked.
 LWS_CRDS = [
     "leaderworkersets.leaderworkerset.x-k8s.io",
@@ -1142,7 +1142,7 @@ class AdminPrerequisitesStep(Step):
             "--namespace",
             namespace,
             "--create-namespace",
-            # DisaggregatedSet validating webhook and RBAC, as the guides require.
+            # Required by charts through v1.0.0; ignored by v1.1.0 and later.
             "--set",
             "enableDisaggregatedSet=true",
             "--wait",
