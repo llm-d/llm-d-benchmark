@@ -4,10 +4,19 @@
 # the pod's writable copy of the scripts ConfigMap, or /usr/local/bin in the image.
 HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# benchmark_serving.py --save-result writes its result file into the working
+# directory. Run from the results directory: the image's bench_serving checkout
+# belongs to the image's build user, and a pod running as another UID
+# (OpenShift's restricted SCC) cannot write there.
 mkdir -p "$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR"
-cd ${LLMDBENCH_RUN_WORKSPACE_DIR}/bench_serving/
+cd "$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR" || exit 1
+BENCH_SERVING_DIR="${LLMDBENCH_RUN_WORKSPACE_DIR:-/workspace}/bench_serving"
 cp -f ${LLMDBENCH_RUN_WORKSPACE_DIR}/profiles/inferencemax/${LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME} $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/${LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME}
 en=$(cat ${LLMDBENCH_RUN_WORKSPACE_DIR}/profiles/inferencemax/${LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME} | yq -r .executable)
+# A relative executable names a script in the bench_serving checkout.
+if [[ "${en}" != /* ]]; then
+  en="${BENCH_SERVING_DIR}/${en}"
+fi
 
 # Start metrics collection in background if enabled
 if [[ "${LLMDBENCH_VLLM_COMMON_METRICS_SCRAPE_ENABLED:-false}" == "true" ]]; then
@@ -19,13 +28,13 @@ if [[ "${LLMDBENCH_VLLM_COMMON_METRICS_SCRAPE_ENABLED:-false}" == "true" ]]; the
 fi
 
 echo "Running warmup with 3 prompts"
-python ${en} --$(cat ${LLMDBENCH_RUN_WORKSPACE_DIR}/profiles/inferencemax/${LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME} | grep -v "^executable" | yq -r 'to_entries | map("\(.key)=\(.value)") | join(" --")' | sed -e 's^=none ^ ^g' -e 's^=none$^^g' -e 's^num-prompts=[0-9]*^num-prompts=3^') --seed $(date +%s) > >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stdout.log) 2> >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stderr.log >&2)
+python "${en}" --$(cat ${LLMDBENCH_RUN_WORKSPACE_DIR}/profiles/inferencemax/${LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME} | grep -v "^executable" | yq -r 'to_entries | map("\(.key)=\(.value)") | join(" --")' | sed -e 's^=none ^ ^g' -e 's^=none$^^g' -e 's^num-prompts=[0-9]*^num-prompts=3^') --seed $(date +%s) > >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stdout.log) 2> >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stderr.log >&2)
 echo "Running main benchmark"
 export LLMDBENCH_HARNESS_ARGS="--$(cat ${LLMDBENCH_RUN_WORKSPACE_DIR}/profiles/inferencemax/${LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME} \
   | grep -v "^executable" | yq -r 'to_entries | map("\(.key)=\(.value)") | join(" --")' \
   | sed -e 's^=none ^ ^g' -e 's^=none$^^g') --seed $(date +%s) --save-result"
 start=$(date +%s.%N)
-python ${en} $LLMDBENCH_HARNESS_ARGS > >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stdout.log) 2> >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stderr.log >&2)
+python "${en}" $LLMDBENCH_HARNESS_ARGS > >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stdout.log) 2> >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stderr.log >&2)
 export LLMDBENCH_RUN_EXPERIMENT_HARNESS_RC=$?
 stop=$(date +%s.%N)
 
@@ -42,12 +51,12 @@ if [[ "${LLMDBENCH_VLLM_COMMON_METRICS_SCRAPE_ENABLED:-false}" == "true" ]] && [
   echo "Metrics collection complete. Check metrics_collection.log for details."
 fi
 
-find ${LLMDBENCH_RUN_WORKSPACE_DIR}/bench_serving -maxdepth 1 -mindepth 1 -name '*.json' -exec mv -t "$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR"/ {} +
-
 export LLMDBENCH_HARNESS_START=$(date -d "@${start}" --iso-8601=seconds)
 export LLMDBENCH_HARNESS_STOP=$(date -d "@${stop}" --iso-8601=seconds)
 export LLMDBENCH_HARNESS_DELTA=PT$(echo "$stop - $start" | bc)S
-export LLMDBENCH_HARNESS_VERSION=$(cd /workspace/bench_serving; git rev-parse HEAD)
+# The checkout belongs to another user when the pod runs as a non-root UID, and
+# git refuses such a repository ("dubious ownership") unless it is trusted.
+export LLMDBENCH_HARNESS_VERSION=$(git -c safe.directory="${BENCH_SERVING_DIR}" -C "${BENCH_SERVING_DIR}" rev-parse HEAD)
 
 # Write run metadata to a file so the analyzer can read it.
 # Environment variables exported here are lost when this subshell exits,

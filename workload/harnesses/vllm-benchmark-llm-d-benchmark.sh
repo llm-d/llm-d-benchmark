@@ -4,8 +4,13 @@
 # the pod's writable copy of the scripts ConfigMap, or /usr/local/bin in the image.
 HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# vllm bench serve --save-result writes its result file into the working
+# directory. Run from the results directory: the image's vllm checkout belongs
+# to the image's build user, and a pod running as another UID (OpenShift's
+# restricted SCC) cannot write there.
 mkdir -p "$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR"
-cd ${LLMDBENCH_RUN_WORKSPACE_DIR}/vllm/
+cd "$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR" || exit 1
+VLLM_SOURCE_DIR="${LLMDBENCH_RUN_WORKSPACE_DIR:-/workspace}/vllm"
 cp -f ${LLMDBENCH_RUN_WORKSPACE_DIR}/profiles/vllm-benchmark/${LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME} $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/${LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME}
 en=$(cat ${LLMDBENCH_RUN_WORKSPACE_DIR}/profiles/vllm-benchmark/${LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME} | yq -r .executable)
 
@@ -62,12 +67,12 @@ if [[ "${LLMDBENCH_VLLM_COMMON_METRICS_SCRAPE_ENABLED:-false}" == "true" ]] && [
   echo "Metrics collection complete. Check metrics_collection.log for details."
 fi
 
-find ${LLMDBENCH_RUN_WORKSPACE_DIR}/vllm -maxdepth 1 -mindepth 1 -name '*.json' -exec mv -t "$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR"/ {} +
-
 export LLMDBENCH_HARNESS_START=$(date -d "@${start}" --iso-8601=seconds)
 export LLMDBENCH_HARNESS_STOP=$(date -d "@${stop}" --iso-8601=seconds)
 export LLMDBENCH_HARNESS_DELTA=PT$(echo "$stop - $start" | bc)S
-export LLMDBENCH_HARNESS_VERSION=$(cd /workspace/vllm; git rev-parse HEAD)
+# The checkout belongs to another user when the pod runs as a non-root UID, and
+# git refuses such a repository ("dubious ownership") unless it is trusted.
+export LLMDBENCH_HARNESS_VERSION=$(git -c safe.directory="${VLLM_SOURCE_DIR}" -C "${VLLM_SOURCE_DIR}" rev-parse HEAD)
 
 # Write run metadata to a file so the analyzer can read it.
 # Environment variables exported here are lost when this subshell exits,
