@@ -113,8 +113,8 @@ _anchors:
   # `llm-d-router-{gateway,standalone}-dev` charts in ghcr.io/llm-d/charts).
   # Used for both the standalone and gateway router charts.
   router_chart_version:              &router_chart_version              v1.0.0
-  # Latest version of llm-d-modelservice looks broken
-  modelservice_chart_version:        &modelservice_chart_version        v0.4.16
+  # llm-d-modelservice Helm chart version
+  modelservice_chart_version:        &modelservice_chart_version        v0.5.9
   vllm-openai_version:               &vllm-openai_version               v0.32.0
   llm-d-router-endpoint-picker_version: &llm-d-router-endpoint-picker_version v1.0.0
   llm-d-routing-sidecar_version:     &llm-d-routing-sidecar_version     v1.0.0

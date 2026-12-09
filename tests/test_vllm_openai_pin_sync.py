@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import yaml
+from jinja2 import Environment, FileSystemLoader
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -70,6 +71,37 @@ def test_lws_pin_stays_in_sync_with_defaults_and_doc():
 
     assert defaults["chartVersions"]["lws"] == lws_pin
     assert _doc_pin_for("lws") == lws_pin
+
+
+def test_modelservice_pin_stays_in_sync_with_defaults_and_doc():
+    defaults = yaml.safe_load(DEFAULTS_PATH.read_text(encoding="utf-8"))
+
+    modelservice_pin = defaults["_anchors"]["modelservice_chart_version"]
+
+    assert modelservice_pin == "v0.5.9"
+    assert defaults["chartVersions"]["llmDModelservice"] == modelservice_pin
+    assert _doc_pin_for("llmDModelservice") == modelservice_pin
+
+
+def test_modelservice_helmfile_uses_default_and_override():
+    defaults = yaml.safe_load(DEFAULTS_PATH.read_text(encoding="utf-8"))
+    defaults["standalone"]["enabled"] = False
+    defaults["gateway"]["className"] = "none"
+    defaults["model_id_label"] = "test-model"
+    template = Environment(
+        loader=FileSystemLoader(PROJECT_ROOT / "config" / "templates" / "jinja"),
+        autoescape=False,
+    ).get_template("10_helmfile-main.yaml.j2")
+
+    for version, override in (("v0.5.9", None), ("v0.4.16", "v0.4.16")):
+        if override is not None:
+            defaults["chartVersions"]["llmDModelservice"] = override
+        documents = yaml.safe_load_all(template.render(**defaults))
+        releases = [
+            release for doc in documents if doc for release in doc.get("releases", [])
+        ]
+        assert releases[0]["chart"] == "llm-d-modelservice/llm-d-modelservice"
+        assert releases[0]["version"] == version
 
 
 def test_llm_d_router_pins_stay_in_sync_with_defaults_and_doc():

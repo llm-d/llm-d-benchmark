@@ -907,7 +907,7 @@ The analysis pipeline builds the benchmark reports inside the harness pod and em
 ## Dependencies
 
 - [llm-d-infra](https://github.com/llm-d-incubation/llm-d-infra.git)
-- [llm-d-modelservice v0.4.14](https://github.com/llm-d/llm-d-model-service.git)
+- [llm-d-modelservice v0.5.9](https://github.com/llm-d-incubation/llm-d-modelservice)
 - [inference-perf](https://github.com/kubernetes-sigs/inference-perf)
 - [guidellm](https://github.com/vllm-project/guidellm.git)
 - [vllm](https://github.com/vllm-project/vllm.git)
