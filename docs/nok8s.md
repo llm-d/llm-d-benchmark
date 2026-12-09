@@ -191,6 +191,7 @@ single-GPU example. Key fields (full defaults in
 | `nok8s.sshArgs` | Extra `ssh`/`scp` options. **Replaces** the defaults (`BatchMode=yes`, `ConnectTimeout=10`), so restate them if you override |
 | `nok8s.hfTokenEnv` | Host env var passed to vLLM for HF auth |
 | `HARNESS_API_KEY` (env) | Not a config key. When set in the shell that runs `llmdbenchmark`, the inference-perf harness container gets it (`-e HARNESS_API_KEY`, by name) and sends it as the endpoint API key. See [Endpoints that need an API key](run.md#endpoints-that-need-an-api-key) |
+| `harness.envFromSecrets` | Each variable it names that is set in the shell that runs `llmdbenchmark` reaches the harness container as `-e NAME`, by name only (no Secret in nok8s). See [Replaying traces from S3](run.md#replaying-traces-from-s3) |
 | `nok8s.workspaceHostDir` | Host dir where EPP/Envoy configs are staged + bind-mounted |
 | `nok8s.vllm.{image,tag,hostPort,tensorParallel,accelerator,gpus,deviceArgs,shmSize,replicas,extraArgs}` | vLLM worker(s); worker *i* is published on `hostPort + i` (see Accelerators for `accelerator`/`deviceArgs`) |
 | `nok8s.epp.{image,tag,grpcPort,grpcHealthPort,metricsPort}` | Endpoint Picker |

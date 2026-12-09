@@ -112,7 +112,9 @@ if [[ ! -z $LLMDBENCH_RUN_DATASET_DIR ]]; then
   mkdir -p $LLMDBENCH_RUN_DATASET_DIR
 fi
 
-if [[ ! -z $LLMDBENCH_RUN_DATASET_URL ]]; then
+# s3:// is not fetched here (wget cannot): inference-perf's otel_trace_replay
+# reads it directly and aiperf's harness script downloads it, both with boto3.
+if [[ -n $LLMDBENCH_RUN_DATASET_URL && $LLMDBENCH_RUN_DATASET_URL != s3://* ]]; then
   pushd $LLMDBENCH_RUN_DATASET_DIR > /dev/null 2>&1
   wget --no-clobber ${LLMDBENCH_RUN_DATASET_URL}
   popd > /dev/null 2>&1

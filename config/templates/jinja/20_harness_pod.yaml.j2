@@ -161,6 +161,18 @@
           name: {{ harness.apiKeySecret.name }}
           key: {{ harness.apiKeySecret.key | default('api-key', true) }}
 {% endif %}
+{% if harness.envFromSecrets | default([], true) %}
+    # harness.envFromSecrets (e.g. object-store credentials): each value stays
+    # in its Secret, so it is never in the pod spec. Step 07 rejects
+    # LLMDBENCH_* names, which the entrypoint prints to the pod log.
+{% for secret_env in harness.envFromSecrets %}
+    - name: {{ secret_env.name }}
+      valueFrom:
+        secretKeyRef:
+          name: {{ secret_env.secretName }}
+          key: {{ secret_env.key | default(secret_env.name, true) }}
+{% endfor %}
+{% endif %}
 {% if harness.extraEnvVars is defined and harness.extraEnvVars %}
 {% for env_entry in harness.extraEnvVars %}
     - name: {{ env_entry.name }}

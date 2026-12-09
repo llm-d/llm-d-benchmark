@@ -468,6 +468,19 @@ class HarnessApiKeySecretConfig(BaseModel):
     key: str
 
 
+class HarnessEnvFromSecretConfig(BaseModel):
+    """One harness pod environment variable read from a Secret key.
+
+    ``key`` defaults to ``name``.
+    """
+
+    model_config = STRICT_CONFIG
+
+    name: str
+    secretName: str
+    key: str | None = None
+
+
 class HarnessConfig(BaseModel):
     """Benchmark harness configuration."""
 
@@ -497,6 +510,7 @@ class HarnessConfig(BaseModel):
     helperResources: HarnessResourcesConfig
     evalImage: HarnessImageConfig | None = None
     apiKeySecret: HarnessApiKeySecretConfig | None = None
+    envFromSecrets: list[HarnessEnvFromSecretConfig] = Field(default_factory=list)
     namespace: str | None = None
     pvcSize: str | None = None
     # Cluster-specific overrides supplied via --cluster-config (deep-merged onto

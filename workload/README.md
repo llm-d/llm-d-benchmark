@@ -400,7 +400,7 @@ Unknown tokens (not in the substitution map) are left unchanged.
 | `guide_tiered-prefix-cache_1.yaml.in` | Poisson ladder 5→40 req/s | Shared prefix (16K prefix, 256/256 tokens) |  |
 | `guide_wide-ep_1.yaml.in` | Concurrent (2048), 8192 requests | Random 2K/2K tokens |  |
 | `interactive-chat.yaml.in` | Concurrent ladder 10→50 | Conversation replay (multi-turn chat) |  |
-| `otel_traces.yaml.in` | Trace session replay, 4 concurrent sessions | OTel traces (dataset dir) |  |
+| `otel_traces.yaml.in` | Trace session replay, 4 concurrent sessions | OTel traces (`--dataset` dir, or `s3://`, see [Replaying traces from S3](../docs/run.md#replaying-traces-from-s3)) |  |
 | `random_decode_heavy.yaml.in` | Poisson 0.52 req/s, 1200s | Random 256/4K tokens |  |
 | `random_prefill_heavy.yaml.in` | Poisson 1.93 req/s, 1200s | Random 8K/256 tokens |  |
 | `random_symmetrical.yaml.in` | Poisson 1.04 req/s, 1200s | Random 2K/2K tokens |  |
