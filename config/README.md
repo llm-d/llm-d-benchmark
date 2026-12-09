@@ -1272,7 +1272,7 @@ The `llm-d-benchmark.sh` entrypoint handles:
 
 #### Which copy of the scripts runs
 
-The harness scripts, their analyzers and `llm-d-benchmark.sh` itself come from your checkout, not the image: step 06 puts them in the `llmdbench-harness-scripts` ConfigMap, and before the entrypoint starts the pod copies them over the image's copies in `/usr/local/bin`. When the pod cannot write there (OpenShift runs it under a random non-root UID), it copies them to `/tmp/llmdbench-harness-scripts` and puts that directory first on `PATH`; the launcher found there runs the harness and analyzer scripts beside it, and falls back to `/usr/local/bin` for any script the ConfigMap lacks. A copy that fails is logged as `WARNING: could not copy ...` in the harness log, and the image's copy runs.
+The harness scripts, their analyzers and `llm-d-benchmark.sh` itself come from your checkout, not the image: step 06 puts them in the run's `llmdbench-harness-scripts-<run-id>` ConfigMap, and before the entrypoint starts the pod copies them over the image's copies in `/usr/local/bin`. When the pod cannot write there (OpenShift runs it under a random non-root UID), it copies them to `/tmp/llmdbench-harness-scripts` and puts that directory first on `PATH`; the launcher found there runs the harness and analyzer scripts beside it, and falls back to `/usr/local/bin` for any script the ConfigMap lacks. A copy that fails is logged as `WARNING: could not copy ...` in the harness log, and the image's copy runs.
 
 ---
 

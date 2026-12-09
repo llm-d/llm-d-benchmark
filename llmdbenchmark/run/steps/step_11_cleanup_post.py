@@ -1,17 +1,18 @@
-"""Step 10 -- Post-run cleanup of harness pods and ConfigMaps."""
+"""Step 11 -- Post-run cleanup of this run's harness pods and ConfigMaps."""
 
 from pathlib import Path
 
 from llmdbenchmark.executor.step import Step, StepResult, Phase
-from llmdbenchmark.executor.context import ExecutionContext
-from llmdbenchmark.run.steps.step_06_create_profile_configmap import (
-    HARNESS_SCRIPTS_CONFIGMAP,
-)
-from llmdbenchmark.utilities.kube_helpers import delete_pods_by_label
+from llmdbenchmark.executor.context import ExecutionContext, RUN_ID_LABEL
+from llmdbenchmark.utilities.kube_helpers import delete_pods_by_selector
 
 
 class RunCleanupPostStep(Step):
-    """Delete harness pods and ConfigMaps after results are collected."""
+    """Delete this run's harness pods and ConfigMaps after results are collected.
+
+    Selected by the run id label only: other runs sharing the harness
+    namespace keep their pods and the ConfigMaps those pods mount.
+    """
 
     def __init__(self):
         super().__init__(
@@ -54,29 +55,18 @@ class RunCleanupPostStep(Step):
             "harness.podLabel",
             default="llmdbench-harness-launcher",
         )
-        harness_name = self._resolve(
-            plan_config,
-            "harness.name",
-            context_value=context.harness_name,
-            default="inference-perf",
+        run_selector = f"{RUN_ID_LABEL}={context.run_id}"
+
+        context.logger.log_info(
+            f"Cleaning up this run's harness resources ({run_selector}) "
+            f"in ns={harness_ns}..."
         )
 
-        context.logger.log_info(f"Cleaning up harness resources in ns={harness_ns}...")
-
-        # Delete harness pods
-        delete_pods_by_label(cmd, pod_label, harness_ns, context)
-
-        # Delete profile ConfigMap
-        profiles_cm = f"{harness_name}-profiles"
-        self._delete_configmap(cmd, profiles_cm, harness_ns, context)
-
-        # Delete harness scripts ConfigMap
-        self._delete_configmap(
-            cmd,
-            HARNESS_SCRIPTS_CONFIGMAP,
-            harness_ns,
-            context,
+        delete_pods_by_selector(
+            cmd, f"app={pod_label},{run_selector}", harness_ns, context
         )
+        # Profiles (one per harness in debug mode) and harness scripts.
+        self._delete_configmaps(cmd, run_selector, harness_ns, context)
 
         return StepResult(
             step_number=self.number,
@@ -86,20 +76,21 @@ class RunCleanupPostStep(Step):
         )
 
     @staticmethod
-    def _delete_configmap(cmd, name: str, namespace: str, context) -> None:
-        """Delete a ConfigMap, logging success or warning."""
+    def _delete_configmaps(cmd, selector: str, namespace: str, context) -> None:
+        """Delete the ConfigMaps matching *selector*, logging success or warning."""
         result = cmd.kube(
             "delete",
             "configmap",
-            name,
+            "-l",
+            selector,
             "--namespace",
             namespace,
             "--ignore-not-found",
             check=False,
         )
         if result.success:
-            context.logger.log_info(f"ConfigMap '{name}' deleted")
+            context.logger.log_info(f"ConfigMaps ({selector}) deleted")
         else:
             context.logger.log_warning(
-                f"ConfigMap cleanup warning ({name}): {result.stderr}"
+                f"ConfigMap cleanup warning ({selector}): {result.stderr}"
             )

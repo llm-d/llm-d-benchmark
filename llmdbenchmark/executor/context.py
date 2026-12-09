@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import random
+import string
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -12,6 +15,25 @@ from llmdbenchmark.utilities.archive import DEFAULT_LEVEL as DEFAULT_COMPRESS_LE
 
 if TYPE_CHECKING:
     from llmdbenchmark.executor.command import CommandExecutor
+
+#: Label carrying ``ExecutionContext.run_id`` on everything a run creates in the
+#: harness namespace (harness pods, profile and script ConfigMaps), so that
+#: concurrent runs sharing the namespace only ever select their own objects.
+RUN_ID_LABEL = "llmdbench.ai/run-id"
+
+
+def new_run_id() -> str:
+    """A fresh id for one invocation: ``<UTC yyyymmdd-hhmmss>-<6 random chars>``.
+
+    Valid as a label value and as a ConfigMap name suffix. The timestamp keeps
+    ids sortable and readable; the random part keeps two runs started in the
+    same second (two CI jobs) apart.
+    """
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    rand = random.choice(string.ascii_lowercase) + "".join(
+        random.choices(string.ascii_lowercase + string.digits, k=5)
+    )
+    return f"{stamp}-{rand}"
 
 
 @dataclass
@@ -90,6 +112,10 @@ class ExecutionContext:  # pylint: disable=too-many-instance-attributes
 
     # Harness pods deployed in this run (step_06 writes, step_07/08/10 reads)
     deployed_pod_names: list[str] = field(default_factory=list)
+
+    # Identifies this invocation's objects in a shared harness namespace
+    # (labelled RUN_ID_LABEL); see new_run_id().
+    run_id: str = field(default_factory=new_run_id)
 
     # Experiment IDs generated in this run (step_06 writes, step_08 reads)
     experiment_ids: list[str] = field(default_factory=list)

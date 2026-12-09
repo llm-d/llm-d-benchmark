@@ -2,14 +2,28 @@
 
 from pathlib import Path
 
+import yaml
+
 from llmdbenchmark.executor.step import Step, StepResult, Phase
-from llmdbenchmark.executor.context import ExecutionContext
+from llmdbenchmark.executor.context import ExecutionContext, RUN_ID_LABEL
 from llmdbenchmark.utilities.kube_helpers import RUN_SUMMARY_SCRIPT
 
-# ConfigMap name used by the harness pod template (20_harness_pod.yaml.j2).
+# ConfigMap name used by the harness pod template (20_harness_pod.yaml.j2),
+# before run_scoped_name() adds the run id.
 HARNESS_SCRIPTS_CONFIGMAP = "llmdbench-harness-scripts"
 # The harness entrypoint (the image's ENTRYPOINT), relative to the repo root.
 HARNESS_LAUNCHER = Path("build") / "llm-d-benchmark.sh"
+
+
+def run_scoped_name(base: str, run_id: str) -> str:
+    """Name of a run's own copy of ConfigMap *base*: ``<base>-<run_id>``.
+
+    Concurrent runs sharing a harness namespace each mount their own profiles
+    and scripts, so one run's step 06 cannot replace -- and its step 11 cannot
+    delete -- what another run's pods are reading. Must match the names
+    20_harness_pod.yaml.j2 mounts.
+    """
+    return f"{base}-{run_id}" if run_id else base
 
 
 class CreateProfileConfigmapStep(Step):
@@ -127,8 +141,10 @@ class CreateProfileConfigmapStep(Step):
         harness_name: str,
         harness_ns: str,
     ) -> tuple[bool, str]:
-        """Create the {harness_name}-profiles ConfigMap."""
-        configmap_name = f"{harness_name}-profiles"
+        """Create this run's {harness_name}-profiles-{run_id} ConfigMap."""
+        configmap_name = run_scoped_name(
+            f"{harness_name}-profiles", getattr(context, "run_id", "")
+        )
         profiles_dir = context.workload_profiles_dir() / harness_name
 
         if not profiles_dir.is_dir() or not any(profiles_dir.iterdir()):
@@ -210,7 +226,10 @@ class CreateProfileConfigmapStep(Step):
         cmd,
         harness_ns: str,
     ) -> tuple[bool, str]:
-        """Create the llmdbench-harness-scripts ConfigMap from workload/harnesses/."""
+        """Create this run's llmdbench-harness-scripts-{run_id} ConfigMap."""
+        configmap_name = run_scoped_name(
+            HARNESS_SCRIPTS_CONFIGMAP, getattr(context, "run_id", "")
+        )
         base_dir = context.base_dir or Path(__file__).resolve().parents[3]
         harnesses_dir = base_dir / "workload" / "harnesses"
         analyzers_dir = base_dir / "llmdbenchmark" / "analysis" / "scripts"
@@ -277,21 +296,20 @@ class CreateProfileConfigmapStep(Step):
             return False, f"No harness scripts found in {harnesses_dir}"
 
         context.logger.log_info(
-            f"Creating ConfigMap '{HARNESS_SCRIPTS_CONFIGMAP}' with "
+            f"Creating ConfigMap '{configmap_name}' with "
             f"{script_count} harness script(s) in ns={harness_ns}..."
         )
 
         ok, msg = self._kubectl_create_configmap(
             cmd,
-            HARNESS_SCRIPTS_CONFIGMAP,
+            configmap_name,
             from_file_args,
             harness_ns,
             context,
         )
         if ok:
             context.logger.log_info(
-                f"ConfigMap '{HARNESS_SCRIPTS_CONFIGMAP}' created with "
-                f"{script_count} script(s)"
+                f"ConfigMap '{configmap_name}' created with {script_count} script(s)"
             )
         return ok, msg
 
@@ -303,7 +321,10 @@ class CreateProfileConfigmapStep(Step):
         namespace: str,
         context,
     ) -> tuple[bool, str]:
-        """Create a ConfigMap via kubectl create --dry-run | server-side apply."""
+        """Create a ConfigMap via kubectl create --dry-run | server-side apply.
+
+        Labelled with the run id, which step 11 deletes by.
+        """
         cm_yaml_path = context.run_dir() / f"{name}.yaml"
 
         result = cmd.kube(
@@ -323,7 +344,15 @@ class CreateProfileConfigmapStep(Step):
                 f"Failed to generate ConfigMap '{name}' YAML: {result.stderr}"
             )
 
-        cm_yaml_path.write_text(result.stdout, encoding="utf-8")
+        manifest = result.stdout
+        run_id = getattr(context, "run_id", "")
+        if run_id:
+            doc = yaml.safe_load(manifest)
+            doc.setdefault("metadata", {}).setdefault("labels", {})[RUN_ID_LABEL] = (
+                run_id
+            )
+            manifest = yaml.safe_dump(doc, default_flow_style=False)
+        cm_yaml_path.write_text(manifest, encoding="utf-8")
 
         result = cmd.kube(
             "apply",
@@ -354,14 +383,16 @@ class CreateProfileConfigmapStep(Step):
             if harnesses_dir.is_dir()
             else 0
         )
+        run_id = getattr(context, "run_id", "")
         return StepResult(
             step_number=self.number,
             step_name=self.name,
             success=True,
             message=(
                 f"[DRY RUN] Would create ConfigMaps: "
-                f"'{harness_name}-profiles' and "
-                f"'{HARNESS_SCRIPTS_CONFIGMAP}' ({script_count} scripts) "
+                f"'{run_scoped_name(f'{harness_name}-profiles', run_id)}' and "
+                f"'{run_scoped_name(HARNESS_SCRIPTS_CONFIGMAP, run_id)}' "
+                f"({script_count} scripts) "
                 f"in ns={harness_ns}"
             ),
             stack_name=stack_name,

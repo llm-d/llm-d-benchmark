@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import shutil
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -39,6 +40,12 @@ RUN_SUMMARY_SCRIPT = Path("llmdbenchmark/analysis/aggregate_eval_containers.py")
 # GPU time and cannot be regenerated once the harness pods are deleted.
 DATA_ACCESS_LOOKUP_ATTEMPTS = 5
 DATA_ACCESS_LOOKUP_DELAY_SECONDS = 3.0
+
+#: How long a harness pod must have been finished before a run's step 01 treats
+#: it as a leftover. A live run still reads its finished pods (crash check, log
+#: capture) until it deletes them after collecting its results, which can take
+#: many minutes; terminal pods hold no CPU or memory, so waiting is cheap.
+LEFTOVER_MIN_IDLE_SECONDS = 3600
 
 
 def _pod_crash_details(pod: dict) -> list[str]:
@@ -631,9 +638,65 @@ def delete_pods_by_names(
             )
 
 
-def delete_pods_by_label(
+def _timestamp(value: str | None) -> float | None:
+    """Epoch seconds of a Kubernetes RFC 3339 timestamp, None if unparsable."""
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def pod_finished_at(pod: dict) -> float | None:
+    """When a terminal pod finished: its last container termination.
+
+    Falls back to the latest condition transition (a pod evicted before its
+    containers ran has no termination record), then to its creation time.
+    """
+    status = pod.get("status") or {}
+    statuses = (status.get("containerStatuses") or []) + (
+        status.get("initContainerStatuses") or []
+    )
+    for candidates in (
+        [
+            ((s.get("state") or {}).get("terminated") or {}).get("finishedAt")
+            for s in statuses
+        ],
+        [c.get("lastTransitionTime") for c in status.get("conditions") or []],
+        [(pod.get("metadata") or {}).get("creationTimestamp")],
+    ):
+        stamps = [t for t in map(_timestamp, candidates) if t is not None]
+        if stamps:
+            return max(stamps)
+    return None
+
+
+def split_leftover_pods(
+    pods: list[dict], now: float, min_idle: float = LEFTOVER_MIN_IDLE_SECONDS
+) -> tuple[list[str], list[dict]]:
+    """Split harness pods into leftovers safe to delete and pods to leave alone.
+
+    A leftover is a pod that finished (Succeeded/Failed) at least *min_idle*
+    seconds ago: no live run still reads it. Everything else may belong to a
+    run in progress -- another user's, a CI job's -- and is returned untouched,
+    including Running pods, which only their own run can tell from an orphan.
+    """
+    leftovers: list[str] = []
+    others: list[dict] = []
+    for pod in pods:
+        phase = (pod.get("status") or {}).get("phase", "")
+        finished = pod_finished_at(pod) if phase in ("Succeeded", "Failed") else None
+        if finished is not None and now - finished >= min_idle:
+            leftovers.append((pod.get("metadata") or {}).get("name", ""))
+        else:
+            others.append(pod)
+    return [name for name in leftovers if name], others
+
+
+def delete_pods_by_selector(
     cmd,
-    label: str,
+    selector: str,
     namespace: str,
     context: ExecutionContext,
 ) -> None:
@@ -642,7 +705,7 @@ def delete_pods_by_label(
         "delete",
         "pod",
         "-l",
-        f"app={label}",
+        selector,
         "--namespace",
         namespace,
         "--ignore-not-found",

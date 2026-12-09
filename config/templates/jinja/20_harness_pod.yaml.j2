@@ -168,6 +168,9 @@
 {% endfor %}
 {% endif %}
 {% endmacro %}
+{# A run mounts its own ConfigMaps (step 06 run_scoped_name), so a concurrent
+   run in the same namespace can neither replace nor delete them. #}
+{% set cm_suffix = ('-' ~ run_id) if run_id | default('') else '' %}
 apiVersion: v1
 kind: Pod
 metadata:
@@ -177,6 +180,9 @@ metadata:
     app: "{{ harness.podLabel }}"
     function: load_generator
     llmdbench.ai/treatment: "{{ treatment_label_value | default('default') }}"
+{% if run_id | default('') %}
+    llmdbench.ai/run-id: "{{ run_id }}"
+{% endif %}
 {% if pod_role is defined and pod_role %}
     llmdbench.ai/role: "{{ pod_role }}"
 {% endif %}
@@ -285,11 +291,11 @@ spec:
 {% for profile_harness in profile_mounts %}
   - name: {{ profile_harness }}-profiles
     configMap:
-      name: {{ profile_harness }}-profiles
+      name: {{ profile_harness }}-profiles{{ cm_suffix }}
 {% endfor %}
   - name: harness-scripts
     configMap:
-      name: llmdbench-harness-scripts
+      name: llmdbench-harness-scripts{{ cm_suffix }}
       defaultMode: 0755
 {% if vllmCommon.pullSecret is defined and vllmCommon.pullSecret %}
   imagePullSecrets:
