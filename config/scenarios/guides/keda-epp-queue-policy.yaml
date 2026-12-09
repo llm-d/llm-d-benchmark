@@ -5,8 +5,10 @@
 # per-band holdback ceilings, per-band fairness/ordering, and a request TTL.
 #
 # One trigger, one Deployment (P+D co-located):
-#   queue   sum(llm_d_epp_flow_control_queue_size) -> unmet demand across all
-#           bands, per-replica target 1 (the keda-epp guide default)
+#   queue   sum(llm_d_epp_flow_control_queue_size{priority!="-10"}) -> unmet
+#           demand of the paying classes (premium 100, standard 0), per-replica
+#           target 1 (the keda-epp guide default). The sheddable band (-10)
+#           does not buy capacity.
 #
 # Reuses the eppKedaSaturation plumbing (Thanos auth, TriggerAuthentication,
 # EPP ServiceMonitor, per-stack ScaledObject) with a single queue trigger.
@@ -383,19 +385,39 @@ scenario:
         maxReplicas: 8          # match the shipped queue overlay (maxReplicaCount: 8)
 
         triggers:
-          # -- QUEUE DEPTH -----------------
+          # -- QUEUE DEPTH (PAYING CLASSES ONLY) ---------
           # llm_d_epp_flow_control_queue_size = requests held in the EPP
           # flow-control queue, one series per (fairness_id, priority,
-          # inference_pool); sum() totals unmet demand across all bands.
-          # Pinned to this stack's InferencePool (${poolName} renders to
-          # <model>-router, the poolRef the objectives above target).
-          # `or vector(0)` collapses the absent-metric case to the single
-          # 0-series KEDA requires. threshold 1 = the keda-epp guide default
-          # (selection rule in the scenario header).
+          # inference_pool). The priority!="-10" filter excludes the
+          # sheddable band: premium (100) and standard (0) demand buys
+          # capacity, best-effort (-10, negative priorities are sheddable
+          # by design) waits for capacity the paying classes already paid
+          # for. Without the filter, any class -- including free traffic --
+          # can grow the summed queue and spend GPUs.
+          # A stricter variant names one class (priority="100"): then only
+          # premium demand buys capacity. Pinned to this stack's
+          # InferencePool (${poolName} renders to <model>-router, the
+          # poolRef the objectives above target). `or vector(0)` collapses
+          # the absent-metric case to the single 0-series KEDA requires.
+          # threshold 1 = the keda-epp guide default (selection rule in
+          # the scenario header).
+          #
+          # Traps, each measured on a live stack (see the PR):
+          #   1. A band's maxRequests admission cap bounds the queue depth
+          #      that band's selector can ever observe (best-effort caps at
+          #      50 here: overload becomes 429s, not queue growth). Keep the
+          #      threshold below the cap of any band the trigger reads.
+          #   2. When requests are shed or time out at the rate they arrive,
+          #      the queue plateaus below the threshold while the class
+          #      still misses its SLO. Per-band 429/timeout counts are the
+          #      direct signal; consider them as an alarm.
+          #   3. Blast radius: with the filter on, best-effort-only load
+          #      never scales the fleet. Operators with nightly
+          #      best-effort load must know this before adopting it.
           - name: epp-queue-size
             metricType: AverageValue
             query: |
-              sum(llm_d_epp_flow_control_queue_size{namespace="${namespace}",inference_pool="${poolName}"}) or vector(0)
+              sum(llm_d_epp_flow_control_queue_size{namespace="${namespace}",inference_pool="${poolName}",priority!="-10"}) or vector(0)
             threshold: "1"
             activationThreshold: "0"
 
