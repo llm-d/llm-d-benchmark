@@ -36,6 +36,7 @@ from llmdbenchmark.run.steps.step_07_deploy_harness import (
     EVAL_HARNESS,
     HARNESS_SCRIPTS_STAGING,
     DeployHarnessStep,
+    harness_env_from_secrets,
     resolve_harness_executable,
 )
 from llmdbenchmark.utilities.container_host import (
@@ -110,6 +111,22 @@ class DeployHarnessLocalStep(Step):
         endpoint_url = self._resolve_endpoint(context, stack_path, host, stack_name)
         if not endpoint_url:
             return self._fail(stack_path, "No endpoint URL resolved for nok8s run")
+
+        # harness.envFromSecrets: there is no Secret in nok8s, so each named
+        # variable comes from the driver's environment, by name only.
+        try:
+            secret_env = harness_env_from_secrets(plan_config)
+        except ValueError as exc:
+            return self._fail(stack_path, str(exc), [str(exc)])
+        secret_env_names: list[str] = []
+        for entry in secret_env:
+            if os.environ.get(entry["name"]):
+                secret_env_names.append(entry["name"])
+            else:
+                context.logger.log_warning(
+                    f"harness.envFromSecrets: {entry['name']} is not set in this "
+                    f"shell, so the nok8s harness container does not get it"
+                )
 
         harness_executable = resolve_harness_executable(
             harness_name,
@@ -239,11 +256,14 @@ class DeployHarnessLocalStep(Step):
                 # quotes. The HF token is forwarded the same way as in standup.
                 # HARNESS_API_KEY (an endpoint API key, see harness.apiKeySecret)
                 # travels the same way, by name only, and only when it is set.
+                # harness.envFromSecrets names travel the same way.
                 forwarded = [hf_token_env]
                 api_key_flag = ""
                 if os.environ.get(HARNESS_API_KEY_ENV):
                     forwarded.append(HARNESS_API_KEY_ENV)
                     api_key_flag = f"-e {HARNESS_API_KEY_ENV} "
+                forwarded.extend(secret_env_names)
+                secret_env_flags = "".join(f"-e {n} " for n in secret_env_names)
                 token_prefix, token_stdin = host.env_forward_stdin(
                     forwarded, os.environ
                 )
@@ -268,6 +288,7 @@ class DeployHarnessLocalStep(Step):
                     f"-e LLMDBENCH_RUN_WORKSPACE_DIR=/workspace "
                     f"-e {hf_token_env} "
                     f"{api_key_flag}"
+                    f"{secret_env_flags}"
                     f"-v {mount_results}:/requests "
                     f"-v {mount_profiles}:/workspace/profiles "
                     f"-v {mount_harnesses}:/workspace/harnesses:ro "

@@ -391,6 +391,58 @@ all:
 `reachable` accepts any HTTP response from the health route, and skips the `/v1/models`
 lookup, which needs the model name that `-m` already sets.
 
+#### Replaying traces from S3
+
+inference-perf's `otel_trace_replay` (the `otel_traces.yaml` profile) reads traces straight
+from S3 or an S3-compatible store such as IBM Cloud Object Storage, MinIO or Ceph. Nothing is
+staged on a PVC. Put the credentials in a Secret in the harness namespace, give them to the
+harness pod with `harness.envFromSecrets`, and pass the location with `--dataset`:
+
+```bash
+# s3.env holds one NAME=value line each for AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
+# AWS_ENDPOINT_URL_S3 and AWS_DEFAULT_REGION. A file keeps the values off the command
+# line, and keys named like the variables mean no entry below needs a `key`.
+kubectl -n <harness-namespace> create secret generic my-s3-creds --from-env-file=s3.env
+
+llmdbenchmark --spec <spec> run -p <harness-namespace> \
+  -l inference-perf -w otel_traces.yaml \
+  --dataset s3://my-bucket/traces/ \
+  --set 'harness.envFromSecrets=[{name: AWS_ACCESS_KEY_ID, secretName: my-s3-creds}, {name: AWS_SECRET_ACCESS_KEY, secretName: my-s3-creds}, {name: AWS_ENDPOINT_URL_S3, secretName: my-s3-creds}, {name: AWS_DEFAULT_REGION, secretName: my-s3-creds}]'
+```
+
+`--dataset` decides which traces are replayed:
+
+| `--dataset` | Rendered into the profile | Replays |
+| ----------- | ------------------------- | ------- |
+| `s3://bucket/traces/` (trailing slash) | `trace_directory` | Every `.json`/`.jsonl` (optionally `.zst`) object directly under the prefix |
+| `s3://bucket/traces/a.jsonl.zst` | `trace_files: [...]` | That object |
+| `s3://bucket/traces/*.jsonl.zst` | `trace_files: [...]` | Objects matching the glob (`*`, `?`, `[...]`, `**` across prefixes) |
+
+The profile's other trace source (`trace_directory`, `trace_files` or `hf_dataset_path`) is
+dropped; `-o` overrides still apply after this. inference-perf lists and downloads the
+objects itself, into a bounded cache in the pod's temporary directory
+(`data.otel_trace_replay.remote_cache_dir` and `remote_cache_max_gb` change it).
+
+| Setting | Default | Meaning |
+| ------- | ------- | ------- |
+| `harness.envFromSecrets` | `[]` | Harness pod variables read from Secrets: a list of `{name, secretName, key}`, where `key` defaults to `name`. |
+
+- Each entry becomes a `secretKeyRef`, so no value is written to a ConfigMap, the pod
+  spec, the rendered profile or the workspace. Names starting with `LLMDBENCH_` are
+  refused, because the launcher prints those variables to the pod log.
+- `AWS_ENDPOINT_URL_S3` is needed for any store other than AWS S3. It and
+  `AWS_DEFAULT_REGION` are not secret, so they can also be plain values in
+  `harness.extraEnvVars`. Credentials follow boto3's usual chain, so `AWS_PROFILE` or a
+  workload identity works too.
+- `harness.envFromSecrets` works for every harness. aiperf's harness script downloads a
+  single `s3://` object into `/requests/datasets` with the same credentials.
+- Only `otel_trace_replay` reads `s3://`. With a `weka_trace_replay` or
+  `tracelab_trace_replay` profile the run stops at profile rendering. With a profile
+  that does not replay traces, `--dataset` is ignored with a warning.
+- nok8s: there is no Secret. Each variable named in `harness.envFromSecrets` that is
+  set in the shell running `llmdbenchmark` reaches the container as `-e NAME`, by name
+  only.
+
 ### [guidellm](https://github.com/vllm-project/guidellm.git)
 
 ### [vLLM benchmark](https://github.com/vllm-project/vllm/tree/main/benchmarks)

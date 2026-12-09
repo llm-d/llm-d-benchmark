@@ -40,6 +40,46 @@ from llmdbenchmark.utilities.profile_renderer import (
 )
 
 
+#: inference-perf data types that replay traces. Only otel_trace_replay reads
+#: ``s3://`` itself (inference-perf 0.7.1+, through boto3's credential chain).
+S3_TRACE_REPLAY_TYPE = "otel_trace_replay"
+LOCAL_ONLY_TRACE_REPLAY_TYPES = ("weka_trace_replay", "tracelab_trace_replay")
+#: Fields that pick a trace-replay source; inference-perf accepts exactly one.
+TRACE_SOURCE_FIELDS = ("trace_directory", "trace_files", "hf_dataset_path")
+
+
+def point_trace_replay_at_s3(profile: dict, dataset_url: str) -> bool:
+    """Make an inference-perf profile replay the traces at an ``s3://`` URL.
+
+    A trailing slash names a prefix and becomes ``trace_directory`` (the
+    ``.json``/``.jsonl``/``.zst`` objects directly under it). Anything else, a
+    single object or a glob such as ``s3://bucket/traces/*.jsonl.zst``, becomes
+    ``trace_files``. Other trace sources in the profile are dropped.
+
+    Returns False, leaving the profile alone, when it does not replay traces.
+    Raises ValueError for a trace-replay type that reads only local files.
+    """
+    data = profile.get("data")
+    data_type = data.get("type") if isinstance(data, dict) else None
+    if data_type in LOCAL_ONLY_TRACE_REPLAY_TYPES:
+        raise ValueError(
+            f"--dataset {dataset_url}: inference-perf's {data_type} reads only "
+            f"local files; s3:// is supported for {S3_TRACE_REPLAY_TYPE}"
+        )
+    if data_type != S3_TRACE_REPLAY_TYPE or not isinstance(data, dict):
+        return False
+    replay = data.get(S3_TRACE_REPLAY_TYPE)
+    if not isinstance(replay, dict):
+        replay = data[S3_TRACE_REPLAY_TYPE] = {}
+    for field_name in TRACE_SOURCE_FIELDS:
+        replay.pop(field_name, None)
+    if dataset_url.endswith("/"):
+        replay["trace_directory"] = dataset_url
+    else:
+        replay["trace_files"] = [dataset_url]
+    return True
+
+
 def _parse_cli_overrides(context: ExecutionContext) -> dict[str, Any]:
     """Parse the ``-o/--overrides`` flag into flat dotted-key overrides.
 
@@ -157,16 +197,16 @@ class RenderProfilesStep(Step):
 
         dataset_file_override: str | None = None
         if context.dataset_url:
-            # For s3:// URLs the harness shell script downloads the file into
-            # /requests/datasets/ at pod runtime, so DIR must point at the
-            # local landing path, not at the s3:// prefix. For local-style
-            # URLs we still treat them as filesystem paths.
+            # Local-style URLs are filesystem paths in the harness container.
+            # Trailing slash => directory replay: DIR is the path, FILE is
+            # empty. Otherwise => single-file replay: DIR is the parent, FILE
+            # the basename.
             #
-            # Trailing slash => directory replay: DIR is the (resolved) path,
-            # FILE is empty.
-            # Otherwise (path ends with a filename/extension) => single-file
-            # replay: DIR is the parent (or the local landing dir for s3://),
-            # FILE is the basename.
+            # s3:// URLs are not downloaded by the launcher. inference-perf's
+            # otel_trace_replay reads them itself: _apply_s3_dataset puts the
+            # URL in the rendered profile. aiperf's harness script downloads a
+            # single object into /requests/datasets (DIR below). Both use
+            # boto3, so credentials come from harness.envFromSecrets.
             is_s3 = context.dataset_url.startswith("s3://")
             s3_local_dir = "/requests/datasets"
             if context.dataset_url.endswith("/"):
@@ -247,6 +287,9 @@ class RenderProfilesStep(Step):
                     )
                 else:
                     render_profile_file(source_file, dest_file, env_map)
+                    s3_error = self._apply_s3_dataset(dest_file, harness_name, context)
+                    if s3_error:
+                        errors.append(s3_error)
                     budget_bounded.append(
                         self._apply_run_budget(dest_file, harness_name, context)
                     )
@@ -290,6 +333,11 @@ class RenderProfilesStep(Step):
                     continue
 
                 render_profile_file(source_file, dest_file, env_map)
+                # Before the treatment overrides, so an override still wins.
+                s3_error = self._apply_s3_dataset(dest_file, harness_name, context)
+                if s3_error:
+                    errors.append(s3_error)
+                    continue
 
                 # Apply treatment-specific overrides. Band-generated
                 # treatments may grow the profile (a base profile without
@@ -356,6 +404,42 @@ class RenderProfilesStep(Step):
             message=f"Profiles rendered for {stack_name}",
             stack_name=stack_name,
         )
+
+    @staticmethod
+    def _apply_s3_dataset(
+        dest_file: Path, harness_name: str, context: ExecutionContext
+    ) -> str | None:
+        """Hand an ``s3://`` ``--dataset`` to inference-perf in its rendered profile.
+
+        Returns an error message, or None. Other harnesses and other URLs are
+        left as they were.
+        """
+        dataset_url = context.dataset_url or ""
+        if harness_name != "inference-perf" or not dataset_url.startswith("s3://"):
+            return None
+        try:
+            profile = yaml.safe_load(dest_file.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError) as exc:
+            return f"--dataset: cannot read {dest_file.name}: {exc}"
+        if not isinstance(profile, dict):
+            return f"--dataset: {dest_file.name} is not a YAML map"
+        try:
+            replays_traces = point_trace_replay_at_s3(profile, dataset_url)
+        except ValueError as exc:
+            return f"{dest_file.name}: {exc}"
+        if not replays_traces:
+            data = profile.get("data")
+            data_type = data.get("type") if isinstance(data, dict) else None
+            context.logger.log_warning(
+                f"--dataset {dataset_url} is not used: {dest_file.name} has "
+                f"data.type {data_type or 'unset'}, not {S3_TRACE_REPLAY_TYPE}"
+            )
+            return None
+        dest_file.write_text(yaml.safe_dump(profile, sort_keys=False), encoding="utf-8")
+        context.logger.log_info(
+            f"{dest_file.name}: inference-perf reads the traces from {dataset_url}"
+        )
+        return None
 
     @staticmethod
     def _apply_run_budget(

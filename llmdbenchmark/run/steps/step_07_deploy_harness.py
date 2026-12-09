@@ -113,6 +113,47 @@ for script in /workspace/harnesses/*; do
 done"""
 
 
+_ENV_VAR_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def harness_env_from_secrets(plan_config: dict | None) -> list[dict[str, str]]:
+    """Return ``harness.envFromSecrets`` as ``{name, secretName, key}`` entries.
+
+    ``key`` defaults to ``name``. Raises ValueError for an entry the pod could
+    not carry safely: a missing field, an invalid variable name, or an
+    ``LLMDBENCH_*`` name, which the launcher prints to the pod log.
+    """
+    raw = ((plan_config or {}).get("harness") or {}).get("envFromSecrets") or []
+    if not isinstance(raw, list):
+        raise ValueError(
+            "harness.envFromSecrets must be a list of {name, secretName, key}"
+        )
+    entries: list[dict[str, str]] = []
+    for i, item in enumerate(raw):
+        where = f"harness.envFromSecrets[{i}]"
+        if not isinstance(item, dict):
+            raise ValueError(f"{where} must be a {{name, secretName, key}} map")
+        name = str(item.get("name") or "")
+        secret_name = str(item.get("secretName") or "")
+        if not name or not secret_name:
+            raise ValueError(f"{where} needs both name and secretName")
+        if not _ENV_VAR_NAME.fullmatch(name):
+            raise ValueError(f"{where}: '{name}' is not a valid variable name")
+        if name.startswith("LLMDBENCH_"):
+            raise ValueError(
+                f"{where}: '{name}' starts with LLMDBENCH_, and the harness "
+                f"launcher prints every LLMDBENCH_* variable to the pod log"
+            )
+        entries.append(
+            {
+                "name": name,
+                "secretName": secret_name,
+                "key": str(item.get("key") or name),
+            }
+        )
+    return entries
+
+
 def resolve_harness_executable(
     harness_name: str, executable: str, harnesses_dir: Path
 ) -> str:
@@ -280,6 +321,17 @@ class DeployHarnessStep(Step):
             context.logger.log_warning(
                 f"harness.apiKeySecret is only read by inference-perf; "
                 f"'{harness_name}' will send no API key"
+            )
+        try:
+            harness_env_from_secrets(plan_config)
+        except ValueError as exc:
+            return StepResult(
+                step_number=self.number,
+                step_name=self.name,
+                success=False,
+                message="Invalid harness.envFromSecrets",
+                errors=[str(exc)],
+                stack_name=stack_path.name,
             )
         if harness_name == "eval-containers" and context.no_pvc:
             context.logger.log_warning(
