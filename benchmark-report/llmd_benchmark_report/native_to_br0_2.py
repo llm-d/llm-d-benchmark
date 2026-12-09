@@ -1351,16 +1351,6 @@ def import_aiperf(results_file: str) -> BenchmarkReportV02:
                                 results, ["input_sequence_length", "max"]
                             ),
                         },
-                        "output_seq_len": {
-                            "distribution": Distribution.FIXED,
-                            "value": osl_mean,
-                            "min": get_nested(
-                                results, ["output_sequence_length", "min"]
-                            ),
-                            "max": get_nested(
-                                results, ["output_sequence_length", "max"]
-                            ),
-                        },
                     },
                     "native": {
                         "config": input_config,
@@ -1370,53 +1360,61 @@ def import_aiperf(results_file: str) -> BenchmarkReportV02:
         },
     )
 
-    ttft = results.get("time_to_first_token", {})
-    itl = results.get("inter_token_latency", {})
-    req_lat = results.get("request_latency", {})
-    isl = results.get("input_sequence_length", {})
-    osl = results.get("output_sequence_length", {})
+    if osl_mean is not None:
+        # An embeddings run has no output tokens, and the schema allows no
+        # output_seq_len rather than one without a value.
+        br_dict["scenario"]["load"]["standardized"]["output_seq_len"] = {
+            "distribution": Distribution.FIXED,
+            "value": osl_mean,
+            "min": get_nested(results, ["output_sequence_length", "min"]),
+            "max": get_nested(results, ["output_sequence_length", "max"]),
+        }
+
+    def stats(key: str, units, ms_to_s: bool = False) -> dict | None:
+        # aiperf leaves out a metric it did not measure: TTFT and ITL need a
+        # streaming run, and an embeddings run has no output tokens. A block
+        # without a mean fails validation, so leave it out too.
+        data = results.get(key) or {}
+        if data.get("avg") is None:
+            return None
+        return {"units": units, **_aiperf_percentiles(data, ms_to_s=ms_to_s)}
+
+    def rate(key: str, units) -> dict | None:
+        mean = get_nested(results, [key, "avg"])
+        return {"units": units, "mean": mean} if mean is not None else None
+
+    def present(blocks: dict) -> dict:
+        return {k: v for k, v in blocks.items() if v is not None}
 
     aggregate = {
         "requests": {
             "total": int(get_nested(results, ["request_count", "avg"], 0)) + failures,
             "failures": failures,
-            "input_length": {
-                "units": Units.COUNT,
-                **_aiperf_percentiles(isl),
-            },
-            "output_length": {
-                "units": Units.COUNT,
-                **_aiperf_percentiles(osl),
-            },
+            **present(
+                {
+                    "input_length": stats("input_sequence_length", Units.COUNT),
+                    "output_length": stats("output_sequence_length", Units.COUNT),
+                }
+            ),
         },
-        "latency": {
-            "time_to_first_token": {
-                "units": Units.S,
-                **_aiperf_percentiles(ttft, ms_to_s=True),
-            },
-            "inter_token_latency": {
-                "units": Units.S_PER_TOKEN,
-                **_aiperf_percentiles(itl, ms_to_s=True),
-            },
-            "request_latency": {
-                "units": Units.S,
-                **_aiperf_percentiles(req_lat, ms_to_s=True),
-            },
-        },
-        "throughput": {
-            "output_token_rate": {
-                "units": Units.TOKEN_PER_S,
-                "mean": get_nested(results, ["output_token_throughput", "avg"]),
-            },
-            "total_token_rate": {
-                "units": Units.TOKEN_PER_S,
-                "mean": get_nested(results, ["total_token_throughput", "avg"]),
-            },
-            "request_rate": {
-                "units": Units.QUERY_PER_S,
-                "mean": get_nested(results, ["request_throughput", "avg"]),
-            },
-        },
+        "latency": present(
+            {
+                "time_to_first_token": stats(
+                    "time_to_first_token", Units.S, ms_to_s=True
+                ),
+                "inter_token_latency": stats(
+                    "inter_token_latency", Units.S_PER_TOKEN, ms_to_s=True
+                ),
+                "request_latency": stats("request_latency", Units.S, ms_to_s=True),
+            }
+        ),
+        "throughput": present(
+            {
+                "output_token_rate": rate("output_token_throughput", Units.TOKEN_PER_S),
+                "total_token_rate": rate("total_token_throughput", Units.TOKEN_PER_S),
+                "request_rate": rate("request_throughput", Units.QUERY_PER_S),
+            }
+        ),
     }
 
     update_dict(
