@@ -285,6 +285,15 @@ def test_tool_version_for_overrides_install_fn_scrape(
     assert "tool_version_for" in by_name["helmfile"].location
 
 
+def test_helmfile_inventory_matches_installer(sbom_module) -> None:
+    entries = sbom_module.parse_install_sh(_REPO_ROOT / "install.sh")
+    helmfile = next(entry for entry in entries if entry.name == "helmfile")
+    inventory = (_REPO_ROOT / "docs" / "upstream-versions.md").read_text(
+        encoding="utf-8"
+    )
+    assert f"| **helmfile** | `{helmfile.pin}` |" in inventory
+
+
 def test_helm_diff_pinned_from_tool_version_for(
     sbom_module,
     install_sh_tvf: Path,
