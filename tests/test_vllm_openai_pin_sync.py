@@ -97,6 +97,16 @@ def test_inference_pool_pin_stays_in_sync_with_defaults_and_doc():
     assert _doc_pin_for("inferencePool") == gaie_pin
 
 
+def test_routing_sidecar_uses_v1_1_0():
+    defaults = yaml.safe_load(DEFAULTS_PATH.read_text(encoding="utf-8"))
+    sidecar = defaults["images"]["routingSidecar"]
+
+    assert defaults["_anchors"]["llm-d-routing-sidecar_version"] == "v1.1.0"
+    assert sidecar["repository"] == "ghcr.io/llm-d/llm-d-router-disagg-sidecar"
+    assert sidecar["tag"] == "v1.1.0"
+    assert _doc_pin_for("routingSidecar") == "v1.1.0"
+
+
 def test_router_endpoint_picker_pin_stays_in_sync_with_defaults_doc_and_nok8s():
     defaults = yaml.safe_load(DEFAULTS_PATH.read_text(encoding="utf-8"))
     nok8s_scenario = yaml.safe_load(
