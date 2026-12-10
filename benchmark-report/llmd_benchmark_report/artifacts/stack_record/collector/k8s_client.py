@@ -444,6 +444,26 @@ class KubectlReader:
 
         return snap
 
+    def list_entry_points(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """List Services, Gateways, and HTTPRoutes cluster-wide to resolve target namespaces."""
+        objects: list[dict[str, Any]] = []
+        reads: list[dict[str, Any]] = []
+        for group, resource, _path in _ENTRY_POINT_LIST_PATHS:
+            res_spec = f"{resource}.{group}" if group else resource
+            rc, out, err = self._run(["get", res_spec, "-A", "-o", "json"])
+            status = status_success() if rc == 0 else self._status_from_kubectl(rc, err)
+            reads.append(resource_read("list", resource, group=group, status=status))
+            if rc != 0:
+                continue
+            try:
+                payload = json.loads(out)
+            except ValueError:
+                continue
+            for item in payload.get("items") or []:
+                if isinstance(item, dict):
+                    objects.append(item)
+        return objects, reads
+
 
 # ---------------------------------------------------------------------------
 # Discovery-driven reader over one authenticated connection
@@ -498,6 +518,35 @@ class _UnixHTTPConnection(http.client.HTTPConnection):
 
 IN_CLUSTER_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 IN_CLUSTER_CA_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+IN_CLUSTER_NAMESPACE_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
+
+_ENTRY_POINT_LIST_PATHS: tuple[tuple[str, str, str], ...] = (
+    ("", "services", "/api/v1/services"),
+    ("gateway.networking.k8s.io", "gateways", "/apis/gateway.networking.k8s.io/v1/gateways"),
+    ("gateway.networking.k8s.io", "httproutes", "/apis/gateway.networking.k8s.io/v1/httproutes"),
+)
+
+
+def default_namespace(context: str | None = None, *, timeout_sec: int = 5) -> str:
+    """Resolve the active namespace from in-cluster ServiceAccount, kubectl context, or 'default'."""
+    if context is None and os.path.isfile(IN_CLUSTER_NAMESPACE_PATH):
+        try:
+            ns = open(IN_CLUSTER_NAMESPACE_PATH, encoding="utf-8").read().strip()
+            if ns:
+                return ns
+        except OSError:
+            pass
+    cmd = ["kubectl"]
+    if context:
+        cmd.extend(["--context", context])
+    cmd.extend(["config", "view", "--minify", "--output", "jsonpath={..namespace}"])
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec, check=False)
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "default"
 _FORBIDDEN_API_PATH_RE = re.compile(r"(/secrets(?:/|\?|$)|^/api/.*/pods/.*/(?:exec|attach)(?:/|\?|$))")
 
 
@@ -1041,6 +1090,32 @@ class ApiServerReader:
                 snap.events.extend(listed)
 
         return snap
+
+    def list_entry_points(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """List Services, Gateways, and HTTPRoutes cluster-wide to resolve target namespaces."""
+        try:
+            transport = self._transport_factory()
+        except TransportUnavailableError:
+            if self._fallback is not None and hasattr(self._fallback, "list_entry_points"):
+                return self._fallback.list_entry_points()
+            return [], []
+
+        objects: list[dict[str, Any]] = []
+        reads: list[dict[str, Any]] = []
+        with transport:
+            for group, resource, path in _ENTRY_POINT_LIST_PATHS:
+                status_code, body = transport.get(path)
+                reads.append(resource_read("list", resource, group=group, status=_status_from_response(status_code, body)))
+                if status_code != 200:
+                    continue
+                try:
+                    payload = json.loads(body)
+                except ValueError:
+                    continue
+                for item in payload.get("items") or []:
+                    if isinstance(item, dict):
+                        objects.append(item)
+        return objects, reads
 
 
 def default_reader(context: str | None = None) -> K8sReader:
