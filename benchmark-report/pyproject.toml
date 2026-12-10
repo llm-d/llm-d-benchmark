@@ -27,6 +27,7 @@ Repository = "https://github.com/llm-d/llm-d-benchmark"
 
 [project.scripts]
 benchmark-report = "llmd_benchmark_report.cli:main"
+stack-record = "llmd_benchmark_report.artifacts.stack_record.collector.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
