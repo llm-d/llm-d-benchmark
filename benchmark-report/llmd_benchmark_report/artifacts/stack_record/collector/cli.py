@@ -34,7 +34,13 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_cap = sub.add_parser("capture", help="Capture a live cluster stack record (read-only)")
-    p_cap.add_argument("-n", "--namespace", action="append", required=True, help="Namespace to read (repeatable)")
+    p_cap.add_argument(
+        "-n",
+        "--namespace",
+        action="append",
+        default=None,
+        help="Namespace to read (repeatable; auto-discovered from --target-url/--target-ref or context when omitted)",
+    )
     p_cap.add_argument("--context", default=None, help="kubectl context")
     p_cap.add_argument("-l", "--selector", default=None, help="Optional Pod label selector")
     p_cap.add_argument(
