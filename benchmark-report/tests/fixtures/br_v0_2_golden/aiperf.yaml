@@ -87,6 +87,10 @@ results:
           mean: 7720.6841
           units: tokens/s
 run:
+  time:
+    duration: PT106.634289S
+    end: '2026-09-12T20:04:58Z'
+    start: '2026-09-12T20:03:11Z'
   uid: 00000000-0000-0000-0000-000000000000
 scenario:
   load:
