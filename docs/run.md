@@ -460,6 +460,19 @@ objects itself, into a bounded cache in the pod's temporary directory
   set in the shell running `llmdbenchmark` reaches the container as `-e NAME`, by name
   only.
 
+### [aiperf](https://github.com/ai-dynamo/aiperf)
+
+Each key of an aiperf profile becomes `--key=value` on the `aiperf profile` command line.
+
+- `none` makes a bare flag (`streaming: none` is `--streaming`), so the literal value
+  `none` cannot be passed: `cache-bust: none` would become a bare `--cache-bust`.
+- A list becomes aiperf's comma list, which aiperf runs as a sweep, one value after the
+  other: `concurrency: [1, 2, 4]`, or `-o concurrency=[1,2,4]`, is `--concurrency=1,2,4`.
+  On the command line give the list in brackets: `-o` splits pairs on the commas outside
+  them, so `-o concurrency=1,2,4` is `--concurrency=1`.
+- An empty list is left out, like an empty value. Nested lists and maps are not
+  supported.
+
 ### [guidellm](https://github.com/vllm-project/guidellm.git)
 
 ### [vLLM benchmark](https://github.com/vllm-project/vllm/tree/main/benchmarks)
