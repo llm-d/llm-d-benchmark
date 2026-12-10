@@ -12,10 +12,13 @@
 #   evaluation.limit        – per-task sample cap; absent/null = full run
 #   evaluation.num_concurrent – lm-eval client concurrency (default: 4)
 #   evaluation.max_gen_toks – max generated tokens per request (optional)
+#   evaluation.tokenizer    – Hugging Face tokenizer id; default: the model name,
+#                             which is wrong when the endpoint serves the model
+#                             under another name (a gateway alias)
 #
 # Environment overrides (take precedence over the profile file; pass their
 # names to llmdbenchmark with `-g`, for example `-g TASKS,LIMIT`):
-#   TASKS, NUM_FEWSHOT, LIMIT, NUM_CONCURRENT, MAX_GEN_TOKS, LM_EVAL_BASE_URL
+#   TASKS, NUM_FEWSHOT, LIMIT, NUM_CONCURRENT, MAX_GEN_TOKS, LM_EVAL_TOKENIZER, LM_EVAL_BASE_URL
 #   (standard harness vars: LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR,
 #    LLMDBENCH_RUN_WORKSPACE_DIR, LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME,
 #    LLMDBENCH_DEPLOY_CURRENT_MODEL, LLMDBENCH_HARNESS_STACK_ENDPOINT_URL)
@@ -53,6 +56,7 @@ NUM_FEWSHOT="${NUM_FEWSHOT:-0}"
 MAX_GEN_TOKS="${MAX_GEN_TOKS:-$(cfg_get '.evaluation.max_gen_toks')}"
 NUM_CONCURRENT="${NUM_CONCURRENT:-$(cfg_get '.evaluation.num_concurrent')}"
 NUM_CONCURRENT="${NUM_CONCURRENT:-4}"
+TOKENIZER="${LM_EVAL_TOKENIZER:-$(cfg_get '.evaluation.tokenizer')}"
 
 # LIMIT is special: an explicit empty LIMIT means "full run";
 # distinguish "set (even if empty)" from "unset".
@@ -92,6 +96,14 @@ MODEL_ARGS="base_url=${BASE_URL},model=${MODEL},tokenizer_backend=huggingface,to
 if [[ -n "${MAX_GEN_TOKS}" ]]; then
   MODEL_ARGS="${MODEL_ARGS},max_gen_toks=${MAX_GEN_TOKS}"
 fi
+if [[ -n "${TOKENIZER}" ]]; then
+  MODEL_ARGS="${MODEL_ARGS},tokenizer=${TOKENIZER}"
+fi
+
+# Endpoint API key (harness.apiKeySecret): exported as OPENAI_API_KEY, which
+# local-completions sends as a bearer token. A no-op without a key.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/harness_api_key.sh"
+harness_api_key_export_openai || exit 1
 
 LIMIT_ARG=()
 if [[ -n "${LIMIT}" ]]; then
@@ -126,6 +138,7 @@ export LLMDBENCH_HARNESS_ARGS="${_harness_args_str}"
 echo "Running lm_eval:"
 echo "  base_url:    ${BASE_URL}"
 echo "  model:       ${MODEL}"
+echo "  tokenizer:   ${TOKENIZER:-<the model name>}"
 echo "  tasks:       ${TASKS}"
 echo "  num_fewshot: ${NUM_FEWSHOT}"
 echo "  limit:       ${LIMIT:-<full>}"

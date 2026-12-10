@@ -50,6 +50,10 @@ rules:
   - jobs
   - pods
   - pods/exec
+  # Ephemeral curl pods (smoketests, model checks, cache resets) run via
+  # kubectl run --attach. Without attach, kubectl falls back to one log
+  # read and a 60s wait, losing output or cutting off slow requests.
+  - pods/attach
   - services
   - serviceaccounts
   verbs:
@@ -71,6 +75,7 @@ rules:
   - nodes
   - pods
   - pods/log
+  - pods/attach
   - jobs
   - clusterroles
   - clusterrolebindings

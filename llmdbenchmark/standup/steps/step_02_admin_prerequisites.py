@@ -367,7 +367,7 @@ class AdminPrerequisitesStep(Step):
         """Add configured Helm repositories."""
         helm_repos = plan_config.get("helmRepositories", {})
         gateway_class = plan_config.get("gateway", {}).get("className")
-        added_classic_repo = False
+        added_repos: list[str] = []
 
         for repo_key, repo_info in helm_repos.items():
             # The Istio repository is only required when Istio is the selected
@@ -394,10 +394,16 @@ class AdminPrerequisitesStep(Step):
             if not result.success:
                 errors.append(f"Failed to add helm repo {repo_name}: {result.stderr}")
             else:
-                added_classic_repo = True
+                added_repos.append(repo_name)
 
-        if added_classic_repo:
-            cmd.helm("repo", "update")
+        # Update only the repositories this standup added. A bare
+        # `helm repo update` refreshes every repo in the caller's helm
+        # config and fails the whole standup if any one of them is
+        # unreachable -- e.g. a stale `istio` entry pointing at the
+        # Google-hosted chart repo, which now answers 403, breaks even an
+        # `epponly` scenario that never needed Istio.
+        if added_repos:
+            cmd.helm("repo", "update", *added_repos)
 
     def _install_gateway_api_crds(
         self,
@@ -1017,6 +1023,39 @@ class AdminPrerequisitesStep(Step):
                 f"Failed to install agentgateway via helmfile: {result.stderr}"
             )
 
+    def _ensure_istioctl(
+        self,
+        cmd: CommandExecutor,
+        context: ExecutionContext,
+        istio_cfg: Mapping,
+        version: str,
+        errors: list,
+    ) -> str | None:
+        """Return a usable ``istioctl``, extracting the release archive if needed."""
+        found = cmd.execute("command -v istioctl", check=False, force=True)
+        if found.success and found.stdout.strip():
+            return found.stdout.strip()
+
+        base = str(
+            istio_cfg.get("releaseBaseUrl")
+            or "https://github.com/istio/istio/releases/download"
+        ).rstrip("/")
+        url = f"{base}/{version}/istio-{version}-linux-amd64.tar.gz"
+        dest = Path(context.workspace) / "istio"
+        binary = dest / f"istio-{version}" / "bin" / "istioctl"
+
+        cmd.logger.log_info(f"    | Fetching istioctl {version} from {url}")
+        result = cmd.execute(
+            f"mkdir -p {dest} && curl -sSfL {url} | tar -xz -C {dest}",
+            check=False,
+        )
+        if not result.success:
+            errors.append(
+                f"Failed to download istioctl {version} from {url}: {result.stderr}"
+            )
+            return None
+        return str(binary)
+
     def _install_istio(
         self,
         cmd: CommandExecutor,
@@ -1024,28 +1063,56 @@ class AdminPrerequisitesStep(Step):
         plan_config: dict,
         errors: list,
     ):
-        """Install Istio via helmfile if a rendered helmfile is available."""
-        helmfile_yaml = self._find_rendered_yaml(
-            context, "09_helmfile-gateway-provider"
-        )
-        if not helmfile_yaml:
+        """Install Istio with ``istioctl`` from the upstream release archive.
+
+        Istio's Google-hosted Helm endpoints -- the
+        ``istio-release.storage.googleapis.com`` chart repo and the
+        ``gcr.io`` / ``*.pkg.dev`` mirrors in the same ``istio-release``
+        project -- answer anonymous requests with ``403``, which fails every
+        standup that selects ``gateway.className=istio``. The GitHub release
+        archive is unaffected, so install the way llm-d/llm-d documents it in
+        ``docs/infrastructure/gateway/istio.md``: fetch the release, then run
+        ``istioctl install``.
+        """
+        istio_cfg = (plan_config.get("gatewayProviders") or {}).get("istio") or {}
+        version = str(
+            (plan_config.get("chartVersions") or {}).get("istiod") or ""
+        ).strip()
+        if not version:
+            errors.append("Cannot install Istio: chartVersions.istiod is unset")
             return
 
-        cmd.logger.log_info("📦 Installing Istio via helmfile...")
-
-        # Match bash behavior: call helmfile WITHOUT --kubeconfig and
-        # WITHOUT --namespace so helmfile resolves release namespaces
-        # from the helmfile itself (istio-system), not from the
-        # kubeconfig context namespace (e.g., llmdbenchcicd).
-        result = cmd.helmfile(
-            "apply",
-            "-f",
-            str(helmfile_yaml),
-            "--skip-diff-on-install",
-            use_kubeconfig=False,
+        namespace = (
+            istio_cfg.get("namespace")
+            or plan_config.get("gateway", {}).get("providerNamespace")
+            or "istio-system"
         )
+
+        istioctl = self._ensure_istioctl(cmd, context, istio_cfg, version, errors)
+        if not istioctl:
+            return
+
+        cmd.logger.log_info(f"📦 Installing Istio {version} via istioctl...")
+        parts = [istioctl, "install", "-y"]
+        if cmd.kubeconfig:
+            parts.extend(["--kubeconfig", cmd.kubeconfig])
+        if cmd.kube_context:
+            parts.extend(["--context", cmd.kube_context])
+        # Carry over the values the helmfile release used to set, so the
+        # resulting control plane is equivalent to the chart-based install.
+        for setting in (
+            f"values.global.istioNamespace={namespace}",
+            "values.pilot.env.ENABLE_GATEWAY_API_INFERENCE_EXTENSION=true",
+            "meshConfig.defaultConfig.proxyMetadata."
+            "ENABLE_GATEWAY_API_INFERENCE_EXTENSION=true",
+            "values.global.hub=docker.io/istio",
+            f"values.global.tag={version}",
+        ):
+            parts.extend(["--set", setting])
+
+        result = cmd.execute(" ".join(parts), check=False)
         if not result.success:
-            errors.append(f"Failed to install Istio via helmfile: {result.stderr}")
+            errors.append(f"Failed to install Istio via istioctl: {result.stderr}")
 
     def _install_lws(
         self,

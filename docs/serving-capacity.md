@@ -48,10 +48,18 @@ What the target does:
    if it does not. Without the router's flow-control gate an overloaded run leaves vLLM's internal
    queue draining for minutes, so back-to-back measurements poison each other; with it on, the
    router bounds in-flight work and the check passes immediately.
-3. **Runs a rate ladder of the guide's own workload profile.** `llmdbenchmark run` uses the scenario's
+3. **Refuses an unreachable SLO target before the ladder runs.** A short low-rate stage of
+   the same profile (`PROBE_RATE` × `PROBE_SECONDS`, default 0.1 req/s for 30 s) measures the
+   stack's no-load TTFT floor — its least-queued request — and the target fails fast when the
+   floor is above `TTFT_TARGET`: no rate can ever meet it, and the ladder would only report
+   "no knee" after its full runtime. The probe runs after the drain, so leftover queue cannot
+   inflate the floor estimate. Measured floors: ~0.3 s co-located, ~3 s on P/D (KV
+   transfer), 5–7 s for long prompts on a 1-GPU prefill pod. The probe prints
+   `IDLE_TTFT_FLOOR=<x>s` either way, so the floor is recorded even when the target passes.
+4. **Runs a rate ladder of the guide's own workload profile.** `llmdbenchmark run` uses the scenario's
    `harness.experimentProfile` and overrides only `load.stages` (and `load.type=poisson`), so the
    token shape is the guide's.
-4. **Picks R.** From the per-stage v0.2 benchmark reports, R is the highest offered rate whose stage
+5. **Picks R.** From the per-stage v0.2 benchmark reports, R is the highest offered rate whose stage
    had p90 TTFT ≤ `TTFT_TARGET` and zero failed requests, divided by `REPLICAS`.
 
 If the highest rate still met the SLO, the target warns that R may be higher. Raise `R_RATES` and
@@ -68,6 +76,8 @@ re-run.
 | `OVERRIDES` | none | Extra `k=v` profile overrides, as for `calibrate-peak-decode` |
 | `RUN_ARGS` | none | Extra arguments to `llmdbenchmark run` |
 | `DRAIN_TIMEOUT_S` | `600` | Seconds to wait for in-flight requests to drain before the ladder. Raise it (or restart the model pods) when a previous overloaded run left a long vLLM queue. |
+| `PROBE_RATE` | `0.1` | req/s of the idle-TTFT pre-check stage (a handful of requests) |
+| `PROBE_SECONDS` | `30` | Length of the idle-TTFT pre-check stage |
 
 ## Use it
 

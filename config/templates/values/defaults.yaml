@@ -100,9 +100,9 @@ _anchors:
   pull_if_not_present: &pull_if_not_present IfNotPresent
 
   # General versions
-  istio_version:                     &istio_version                     1.30.6
-  agentgateway_version:              &agentgateway_version              v1.6.0
-  lws_version:                       &lws_version                       v1.0.0
+  istio_version:                     &istio_version                     1.32.1
+  agentgateway_version:              &agentgateway_version              v1.8.1
+  lws_version:                       &lws_version                       v1.1.0
 
   # GAIE CRDs are still installed from the gateway-api-inference-extension
   # release (`v1.6.2`). The router chart below replaces the legacy
@@ -112,17 +112,17 @@ _anchors:
   # `inferencepool` / `standalone` charts onto the llm-d-owned
   # `llm-d-router-{gateway,standalone}-dev` charts in ghcr.io/llm-d/charts).
   # Used for both the standalone and gateway router charts.
-  router_chart_version:              &router_chart_version              v1.0.0
+  router_chart_version:              &router_chart_version              v1.1.0
   # Latest version of llm-d-modelservice looks broken
   modelservice_chart_version:        &modelservice_chart_version        v0.4.16
-  vllm-openai_version:               &vllm-openai_version               v0.32.0
-  llm-d-router-endpoint-picker_version: &llm-d-router-endpoint-picker_version v1.0.0
-  llm-d-routing-sidecar_version:     &llm-d-routing-sidecar_version     v1.0.0
+  vllm-openai_version:               &vllm-openai_version               v0.35.0
+  llm-d-router-endpoint-picker_version: &llm-d-router-endpoint-picker_version v1.1.0
+  llm-d-routing-sidecar_version:     &llm-d-routing-sidecar_version     v1.1.0
   # Just use vllm-openai image for tokenizer
-  llm-d-uds-tokenizer_version:       &llm-d-uds-tokenizer_version       v0.32.0
-  llm-d-inference-sim_version:       &llm-d-inference-sim_version       v1.0.0
+  llm-d-uds-tokenizer_version:       &llm-d-uds-tokenizer_version       v0.35.0
+  llm-d-inference-sim_version:       &llm-d-inference-sim_version       v1.2.0
   llm-d-benchmark_version:           &llm-d-benchmark_version           nightly
-  llm-d-prism_version:               &llm-d-prism_version               v1.0.0
+  llm-d-prism_version:               &llm-d-prism_version               v1.1.0
 
   # Common labels
   app_label: &app_label llm-d-benchmark-harness
@@ -458,8 +458,11 @@ images:
 #                NOT consumed by templates)
 #
 helmRepositories:
+  # Metadata only -- Istio is installed by step 02 with `istioctl` from the
+  # GitHub release archive, not from a chart repo. The Google-hosted chart
+  # endpoints (storage.googleapis.com and the gcr.io / *.pkg.dev mirrors in
+  # the `istio-release` project) reject anonymous requests with 403.
   istio:
-    url: https://istio-release.storage.googleapis.com/charts
     sourceRepo: https://github.com/istio/istio
   llmDModelservice:
     url: https://llm-d-incubation.github.io/llm-d-modelservice/
@@ -544,6 +547,13 @@ monitoring:
   # Bin width (s) of the load generator's offered-load and SLO-attainment series,
   # binned by request send time (inference-perf runs).
   loadBinSeconds: 30
+  # Label selectors (kubectl -l syntax) for the pods the harness scrapes when
+  # metricsScrapeEnabled: vLLM pods and EPP pods in the model namespace. Empty
+  # (default): auto-discovery, see docs/metrics_collection.md#pod-discovery.
+  # Set them when the pods carry other labels, e.g. podSelector:
+  # "llm-d.ai/model=GLM-5.3,llm-d.ai/role in (decode,prefill)".
+  podSelector: ""
+  eppPodSelector: ""
   # Prometheus time-series metrics kept for processing and for benchmark-report
   # observability entries. Add new metrics here without changing the analysis code.
   timeSeriesMetrics:
@@ -1942,6 +1952,10 @@ prism:
 # GATEWAY PROVIDERS
 # ============================================================================
 gatewayProviders:
+  istio:
+    namespace: istio-system
+    # Version comes from chartVersions.istiod
+    releaseBaseUrl: https://github.com/istio/istio/releases/download
   agentgateway:
     # Chart version managed in chartVersions.agentgateway
     namespace: agentgateway-system
@@ -1984,6 +1998,22 @@ harness:
   loadParallelism: 1
   podLabel: llmdbench-harness-launcher
   debug: false
+  # API key for an endpoint that requires one (a gateway such as LiteLLM), read from a
+  # Kubernetes Secret in the harness namespace. The harness pod gets it as
+  # HARNESS_API_KEY through a secretKeyRef, so the key never enters a ConfigMap, the
+  # pod spec or a rendered profile. Every harness that sends requests passes it on
+  # (inference-perf needs 0.7.1+). Empty name: no key.
+  apiKeySecret:
+    name: ""
+    key: api-key
+  # Environment variables for the harness pod whose values come from Kubernetes
+  # Secrets in the harness namespace, e.g. object-store credentials for
+  # `run --dataset s3://...`. Each entry is {name, secretName, key}; key defaults to
+  # name. Rendered as secretKeyRef, so no value enters a ConfigMap, the pod spec or
+  # the workspace. Names may not start with LLMDBENCH_ (the entrypoint logs those).
+  # nok8s: no Secret; each named variable set in the shell that runs llmdbenchmark
+  # is passed to the container by name (-e NAME). Any harness. Empty: none.
+  envFromSecrets: []
   resources:
     cpu: 16
     memory: 32Gi
@@ -2001,6 +2031,17 @@ harness:
     memoryLimit: 2Gi
   runSummary:
     waitTimeout: 300
+  # What `run --run-budget` does once the budget runs out with the harness still
+  # running (see "Run budget" in llmdbenchmark/run/README.md).
+  runBudget:
+    # Seconds the harness gets, after being asked to stop, to write its reports.
+    graceSeconds: 300
+    # Basename globs left behind when the harness had to be stopped without
+    # finishing: raw per-request dumps that can reach GBs. A harness that stops
+    # by itself keeps them, as does a run with no budget.
+    excludeOnStop:
+      - per_request_lifecycle_metrics.json   # inference-perf
+      - profile_export.jsonl                 # aiperf
 
 # ============================================================================
 # EXPERIMENT RUNTIME DEFAULTS

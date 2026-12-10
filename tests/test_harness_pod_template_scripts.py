@@ -84,9 +84,10 @@ def test_harness_pod_copies_configmap_scripts_before_launch() -> None:
     assert "/workspace/harnesses" in launch_script
     assert "for script in /workspace/harnesses/*" in launch_script
     assert '[ -f "$script" ]' in launch_script
-    assert 'cp "$script" /usr/local/bin/' in launch_script
-    assert 'chmod +x "/usr/local/bin/$(basename "$script")"' in launch_script
-    assert "/usr/local/bin" in launch_script
+    assert "scripts_dir=/usr/local/bin" in launch_script
+    assert "scripts_dir=/tmp/llmdbench-harness-scripts" in launch_script
+    assert 'cp "$script" "$scripts_dir/"' in launch_script
+    assert 'chmod +x "$scripts_dir/$(basename "$script")"' in launch_script
     assert "llm-d-benchmark.sh" in launch_script
     assert launch_script.index("/workspace/harnesses") < launch_script.index(
         "llm-d-benchmark.sh"
