@@ -473,6 +473,76 @@ Each key of an aiperf profile becomes `--key=value` on the `aiperf profile` comm
 - An empty list is left out, like an empty value. Nested lists and maps are not
   supported.
 
+#### InferenceX AgentX MVP
+
+`inferencex_agentx_mvp.yaml` runs aiperf's `inferencex-agentx-mvp` scenario, the
+SemiAnalysis InferenceX AgentX MVP benchmark, as aiperf v0.13.0 (the image's pin)
+defines it; v0.14.0 changes the scenario. It replays the
+`semianalysisai/cc-traces-weka-062126` coding-agent traces at their recorded timing.
+aiperf stamps `submission_valid` and its reasons in each `profile_export_aiperf.json`
+(`metadata`). The profile's defaults are a submission-valid run: one concurrency (32)
+for 1800 s.
+
+What the scenario does with its rules:
+
+- It locks agentic replay, streaming, `ignore_eos`, the first-turn-prefix cache bust, a
+  10 s system idle-gap cap and a duration of 900 s or more: it sets each one left unset
+  (an unset duration becomes 1800 s), and an explicit conflicting value is a violation
+  (an error, or with `unsafe-override` a warning and `submission_valid` false).
+- It fills in the trajectory start window (0.0 to 1.0) only when it is left at aiperf's
+  default, and never checks it: an explicit window is kept silently.
+- That is not every rule; aiperf's scenario validator
+  (`aiperf/common/scenario/validator.py`) also forbids `--ignore-trace-delays`,
+  `--synthesis-max-isl`, `--trace-idle-gap-cap-seconds` and
+  `--inter-turn-delay-cap-seconds`, requires one of its SemiAnalysis Weka loaders, and
+  after the run marks it invalid when more than 1% of requests overflow the context
+  or the run was cancelled.
+
+```bash
+llmdbenchmark --spec <spec> run -p <namespace> -l aiperf -w inferencex_agentx_mvp.yaml \
+  -o concurrency=16,max-context-length=262144
+```
+
+- `max-context-length` is the context the server accepts. aiperf leaves out every trace
+  whose peak context is over it. It defaults to `model.maxModelLen`, which is 16,384
+  unless the llm-d-benchmark spec sets `model.maxModelLen`, so pass
+  `-o max-context-length=<the server's context>`. The pinned corpus needs at least
+  44,048 tokens: below that aiperf stops after downloading the traces, before any
+  request, with "No eligible traces ... Smallest trace requires 44048 tokens". The
+  corpus is built for long contexts: at 100k, 42 of the 393 traces are eligible, at 256k
+  220, and aiperf stamps the run valid either way. For a server of about 256k, aiperf's
+  own guide (`docs/tutorials/agentx-mvp.md`) suggests the `_256k` corpus instead,
+  `-o public-dataset=semianalysis_cc_traces_weka_062126_256k`, which drops only the
+  requests over that limit rather than whole traces, and is one of the scenario's
+  allowed loaders.
+- Before the first request aiperf downloads the traces from Hugging Face, rebuilds them
+  with the tokenizer (about 80 s) and warms up each session.
+- A sweep, and a duration under 900 s, need `-o unsafe-override=none`. Do not submit a
+  sweep's per-value results: aiperf marks only the sweep's aggregate files
+  (`aggregate/concurrency_<n>/`) with `scenario_with_sweep`, and each value's
+  `profile_export_aiperf.json` still says `submission_valid: true` when that value's
+  run has no violation (900 s or more, with an explicit `cache-bust`). To compare
+  concurrencies validly, run one value per run.
+- In a sweep, aiperf v0.13.0 changes three things from a single run:
+  - It treats each run's cache bust and trajectory start window as given explicitly,
+    at aiperf's defaults (`none`, 0.25 to 0.75). The cache bust is then logged as a
+    violation and left off, and the window is kept at 0.25 to 0.75 without a word; the
+    idle-gap cap is still set.
+  - It gives value N the seed `random_seed + N`, and the trajectory starts are drawn
+    from it, so each value replays different trajectories (`concurrency_2` gets 43
+    when the profile's seed is 42). `parameter-sweep-same-seed` gives every value the
+    profile's seed.
+  - At the end, its aggregate re-check logs `auto-set --cache-bust=...` and
+    `auto-set --trajectory-start-*` although the runs did not use them; trust each
+    value's `profile_export_aiperf.json`, not that log line.
+
+  For a smoke sweep whose values all replay the single run's workload (seed 42, the
+  same locks), pass all three:
+
+```bash
+  -o 'concurrency=[1,2],benchmark-duration=120,unsafe-override=none,cache-bust=first_turn_prefix,trajectory-start-min-ratio=0.0,trajectory-start-max-ratio=1.0,parameter-sweep-same-seed=none'
+```
+
 ### [guidellm](https://github.com/vllm-project/guidellm.git)
 
 ### [vLLM benchmark](https://github.com/vllm-project/vllm/tree/main/benchmarks)

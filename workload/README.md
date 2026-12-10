@@ -85,6 +85,7 @@ workload/
         convert_mmshopbench_to_aiperf.py
       agentic_multimodal.yaml.in
       dataset.yaml.in
+      inferencex_agentx_mvp.yaml.in
       sanity_random.yaml.in
       synthetic.yaml.in
     guidellm/                               # Profiles for the guidellm harness
@@ -444,7 +445,7 @@ Unknown tokens (not in the substitution map) are left unchanged.
 |---------|-----------|-------------|
 | `nop.yaml.in` | None | No-op for testing the pipeline |
 
-#### aiperf (4 profiles)
+#### aiperf (5 profiles)
 
 | Profile | Load Pattern | Data Type | Description |
 |---------|-------------|-----------|-------------|
@@ -452,6 +453,7 @@ Unknown tokens (not in the substitution map) are left unchanged.
 | `sanity_random.yaml.in` | Concurrent (2), 40 requests | Synthetic 100/20 tokens |  |
 | `synthetic.yaml.in` | Concurrent (16), 500 requests | Synthetic 1K/200 tokens |  |
 | `agentic_multimodal.yaml.in` |  |  |  |
+| `inferencex_agentx_mvp.yaml.in` | Concurrent sessions (32), 1800 s, agentic replay | SemiAnalysis Weka coding-agent traces (cc-traces-weka-062126) | InferenceX AgentX MVP (`--scenario inferencex-agentx-mvp` as aiperf v0.13.0, the image's pin, defines it); see [docs/run.md](../docs/run.md#inferencex-agentx-mvp) |
 
 #### lm-eval (2 profiles)
 
