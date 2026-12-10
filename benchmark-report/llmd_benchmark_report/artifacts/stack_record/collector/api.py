@@ -36,6 +36,7 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator, Sequence
+from urllib.parse import urlparse
 
 from ...base import Run, Producer, RunTime
 from ..contract import (
@@ -49,10 +50,17 @@ from ..contract import (
     object_key,
     object_reference,
 )
-from .graph import AnchorSpec, discover_anchored_graph, discover_workload_graph, unreferenced_objects
+from .graph import (
+    AnchorSpec,
+    _resolve_target_url_anchors,
+    discover_anchored_graph,
+    discover_workload_graph,
+    unreferenced_objects,
+)
 from .k8s_client import (
     K8sReader,
     RawClusterSnapshot,
+    default_namespace,
     default_reader,
     in_cluster_available,
     read_attributes_key,
@@ -510,8 +518,83 @@ class CaptureSession:
         self.out_of_band.append({"target": target, "request": {"method": method, "path": path}, "response": response})
 
 
+def resolve_namespaces(
+    reader: K8sReader,
+    *,
+    target_ref: str | None = None,
+    target_url: str | None = None,
+    context: str | None = None,
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Auto-discover target Kubernetes namespace(s) when the caller passes namespaces=None.
+
+    Resolution order:
+    1. Namespace embedded in ``target_ref`` (``Kind/<namespace>/<name>``).
+    2. Namespace embedded in ``target_url`` Service DNS (``<svc>.<namespace>.svc``).
+    3. Cluster-wide lookup of ``Service``, ``Gateway``, and ``HTTPRoute`` entry points
+       matching ``target_url`` (including cross-namespace ``HTTPRoute`` ``backendRefs``).
+    4. Active in-cluster ServiceAccount namespace, kubectl context namespace, or ``default``.
+    """
+    if target_ref:
+        spec = AnchorSpec.parse_ref(target_ref)
+        if spec.namespace:
+            return [spec.namespace], []
+
+    discovery_reads: list[dict[str, Any]] = []
+    if target_url:
+        parsed = urlparse(target_url if "://" in target_url else f"http://{target_url}")
+        host = (parsed.hostname or "").strip().lower()
+        parts = host.split(".")
+        if len(parts) >= 3 and parts[2] == "svc" and parts[1]:
+            return [parts[1]], []
+
+        if host and host not in ("localhost", "127.0.0.1", "::1") and hasattr(reader, "list_entry_points"):
+            entry_objs, discovery_reads = reader.list_entry_points()
+            anchors = _resolve_target_url_anchors(entry_objs, target_url)
+            found: set[str] = set()
+            matched_gateways: set[tuple[str | None, str]] = set()
+            for obj in anchors:
+                meta = _meta(obj)
+                ns = meta.get("namespace")
+                if isinstance(ns, str) and ns:
+                    found.add(ns)
+                if obj.get("kind") == "Gateway":
+                    name = meta.get("name")
+                    if isinstance(name, str) and name:
+                        matched_gateways.add((ns if isinstance(ns, str) else None, name))
+
+            for obj in entry_objs:
+                if obj.get("kind") != "HTTPRoute":
+                    continue
+                meta = _meta(obj)
+                route_ns = meta.get("namespace") if isinstance(meta.get("namespace"), str) else None
+                spec_obj = obj.get("spec") if isinstance(obj.get("spec"), dict) else {}
+                attached = obj in anchors
+                if not attached and matched_gateways:
+                    for pref in spec_obj.get("parentRefs") or []:
+                        if not isinstance(pref, dict):
+                            continue
+                        p_ns = pref.get("namespace") or route_ns
+                        if (p_ns, str(pref.get("name") or "")) in matched_gateways:
+                            attached = True
+                            break
+                if attached:
+                    if route_ns:
+                        found.add(route_ns)
+                    for rule in spec_obj.get("rules") or []:
+                        if not isinstance(rule, dict):
+                            continue
+                        for bref in rule.get("backendRefs") or []:
+                            if isinstance(bref, dict) and isinstance(bref.get("namespace"), str) and bref["namespace"]:
+                                found.add(bref["namespace"])
+
+            if found:
+                return sorted(found), discovery_reads
+
+    return [default_namespace(context)], discovery_reads
+
+
 def capture_once(
-    namespaces: list[str],
+    namespaces: list[str] | None = None,
     *,
     context: str | None = None,
     label_selector: str | None = None,
@@ -530,7 +613,16 @@ def capture_once(
 ) -> StackRecord:
     """Single-function entrypoint for a point-in-time Kubernetes stack record."""
     k8s = reader or default_reader(context)
-    snap = k8s.snapshot(namespaces=namespaces, label_selector=label_selector)
+    discovery_reads: list[dict[str, Any]] = []
+    if not namespaces:
+        resolved_namespaces, discovery_reads = resolve_namespaces(
+            k8s, target_ref=target_ref, target_url=target_url, context=context
+        )
+    else:
+        resolved_namespaces = list(namespaces)
+    snap = k8s.snapshot(namespaces=resolved_namespaces, label_selector=label_selector)
+    if discovery_reads:
+        snap.reads = list(discovery_reads) + list(snap.reads)
     return build_k8s_stack_record(
         snap,
         target_ref=target_ref,
@@ -548,7 +640,7 @@ def capture_once(
 
 @contextmanager
 def capture(
-    namespaces: list[str],
+    namespaces: list[str] | None = None,
     *,
     context: str | None = None,
     label_selector: str | None = None,
@@ -569,6 +661,9 @@ def capture(
 ) -> Iterator[CaptureSession]:
     """Read the cluster before and after the body, and whenever `session.checkpoint()` is called.
 
+    When `namespaces` is omitted, namespaces are auto-discovered from `target_ref`,
+    `target_url`, cluster-wide entry points, or the active in-cluster/kubectl namespace.
+
     With `enable_watch=True` a Pod watch also triggers a read whenever a Pod is added,
     deleted, restarts, changes readiness, or moves. The watch only triggers reads; the
     record is always built from full reads. Its outcome is logged as a `watch` read.
@@ -576,8 +671,15 @@ def capture(
     Raises `TargetUnresolvedError` before the body runs when the target matches nothing.
     """
     k8s = reader or default_reader(context)
+    discovery_reads: list[dict[str, Any]] = []
+    if not namespaces:
+        resolved_namespaces, discovery_reads = resolve_namespaces(
+            k8s, target_ref=target_ref, target_url=target_url, context=context
+        )
+    else:
+        resolved_namespaces = list(namespaces)
     session = CaptureSession(
-        namespaces=list(namespaces),
+        namespaces=resolved_namespaces,
         out_of_band=list(out_of_band or []),
         _reader=k8s,
         _label_selector=label_selector,
@@ -586,15 +688,17 @@ def capture(
         _on_snapshot=on_snapshot,
     )
     first = session.checkpoint()
+    if discovery_reads:
+        first.reads = list(discovery_reads) + list(first.reads)
     if target_ref or target_url:
         _, _, resolved = _select_objects(first, target_ref=target_ref, target_url=target_url, tracked=set())
         if not resolved and not _target_resolution_denied(first, target_ref=target_ref, target_url=target_url):
             raise TargetUnresolvedError(
-                f"target {target_ref or target_url!r} matched no object in namespaces {', '.join(namespaces)}"
+                f"target {target_ref or target_url!r} matched no object in namespaces {', '.join(resolved_namespaces)}"
             )
 
     controllers: list[PodWatchController] = []
-    if enable_watch and namespaces:
+    if enable_watch and resolved_namespaces:
         initial_pods = [o for o in first.objects if o.get("kind") == "Pod"]
 
         def _on_dirty(_reason: str) -> str | None:
@@ -607,7 +711,7 @@ def capture(
             ]
             return versions[-1] if versions else None
 
-        watch_targets = [namespaces[0]] if watch_stream is not None else list(namespaces)
+        watch_targets = [resolved_namespaces[0]] if watch_stream is not None else list(resolved_namespaces)
         for ns in watch_targets:
             if watch_stream is not None:
                 stream: PodWatchStream = watch_stream

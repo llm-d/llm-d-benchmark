@@ -9,6 +9,7 @@ from .api import (
     capture,
     capture_once,
     is_pod_stale,
+    resolve_namespaces,
 )
 from .docker import (
     DockerCaptureSession,
@@ -34,6 +35,7 @@ from .k8s_client import (
     KubectlProxyTransport,
     KubectlReader,
     RawClusterSnapshot,
+    default_namespace,
     default_reader,
     in_cluster_available,
     non_resource_read,
@@ -78,6 +80,7 @@ __all__ = [
     "capture_docker",
     "capture_docker_once",
     "capture_once",
+    "default_namespace",
     "default_reader",
     "discover_anchored_graph",
     "discover_workload_graph",
@@ -85,6 +88,7 @@ __all__ = [
     "is_pod_stale",
     "non_resource_read",
     "resource_read",
+    "resolve_namespaces",
     "status_failure",
     "status_success",
     "unreferenced_objects",
