@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
 
-# Convert results into universal format
+# Convert results into universal format, one report per aiperf result set. A
+# single run writes profile_export_aiperf.json at the top of the results
+# directory; a sweep (--concurrency 1,2) writes one per value, in a directory
+# named after it (concurrency_1/), and its cross-value summaries under other
+# names (profile_export_aiperf_sweep.json, ..._aggregate.json). The report name
+# carries the directory: benchmark_report_v0.2,_concurrency_1_profile_export_aiperf.json.yaml.
 export LLMDBENCH_RUN_EXPERIMENT_CONVERT_RC=0
-for result in $(find $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR -maxdepth 1 -name 'profile_export_aiperf.json'); do
-  result_fname=$(echo $result | rev | cut -d '/' -f 1 | rev)
+results=$(cd "$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR" && find . -name 'profile_export_aiperf.json' | sed 's|^\./||' | sort)
+if [[ -z "$results" ]]; then
+  echo "No profile_export_aiperf.json found in $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR"
+fi
+for result_rel in $results; do
+  result=$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/$result_rel
+  result_fname=${result_rel//\//_}
 
   echo "Converting $result_fname to Benchmark Report v0.1"
   benchmark-report $result -b 0.1 -w aiperf $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/benchmark_report,_$result_fname.yaml 2> >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stderr.log >&2)
