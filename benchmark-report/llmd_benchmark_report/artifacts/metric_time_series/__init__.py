@@ -41,6 +41,7 @@ from .parquet_io import (
     metric_time_series_arrow_schema,
     read_metric_time_series_rows,
 )
+from .reconcile import reconcile_stack_and_metrics
 
 __all__ = [
     "DEFAULT_LABEL_POLICY_PATH",
@@ -69,6 +70,7 @@ __all__ = [
     "from_epoch_ms",
     "metric_time_series_arrow_schema",
     "read_metric_time_series_rows",
+    "reconcile_stack_and_metrics",
     "resolve_targets_from_objects",
     "resolve_targets_from_snapshot",
     "resolve_targets_from_stack_record",

@@ -11,11 +11,18 @@ from .base import (
     is_compatible_schema_version,
 )
 from .metric_time_series import (
+    DiscoveryPlan,
+    HardwareProviderHint,
     LabelScrubPolicy,
     MetricSample,
     MetricTimeSeries,
     MetricTimeSeriesParquetWriter,
+    ResolvedScrapeTarget,
     read_metric_time_series_rows,
+    reconcile_stack_and_metrics,
+    resolve_targets_from_objects,
+    resolve_targets_from_snapshot,
+    resolve_targets_from_stack_record,
 )
 from .payload import (
     ChunkedParquetWriter,
@@ -53,6 +60,8 @@ __all__ = [
     "Artifact",
     "ArtifactHeader",
     "ChunkedParquetWriter",
+    "DiscoveryPlan",
+    "HardwareProviderHint",
     "IdentityMap",
     "LabelScrubPolicy",
     "MetricSample",
@@ -63,6 +72,7 @@ __all__ = [
     "PolicyScrubber",
     "Producer",
     "PublicationPolicy",
+    "ResolvedScrapeTarget",
     "Run",
     "RunTime",
     "ScrubPolicy",
@@ -79,7 +89,11 @@ __all__ = [
     "load_artifact",
     "read_metric_time_series_rows",
     "read_parquet_payload",
+    "reconcile_stack_and_metrics",
     "register",
+    "resolve_targets_from_objects",
+    "resolve_targets_from_snapshot",
+    "resolve_targets_from_stack_record",
     "sha256_file",
     "validate_payload_ref",
 ]
