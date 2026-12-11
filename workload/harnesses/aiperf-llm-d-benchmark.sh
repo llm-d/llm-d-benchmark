@@ -68,9 +68,12 @@ if [[ -n "$ENDPOINT_URL" && "$ENDPOINT_URL" != "null" ]]; then
   done
 fi
 
-# Build CLI args from YAML profile, skipping empty values
+# Build CLI args from YAML profile, skipping empty values. A list becomes
+# aiperf's comma list (concurrency: [1, 2] -> --concurrency=1,2, a sweep); an
+# empty list is skipped like an empty value. Works with python-yq (the image's)
+# and Go yq.
 export LLMDBENCH_HARNESS_ARGS="--$(cat ${LLMDBENCH_RUN_WORKSPACE_DIR}/profiles/aiperf/${LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME} \
-  | yq -r 'to_entries | map(select(.value != null and .value != "")) | map("\(.key)=\(.value)") | join(" --")' \
+  | yq -r 'to_entries | map(.value |= ((select(type == "array" or type == "!!seq") | join(",")) // .)) | map(select(.value != null and .value != "")) | map("\(.key)=\(.value)") | join(" --")' \
   | sed -e 's^=none ^ ^g' -e 's^=none$^^g')"
 
 # Inject output-artifact-dir (framework-managed, not in profile)
