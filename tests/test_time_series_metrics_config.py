@@ -833,6 +833,38 @@ def test_replica_counts_embed_per_controller(tmp_path: Path) -> None:
     ]
 
 
+def test_replica_pending_counts_embed_per_controller(tmp_path: Path) -> None:
+    """Pending replicas embed as a derived step series: max(desired - ready, 0).
+
+    Pending is computed per snapshot from the collected counts, so it tracks
+    a scale-up while the new pods are still warming up.
+    """
+    from llmdbenchmark.analysis.benchmark_report.schema_v0_2 import Observability
+
+    metrics_dir = tmp_path / "metrics"
+    processed_dir = metrics_dir / "processed"
+    processed_dir.mkdir(parents=True)
+    _write_replica_snapshots(
+        processed_dir, [(1, 1), (1, 1), (2, 1), (2, 1), (2, 2), (2, 2)]
+    )
+
+    report = add_metrics_to_benchmark_report({"version": "0.2"}, str(metrics_dir))
+    obs = report["results"]["observability"]
+    Observability(**obs)
+
+    assert report["version"] == "0.2.2"
+    pending = obs["components"][0]["time_series"]["pending_replicas"]
+    assert pending["units"] == "count"
+    assert [(p["ts"][17:19], p["value"]) for p in pending["series"]] == [
+        ("00", 0),
+        ("10", 0),
+        ("20", 1),
+        ("30", 1),
+        ("40", 0),
+        ("50", 0),
+    ]
+
+
 def test_replica_counts_clip_to_the_stage_window(tmp_path: Path) -> None:
     metrics_dir = tmp_path / "metrics"
     processed_dir = metrics_dir / "processed"
