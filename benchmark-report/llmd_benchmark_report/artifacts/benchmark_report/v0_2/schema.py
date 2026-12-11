@@ -17,8 +17,10 @@ Revision history:
   - 0.2.2: optional autoscaling signals on the observability time series
     (router in-flight load, running requests, flow-control queue and
     saturation, request and error counters; engine finished requests),
-    desired / ready replicas per controller, and the load generator's offered
-    load and SLO attainment by send time.
+    desired / ready replicas per controller, the load generator's offered
+    load and SLO attainment by send time, and optional response-side media
+    statistics (`response_size`, `output_multimodal`,
+    `output_{image,video,audio}_rate`, and `VideoPayloadStats.duration`).
 """
 
 import datetime
@@ -47,7 +49,6 @@ from ..base import (
     UNITS_GEN_LATENCY,
     UNITS_GEN_THROUGHPUT,
     UNITS_REQUEST_THROUGHPUT,
-    UNITS_MEDIA_THROUGHPUT,
     UNITS_POWER,
 )
 from .components import COMPONENTS
@@ -317,8 +318,11 @@ class Statistics(BaseModel):
 #   MediaPayloadStats        count, filesize              (all modalities)
 #     └─ VisualPayloadStats  + pixels, aspect_ratio       (image, video)
 #         ├─ ImagePayloadStats
-#         └─ VideoPayloadStats  + frames
+#         └─ VideoPayloadStats  + frames, duration
 #     └─ AudioPayloadStats   + duration
+#
+# The same classes describe request media (AggregateRequests.multimodal) and
+# response media (AggregateRequests.output_multimodal).
 #
 # Adding a modality is a new leaf class plus one field on MultiModalRequests.
 ###############################################################################
@@ -327,14 +331,17 @@ class Statistics(BaseModel):
 class MediaPayloadStats(UnitsValidatedModel):
     """Payload statistics shared by every media modality.
 
-    All fields are distributions over the individual media instances the client
-    sent, derived purely from the request payload.
+    All fields are distributions over individual media instances: the ones the
+    client sent under ``multimodal`` (request media), the ones the server
+    returned under ``output_multimodal`` (response media). A statistic covers
+    only the instances it could be measured on: a returned URL has no filesize,
+    so it is left out of ``filesize`` but still counted in ``count``.
     """
 
     model_config = MODEL_CONFIG.copy()
 
     UNIT_RULES: ClassVar[dict[str, list[Units]]] = {
-        "count": UNITS_QUANTITY,
+        "count": [Units.COUNT],
         "filesize": UNITS_MEMORY,
     }
 
@@ -350,7 +357,7 @@ class VisualPayloadStats(MediaPayloadStats):
     model_config = MODEL_CONFIG.copy()
 
     UNIT_RULES: ClassVar[dict[str, list[Units]]] = {
-        "pixels": UNITS_QUANTITY,
+        "pixels": [Units.PIXELS],
         "aspect_ratio": UNITS_RATIO,
     }
 
@@ -371,10 +378,15 @@ class VideoPayloadStats(VisualPayloadStats):
 
     model_config = MODEL_CONFIG.copy()
 
-    UNIT_RULES: ClassVar[dict[str, list[Units]]] = {"frames": UNITS_QUANTITY}
+    UNIT_RULES: ClassVar[dict[str, list[Units]]] = {
+        "frames": [Units.COUNT],
+        "duration": UNITS_TIME,
+    }
 
     frames: Statistics | None = None
     """Number of frames per video instance."""
+    duration: Statistics | None = None
+    """Duration per video instance."""
 
 
 class AudioPayloadStats(MediaPayloadStats):
@@ -389,7 +401,7 @@ class AudioPayloadStats(MediaPayloadStats):
 
 
 class MultiModalRequests(BaseModel):
-    """Per-modality request payload statistics for multi-modal workloads."""
+    """Per-modality media payload statistics, for request or response media."""
 
     model_config = MODEL_CONFIG.copy()
 
@@ -406,9 +418,12 @@ class AggregateRequests(UnitsValidatedModel):
 
     model_config = MODEL_CONFIG.copy()
 
-    # Declarative rules for fields added in 0.2.1; the earlier fields keep
+    # Declarative rules for payload-size fields; the earlier fields keep
     # their hand-written check below.
-    UNIT_RULES: ClassVar[dict[str, list[Units]]] = {"request_size": UNITS_MEMORY}
+    UNIT_RULES: ClassVar[dict[str, list[Units]]] = {
+        "request_size": UNITS_MEMORY,
+        "response_size": UNITS_MEMORY,
+    }
 
     total: int = Field(..., ge=0)
     """Total number of requests sent."""
@@ -422,8 +437,12 @@ class AggregateRequests(UnitsValidatedModel):
     """Output sequence length."""
     request_size: Statistics | None = None
     """Total encoded request size, including all media payloads."""
+    response_size: Statistics | None = None
+    """Total encoded response size, including all media payloads."""
     multimodal: MultiModalRequests | None = None
-    """Per-modality payload statistics."""
+    """Per-modality payload statistics of the media the client sent (request media)."""
+    output_multimodal: MultiModalRequests | None = None
+    """Per-modality payload statistics of the media the server returned (response media)."""
 
     @model_validator(mode="after")
     def check_units(self):
@@ -518,12 +537,15 @@ class AggregateThroughput(UnitsValidatedModel):
 
     model_config = MODEL_CONFIG.copy()
 
-    # Declarative rules for fields added in 0.2.1; the earlier fields keep
-    # their hand-written check below.
+    # Declarative per-modality rules for media throughput fields; the earlier
+    # fields keep their hand-written check below.
     UNIT_RULES: ClassVar[dict[str, list[Units]]] = {
-        "image_rate": UNITS_MEDIA_THROUGHPUT,
-        "video_rate": UNITS_MEDIA_THROUGHPUT,
-        "audio_rate": UNITS_MEDIA_THROUGHPUT,
+        "image_rate": [Units.IMAGE_PER_S],
+        "video_rate": [Units.VIDEO_PER_S],
+        "audio_rate": [Units.AUDIO_PER_S],
+        "output_image_rate": [Units.IMAGE_PER_S],
+        "output_video_rate": [Units.VIDEO_PER_S],
+        "output_audio_rate": [Units.AUDIO_PER_S],
     }
 
     input_token_rate: Statistics | None = None
@@ -535,11 +557,17 @@ class AggregateThroughput(UnitsValidatedModel):
     request_rate: Statistics | None = None
     """Request (query) processing rate."""
     image_rate: Statistics | None = None
-    """Image delivery rate."""
+    """Rate of images sent in requests (request media)."""
     video_rate: Statistics | None = None
-    """Video delivery rate."""
+    """Rate of videos sent in requests (request media)."""
     audio_rate: Statistics | None = None
-    """Audio delivery rate."""
+    """Rate of audio clips sent in requests (request media)."""
+    output_image_rate: Statistics | None = None
+    """Rate of images returned in responses (response media)."""
+    output_video_rate: Statistics | None = None
+    """Rate of videos returned in responses (response media)."""
+    output_audio_rate: Statistics | None = None
+    """Rate of audio clips returned in responses (response media)."""
 
     @model_validator(mode="after")
     def check_units(self):
