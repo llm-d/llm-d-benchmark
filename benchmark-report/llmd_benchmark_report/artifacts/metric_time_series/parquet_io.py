@@ -35,9 +35,13 @@ from ..scrub import (
 )
 from ..stack_record.contract import StackRecord
 from .contract import (
+    BackendInfo,
     MetricMetadata,
     MetricTimeSeries,
+    ScrapeError,
     ScrapeTarget,
+    SkippedPlane,
+    StageWindow,
     to_epoch_ms,
 )
 from .label_scrub import (
@@ -185,9 +189,82 @@ class MetricTimeSeriesParquetWriter:
         hdr = self._build_header(payload_ref)
         atomic_write_bytes(self.header_path, hdr.to_json().encode("utf-8"))
 
+    @property
+    def salt(self) -> str:
+        """Ephemeral per-run HMAC salt shared across MTS and StackRecord co-scrubbing."""
+        return self._salt
+
+    def set_run_identity(
+        self,
+        *,
+        cid: str | None = None,
+        eid: str | None = None,
+        uid: str | None = None,
+        pid: str | None = None,
+    ) -> None:
+        """Align run metadata fields (such as cluster UID ``cid``) with ``StackRecord``."""
+        if cid is not None:
+            self._raw_header.run.cid = cid
+        if eid is not None:
+            self._raw_header.run.eid = eid
+        if uid is not None:
+            self._raw_header.run.uid = uid
+        if pid is not None:
+            self._raw_header.run.pid = pid
+
+    def set_stages(self, stages: Sequence[StageWindow]) -> None:
+        """Set benchmark stage windows on the header for downstream stage slicing."""
+        self._raw_header.window.stages = [s.model_copy(deep=True) for s in stages]
+
+    def add_backend(self, backend: BackendInfo) -> None:
+        """Record a telemetry backend in ``provenance.backends`` (deduplicated by collector+endpoint)."""
+        for existing in self._raw_header.provenance.backends:
+            if (
+                existing.collector == backend.collector
+                and existing.endpoint == backend.endpoint
+            ):
+                return
+        self._raw_header.provenance.backends.append(backend.model_copy(deep=True))
+
+    def add_skipped_plane(self, skipped: SkippedPlane) -> None:
+        """Record an RBAC or reachability skip in ``provenance.skipped``."""
+        if self._raw_header.provenance.skipped is None:
+            self._raw_header.provenance.skipped = []
+        self._raw_header.provenance.skipped.append(skipped.model_copy(deep=True))
+
+    def record_scrape_result(
+        self,
+        target_id: str,
+        *,
+        succeeded: bool,
+        error: ScrapeError | None = None,
+        max_errors: int = 20,
+    ) -> None:
+        """Update per-target scrape attempt/failure counters on the header."""
+        tgt = self._targets_by_id.get(target_id)
+        if tgt is None:
+            return
+        tgt.scrape_stats.attempts += 1
+        if succeeded:
+            tgt.scrape_stats.succeeded += 1
+        else:
+            tgt.scrape_stats.failed += 1
+            if error is not None:
+                if tgt.scrape_stats.errors is None:
+                    tgt.scrape_stats.errors = []
+                if len(tgt.scrape_stats.errors) < max_errors:
+                    tgt.scrape_stats.errors.append(error.model_copy(deep=True))
+
     def register_target(self, target: ScrapeTarget) -> None:
         """Add or update a ``ScrapeTarget`` entry in the header."""
-        self._targets_by_id[target.id] = target.model_copy(deep=True)
+        existing = self._targets_by_id.get(target.id)
+        copy = target.model_copy(deep=True)
+        if existing is not None:
+            if copy.active_from is None:
+                copy.active_from = existing.active_from
+            if copy.scrape_stats.attempts == 0 and existing.scrape_stats.attempts > 0:
+                copy.scrape_stats = existing.scrape_stats.model_copy(deep=True)
+        self._targets_by_id[target.id] = copy
 
     def mark_target_stale(
         self,
