@@ -20,7 +20,13 @@ from llmdbenchmark.analysis.benchmark_report.native_to_br0_2 import (
     import_inference_perf,
 )
 
-FIXTURE = Path(__file__).parent / "fixtures" / "inference_perf_lifecycle.yaml"
+FIXTURE = (
+    Path(__file__).parent.parent
+    / "benchmark-report"
+    / "tests"
+    / "fixtures"
+    / "inference_perf_lifecycle.yaml"
+)
 
 EXPERIMENT_ID = "inference-perf-conc32-1786024743-hipkpq"
 TREATMENT = "conc32"

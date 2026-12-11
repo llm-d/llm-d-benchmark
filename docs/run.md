@@ -4,6 +4,9 @@ Use a specific harness to generate workloads against a stack serving a large lan
 > [!NOTE]
 > The first `run` against a namespace prepares the harness infrastructure: the harness namespace, an HF token secret, and a preprocess ConfigMap, plus (unless `--no-pvc` is set) the workload PVC and data-access pod. On a fresh namespace this first run pays the PVC bind wait (`--pvc-bind-timeout`, default 240s) before the harness pod can start; later runs against the same namespace reuse the existing infrastructure.
 
+> [!NOTE]
+> The harness pod runs `kubectl` against the cluster (vLLM metrics scraping, `collect_metrics.sh`) with the kubeconfig you ran `llmdbenchmark` with. Each run stores that kubeconfig (base64) under the key `LLMDBENCH_BASE64_CONTEXT_CONTENTS` of the Secret named by `control.contextSecretName` (default `llmdbench-context`) in the harness namespace, and the pod reads `LLMDBENCH_BASE64_CONTEXT_CONTENTS` from it via `secretKeyRef`, so no credential appears in the Pod spec or in the rendered pod YAML saved in the workspace. The run creates the Secret, or patches only that key when it exists, so standup's key in the same Secret is left untouched. Run cleanup keeps the Secret, because standup and other stacks share it; `teardown` deletes it. If the run cannot write the Secret (no `create`/`patch` on secrets), it logs a warning and starts the pod without the kubeconfig, so in-pod `kubectl` falls back to the pod's ServiceAccount.
+
 ## Metrics
 For a discussion of candidate relevant metrics, please consult this [document](https://docs.google.com/document/d/1SpSp1E6moa4HSrJnS4x3NpLuj88sMXr2tbofKlzTZpk/edit?resourcekey=0-ob5dR-AJxLQ5SvPlA4rdsg&tab=t.0#heading=h.qmzyorj64um1)
 
@@ -329,9 +332,133 @@ experiment files are fine. Unless you pinned
 of band instances (up to the hard cap of 8). Env vars:
 `LLMDBENCH_PER_BAND_TRAFFIC`, `LLMDBENCH_PER_BAND_OVERRIDES`.
 
+The [`guides/keda-epp-queue-policy`](../config/scenarios/guides/keda-epp-queue-policy.yaml)
+scenario exercises this end-to-end: a full flow-control policy (priority
+bands, per-band holdback ceilings, per-band fairness, request TTL) paired
+with a KEDA queue-depth trigger, with the three InferenceObjectives applied
+at standup.
+
 ## Harnesses
 
+### Endpoints that need an API key
+
+To benchmark an endpoint that rejects requests without a key, such as a LiteLLM
+gateway, put the key in a Secret in the harness namespace and point
+`harness.apiKeySecret` at it:
+
+```bash
+# key.txt holds only the key, with no trailing newline (printf '%s' "$KEY" > key.txt);
+# --from-file keeps it out of your shell history
+kubectl -n <harness-namespace> create secret generic my-gateway-key --from-file=api-key=key.txt  # pragma: allowlist secret
+
+llmdbenchmark --spec <spec> run -p <harness-namespace> \
+  --endpoint-url http://<gateway>:4000 -l inference-perf -w sanity_random.yaml \
+  --set harness.apiKeySecret.name=my-gateway-key,harness.apiKeySecret.key=api-key
+```
+
+The harness pod gets the key as `HARNESS_API_KEY` through a `secretKeyRef`, and every
+harness that sends requests passes it on as `Authorization: Bearer <key>`. The key is
+never written to a ConfigMap, the pod spec, the rendered profile, a shell command line
+or the results.
+
+| Setting | Default | Meaning |
+| ------- | ------- | ------- |
+| `harness.apiKeySecret.name` | `""` | Secret holding the key. Empty: no key is sent. |
+| `harness.apiKeySecret.key` | `api-key` | Key inside that Secret. |
+
+How each harness gets it:
+
+| Harness | How |
+| ------- | --- |
+| inference-perf | `--server.api_key`, added to argv inside Python (`inference_perf_api_key.py`). Needs inference-perf 0.7.1 or later, since older versions print and save the key in plain text; with an older one the harness stops before sending any request. |
+| vllm-benchmark, inferencemax, lm-eval | exported as `OPENAI_API_KEY`, which `vllm bench serve`, `bench_serving` and lm-eval's `local-completions` send |
+| aiperf | `--api-key`, added to argv inside Python (`aiperf_api_key.py`); aiperf's exports redact it |
+| guidellm | `spec.backend.api_key` in a private copy of the scenario (mode 600, deleted when the run ends), which guidellm keeps as a secret value. The copy also routes guidellm's startup check, `GET /health`, to `/v1/models`, unless the scenario routes `/health` itself: gateways such as LiteLLM answer `/health` only for admin keys. |
+| nop | sends no requests |
+
+The endpoint-readiness waits of vllm-benchmark and aiperf (`GET /v1/models`) send the key
+too, through a curl config on a file descriptor. A Secret key that exists but is empty,
+or holds a line break, stops the harness before its first request.
+
+When the endpoint serves the model under a name that is not a Hugging Face id (a
+gateway alias), give the harness the tokenizer: `-o tokenizer=<id>` for aiperf,
+vllm-benchmark and inferencemax, `-o tokenizer.pretrained_model_name_or_path=<id>` for
+inference-perf, `GUIDELLM_TOKENIZER=<id>` with `-g GUIDELLM_TOKENIZER` for guidellm,
+`-o evaluation.tokenizer=<id>` (or `LM_EVAL_TOKENIZER` with `-g`) for lm-eval.
+
+Limits:
+
+- The harness image must contain these scripts, or the pod must be able to use the
+  harness-scripts ConfigMap's copies, which non-root pods can since #2254.
+- nok8s: there is no Secret. Export `HARNESS_API_KEY` in the shell that runs
+  `llmdbenchmark`. The container gets it with `-e HARNESS_API_KEY`, by name only.
+
 ### [inference-perf](https://github.com/kubernetes-sigs/inference-perf)
+
+
+Gateways often restrict their health route to admin keys. inference-perf 0.7.1 probes the
+`vllm` server type's `/health` before the first request and stops at once on a 401 or 403
+(`Server refused the readiness probe`). For such a gateway, wait only until it answers at
+all:
+
+```bash
+  -o server.wait_for=reachable
+```
+
+`reachable` accepts any HTTP response from the health route, and skips the `/v1/models`
+lookup, which needs the model name that `-m` already sets.
+
+#### Replaying traces from S3
+
+inference-perf's `otel_trace_replay` (the `otel_traces.yaml` profile) reads traces straight
+from S3 or an S3-compatible store such as IBM Cloud Object Storage, MinIO or Ceph. Nothing is
+staged on a PVC. Put the credentials in a Secret in the harness namespace, give them to the
+harness pod with `harness.envFromSecrets`, and pass the location with `--dataset`:
+
+```bash
+# s3.env holds one NAME=value line each for AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
+# AWS_ENDPOINT_URL_S3 and AWS_DEFAULT_REGION. A file keeps the values off the command
+# line, and keys named like the variables mean no entry below needs a `key`.
+kubectl -n <harness-namespace> create secret generic my-s3-creds --from-env-file=s3.env
+
+llmdbenchmark --spec <spec> run -p <harness-namespace> \
+  -l inference-perf -w otel_traces.yaml \
+  --dataset s3://my-bucket/traces/ \
+  --set 'harness.envFromSecrets=[{name: AWS_ACCESS_KEY_ID, secretName: my-s3-creds}, {name: AWS_SECRET_ACCESS_KEY, secretName: my-s3-creds}, {name: AWS_ENDPOINT_URL_S3, secretName: my-s3-creds}, {name: AWS_DEFAULT_REGION, secretName: my-s3-creds}]'
+```
+
+`--dataset` decides which traces are replayed:
+
+| `--dataset` | Rendered into the profile | Replays |
+| ----------- | ------------------------- | ------- |
+| `s3://bucket/traces/` (trailing slash) | `trace_directory` | Every `.json`/`.jsonl` (optionally `.zst`) object directly under the prefix |
+| `s3://bucket/traces/a.jsonl.zst` | `trace_files: [...]` | That object |
+| `s3://bucket/traces/*.jsonl.zst` | `trace_files: [...]` | Objects matching the glob (`*`, `?`, `[...]`, `**` across prefixes) |
+
+The profile's other trace source (`trace_directory`, `trace_files` or `hf_dataset_path`) is
+dropped; `-o` overrides still apply after this. inference-perf lists and downloads the
+objects itself, into a bounded cache in the pod's temporary directory
+(`data.otel_trace_replay.remote_cache_dir` and `remote_cache_max_gb` change it).
+
+| Setting | Default | Meaning |
+| ------- | ------- | ------- |
+| `harness.envFromSecrets` | `[]` | Harness pod variables read from Secrets: a list of `{name, secretName, key}`, where `key` defaults to `name`. |
+
+- Each entry becomes a `secretKeyRef`, so no value is written to a ConfigMap, the pod
+  spec, the rendered profile or the workspace. Names starting with `LLMDBENCH_` are
+  refused, because the launcher prints those variables to the pod log.
+- `AWS_ENDPOINT_URL_S3` is needed for any store other than AWS S3. It and
+  `AWS_DEFAULT_REGION` are not secret, so they can also be plain values in
+  `harness.extraEnvVars`. Credentials follow boto3's usual chain, so `AWS_PROFILE` or a
+  workload identity works too.
+- `harness.envFromSecrets` works for every harness. aiperf's harness script downloads a
+  single `s3://` object into `/requests/datasets` with the same credentials.
+- Only `otel_trace_replay` reads `s3://`. With a `weka_trace_replay` or
+  `tracelab_trace_replay` profile the run stops at profile rendering. With a profile
+  that does not replay traces, `--dataset` is ignored with a warning.
+- nok8s: there is no Secret. Each variable named in `harness.envFromSecrets` that is
+  set in the shell running `llmdbenchmark` reaches the container as `-e NAME`, by name
+  only.
 
 ### [guidellm](https://github.com/vllm-project/guidellm.git)
 

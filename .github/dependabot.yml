@@ -1,5 +1,11 @@
 # Dependabot configuration for llm-d-benchmark
 # Based on canonical config from llm-d/llm-d-infra
+#
+# PAUSED: every ecosystem below sets `open-pull-requests-limit: 0`, so
+# Dependabot still evaluates dependencies but opens no version-update PRs.
+# Raise the limit (or drop the line) on an ecosystem to resume it.
+# Dependabot *security* updates are a separate repository setting and are
+# not affected by this file.
 
 version: 2
 updates:
@@ -9,6 +15,7 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "release-note-none"
@@ -20,6 +27,7 @@ updates:
     directory: "/build"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
     commit-message:
@@ -30,6 +38,7 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
     commit-message:
@@ -39,6 +48,7 @@ updates:
     directory: "/build"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
     commit-message:

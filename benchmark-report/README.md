@@ -93,7 +93,7 @@ A `session_performance` report is generated alongside the standard `request_perf
 
 ### Additions in `0.2.1`
 
-Revision `0.2.1` adds optional multi-modal payload statistics for image, video, and audio workloads, plus optional treatment-grouping metadata on `scenario.load.metadata` (`treatment`, `treatment_group`, `concurrent_with`). `concurrent_with` names the treatments that ran at the same time against the same endpoint: when it is non-empty the metrics reflect contention from those workloads rather than this one in isolation. Every field introduced is optional, so any `0.2` report validates unchanged under `0.2.1` (enforced by `tests/test_benchmark_report_v0_2_legacy.py`).
+Revision `0.2.1` adds optional multi-modal payload statistics for image, video, and audio workloads, plus optional treatment-grouping metadata on `scenario.load.metadata` (`treatment`, `treatment_group`, `concurrent_with`). `concurrent_with` names the treatments that ran at the same time against the same endpoint: when it is non-empty the metrics reflect contention from those workloads rather than this one in isolation. Every field introduced is optional, so any `0.2` report validates unchanged under `0.2.1` (enforced by `benchmark-report/tests/test_benchmark_report_v0_2_legacy.py`).
 
 The multi-modal additions, all derived from what the client can determine from the payloads it sent, are:
 
@@ -173,6 +173,24 @@ print(br_yaml_str)
 # Save the BenchmarkReport as a YAML file
 br.export_yaml("br_test.yaml")
 ```
+
+A loaded report also checks the rules the schema cannot express with `validate()`. It returns a list of `ValidationIssue(rule, path, message)` and never raises, so a producer or CI job decides whether a non-empty list fails the run:
+
+```python
+issues = br.validate()  # sanity rules only, safe for partial reports
+issues = br.validate(complete=True)  # also require scenario.load and scenario.stack
+```
+
+| Rule | Checks |
+| --- | --- |
+| `run-time-missing` | `run.time.start` and `run.time.end` are set |
+| `run-time-order` | `run.time.end` is not before `run.time.start` |
+| `producer-missing` | `producer.name` and `producer.version` are set and not blank |
+| `results-missing` | `results.request_performance` or `results.session_performance` is set |
+| `request-count-exceeds-total` | request `failures` and `incomplete` are not above `total` |
+| `session-count-exceeds-total` | `succeeded` and `failed` are not above the session `total`, completed and cancelled events not above `total_events` |
+| `negative-latency`, `negative-throughput` | no aggregate latency or throughput statistic, and no `session_duration` or `session_rate` statistic, is negative |
+| `incomplete-scenario-load`, `incomplete-scenario-stack` | with `complete=True` only: `scenario.load` is set and `scenario.stack` is not empty |
 
 An instance of `BenchmarkReport` may be created directly, for example:
 

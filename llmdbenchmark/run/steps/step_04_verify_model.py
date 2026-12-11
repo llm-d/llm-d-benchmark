@@ -136,15 +136,20 @@ class VerifyModelStep(Step):
 
     @staticmethod
     def _wake_from_zero(cmd, context, plan_config, namespace, endpoint_url, model_name):
-        """At zero replicas, send one inference request through the router.
+        """If the stack can scale to zero, send one inference request.
 
         GET /v1/models is not queued by the EPP, so it cannot trigger a
-        queue-driven scale-from-zero; an inference request can.
+        queue-driven scale-from-zero; an inference request can. It is sent
+        even when the stack is up, since it may scale down before the probe.
         """
-        cold = BaseSmoketest()._scaled_to_zero_targets(
-            cmd, context, context.namespace, plan_config
-        )
-        if not cold:
+        targets = [
+            t
+            for t in BaseSmoketest()._stack_scale_targets(
+                cmd, context, context.namespace, plan_config
+            )
+            if t.min_replicas == 0
+        ]
+        if not targets:
             return
         timeout = BaseSmoketest._resolve_wait_setting(
             plan_config,
@@ -153,7 +158,7 @@ class VerifyModelStep(Step):
             BaseSmoketest._DEFAULT_COLD_START_TIMEOUT,
         )
         context.logger.log_info(
-            f"Scaled to zero: {'; '.join(t.describe() for t in cold)}. "
+            f"Can scale to zero: {'; '.join(t.describe() for t in targets)}. "
             f"Sending one inference request (timeout {timeout}s) to scale up..."
         )
         _, err = BaseSmoketest._curl_post(

@@ -62,12 +62,15 @@ experiments/                                # DoE experiment definitions (repo r
 workload/
   harnesses/                                # Benchmark entry-point scripts
     aiperf-llm-d-benchmark.sh
+    aiperf_api_key.py
     collect_metrics.sh
     dpc_log_parser.py
     fma_functions.py
     guidellm-llm-d-benchmark.sh             # guidellm harness wrapper
+    harness_api_key.sh
     inference-perf-lifecycle.sh
     inference-perf-llm-d-benchmark.sh       # inference-perf harness wrapper
+    inference_perf_api_key.py
     inference_perf_chat_multiturn.py
     inferencemax-llm-d-benchmark.sh         # inferencemax harness wrapper
     lm-eval-llm-d-benchmark.sh              # lm-eval (accuracy) harness wrapper
@@ -255,10 +258,14 @@ generates reports and llm-d-benchmark collects results. Sweep-generated stages
 do not emit the event because their final stage is not known from the rendered
 profile before load generation starts.
 
-For shared-prefix chat multi-turn workloads, the inference-perf wrapper loads
-`inference_perf_chat_multiturn.py` before invoking inference-perf. The adapter
-keeps multi-turn history as chat messages, which is required for profiles such
-as `speculative_prefill_multi_turn.yaml.in` that use `api.type: chat`. It also
+For shared-prefix chat multi-turn workloads, the inference-perf wrapper runs
+inference-perf through `python -m inference_perf_chat_multiturn`, which patches
+inference-perf first. Running the adapter as the main module also patches the
+load generator workers, which inference-perf 0.7.1 and later start with
+`forkserver`. The adapter keeps multi-turn history as chat messages, which is
+required for profiles such as `speculative_prefill_multi_turn.yaml.in` that use
+`api.type: chat`; inference-perf itself supports multi-turn shared prefix only
+with `api.type: completion`. It also
 removes Qwen-style `<think>...</think>` content from assistant history so hidden
 reasoning is not fed into the next request.
 The `speculative_prefill_multi_turn.yaml.in` profile enables client-side
@@ -311,6 +318,8 @@ For example, with harness `inference-perf` and executable `llm-d-benchmark.sh`:
 ```
 /workspace/harnesses/inference-perf-llm-d-benchmark.sh
 ```
+
+Before the harness runs, the pod copies every script from `/workspace/harnesses/` over the image's copies in `/usr/local/bin`, so the scripts in your checkout win over the ones baked into the image. A pod that cannot write `/usr/local/bin` (OpenShift's random non-root UID) copies them to `/tmp/llmdbench-harness-scripts` and puts that directory first on `PATH` instead; `llm-d-benchmark.sh` ships in the ConfigMap too, and it runs the harness and analyzer scripts found beside it. A harness script that calls a helper (`collect_metrics.sh`, `inference-perf-lifecycle.sh`, a Python module) should look for it in its own directory, not at a fixed path, so the copy it was shipped with is used.
 
 ---
 
@@ -393,7 +402,7 @@ Unknown tokens (not in the substitution map) are left unchanged.
 | `guide_tiered-prefix-cache_1.yaml.in` | Poisson ladder 5→40 req/s | Shared prefix (16K prefix, 256/256 tokens) |  |
 | `guide_wide-ep_1.yaml.in` | Concurrent (2048), 8192 requests | Random 2K/2K tokens |  |
 | `interactive-chat.yaml.in` | Concurrent ladder 10→50 | Conversation replay (multi-turn chat) |  |
-| `otel_traces.yaml.in` | Trace session replay, 4 concurrent sessions | OTel traces (dataset dir) |  |
+| `otel_traces.yaml.in` | Trace session replay, 4 concurrent sessions | OTel traces (`--dataset` dir, or `s3://`, see [Replaying traces from S3](../docs/run.md#replaying-traces-from-s3)) |  |
 | `random_decode_heavy.yaml.in` | Poisson 0.52 req/s, 1200s | Random 256/4K tokens |  |
 | `random_prefill_heavy.yaml.in` | Poisson 1.93 req/s, 1200s | Random 8K/256 tokens |  |
 | `random_symmetrical.yaml.in` | Poisson 1.04 req/s, 1200s | Random 2K/2K tokens |  |

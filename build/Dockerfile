@@ -64,16 +64,16 @@ WORKDIR /workspace
 RUN pip install --upgrade pip setuptools setuptools-rust wheel
 
 ARG INFERENCE_PERF_REPO=https://github.com/kubernetes-sigs/inference-perf.git
-ARG INFERENCE_PERF_BRANCH=v0.7.0
-ARG INFERENCE_PERF_COMMIT=v0.7.0
+ARG INFERENCE_PERF_BRANCH=v0.7.1
+ARG INFERENCE_PERF_COMMIT=v0.7.1
 RUN git clone --branch ${INFERENCE_PERF_BRANCH} ${INFERENCE_PERF_REPO}
 RUN cd inference-perf; \
     git checkout ${INFERENCE_PERF_COMMIT}; \
     pip install .
 
 ARG VLLM_BENCHMARK_REPO=https://github.com/vllm-project/vllm.git
-ARG VLLM_BENCHMARK_BRANCH=v0.32.0
-ARG VLLM_BENCHMARK_COMMIT=v0.32.0
+ARG VLLM_BENCHMARK_BRANCH=v0.35.0
+ARG VLLM_BENCHMARK_COMMIT=v0.35.0
 RUN git clone --branch ${VLLM_BENCHMARK_BRANCH} ${VLLM_BENCHMARK_REPO}
 RUN cd vllm; git checkout ${VLLM_BENCHMARK_COMMIT}
 # Patch the pyproject.toml to allow "pip install -e ."

@@ -6,6 +6,20 @@ export LLMDBENCH_RUN_EXPERIMENT_HARNESS_NAME_AUTO=1
 export LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_AUTO=1
 export LLMDBENCH_RUN_EXPERIMENT_HARNESS_MAX_TRIES=${LLMDBENCH_RUN_EXPERIMENT_HARNESS_MAX_TRIES:-3}
 
+# Harness scripts are looked up beside this launcher first, then in the image.
+# The harness pod copies the scripts ConfigMap to a writable directory and runs
+# the launcher from there, so the copies override the image's even for a
+# non-root user that cannot write to /usr/local/bin.
+LLMDBENCH_LAUNCHER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+function harness_script_path {
+  if [[ -f "${LLMDBENCH_LAUNCHER_DIR}/$1" ]]; then
+    echo "${LLMDBENCH_LAUNCHER_DIR}/$1"
+  else
+    echo "/usr/local/bin/$1"
+  fi
+}
+
 function show_usage {
     echo -e "Usage: $0 -l/--harness [harness used to generate load (default=$LLMDBENCH_HARNESS_NAME, possible values $(ls $LLMDBENCH_RUN_WORKSPACE_DIR/profiles/ | sed -n ':a;N;$!ba;s/\n/,/g;p')] \n \
                                         -w/--workload [workload to be used by the harness (default=$LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME, possible values (\"ls $LLMDBENCH_RUN_WORKSPACE_DIR/profiles/*/*.yaml\")] \n \
@@ -61,8 +75,8 @@ do
 done
 
 if [[ ${LLMDBENCH_RUN_EXPERIMENT_HARNESS_NAME_AUTO} -eq 0 ]]; then
-  export LLMDBENCH_RUN_EXPERIMENT_HARNESS=$(find /usr/local/bin | grep ${LLMDBENCH_HARNESS_NAME}.*-llm-d-benchmark | rev | cut -d '/' -f 1 | rev)
-  export LLMDBENCH_RUN_EXPERIMENT_ANALYZER=$(find /usr/local/bin | grep ${LLMDBENCH_HARNESS_NAME}.*-analyze_results | rev | cut -d '/' -f 1 | rev)
+  export LLMDBENCH_RUN_EXPERIMENT_HARNESS=$(find "${LLMDBENCH_LAUNCHER_DIR}" /usr/local/bin | grep ${LLMDBENCH_HARNESS_NAME}.*-llm-d-benchmark | rev | cut -d '/' -f 1 | rev | sort -u)
+  export LLMDBENCH_RUN_EXPERIMENT_ANALYZER=$(find "${LLMDBENCH_LAUNCHER_DIR}" /usr/local/bin | grep ${LLMDBENCH_HARNESS_NAME}.*-analyze_results | rev | cut -d '/' -f 1 | rev | sort -u)
   export LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR_SUFFIX=$(echo $LLMDBENCH_RUN_EXPERIMENT_HARNESS | sed "s^-llm-d-benchmark^^g" | cut -d '.' -f 1)_${LLMDBENCH_RUN_EXPERIMENT_ID}_${LLMDBENCH_HARNESS_STACK_NAME}
   export LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR=$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR_PREFIX/$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR_SUFFIX
   export LLMDBENCH_CONTROL_WORK_DIR=$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR
@@ -98,7 +112,9 @@ if [[ ! -z $LLMDBENCH_RUN_DATASET_DIR ]]; then
   mkdir -p $LLMDBENCH_RUN_DATASET_DIR
 fi
 
-if [[ ! -z $LLMDBENCH_RUN_DATASET_URL ]]; then
+# s3:// is not fetched here (wget cannot): inference-perf's otel_trace_replay
+# reads it directly and aiperf's harness script downloads it, both with boto3.
+if [[ -n $LLMDBENCH_RUN_DATASET_URL && $LLMDBENCH_RUN_DATASET_URL != s3://* ]]; then
   pushd $LLMDBENCH_RUN_DATASET_DIR > /dev/null 2>&1
   wget --no-clobber ${LLMDBENCH_RUN_DATASET_URL}
   popd > /dev/null 2>&1
@@ -106,13 +122,24 @@ fi
 
 env | grep ^LLMDBENCH | grep -v BASE64 | sort
 
-echo "Running harness: /usr/local/bin/${LLMDBENCH_RUN_EXPERIMENT_HARNESS}"
+LLMDBENCH_RUN_EXPERIMENT_HARNESS_PATH=$(harness_script_path "${LLMDBENCH_RUN_EXPERIMENT_HARNESS}")
+LLMDBENCH_RUN_EXPERIMENT_ANALYZER_PATH=$(harness_script_path "${LLMDBENCH_RUN_EXPERIMENT_ANALYZER}")
+
+echo "Running harness: ${LLMDBENCH_RUN_EXPERIMENT_HARNESS_PATH}"
 counter=1
 while [[ $LLMDBENCH_RUN_EXPERIMENT_HARNESS_LOADGEN_EC -ne 0 && "${counter}" -le $LLMDBENCH_RUN_EXPERIMENT_HARNESS_MAX_TRIES ]]; do
-  /usr/local/bin/${LLMDBENCH_RUN_EXPERIMENT_HARNESS}
+  ${LLMDBENCH_RUN_EXPERIMENT_HARNESS_PATH}
   ec=$?
+  # llmdbenchmark run --run-budget writes this when it asks the harness to stop:
+  # whatever the load generator returned, it was stopped on purpose, so neither
+  # retry it nor fail the pod -- go on to the analyzer with what it wrote.
+  if [[ -f "${LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR}/.llmdbench_stop_requested" ]]; then
+    echo "Stop requested by llmdbenchmark (--run-budget); harness returned ${ec}, not retrying"
+    export LLMDBENCH_RUN_EXPERIMENT_HARNESS_LOADGEN_EC=0
+    break
+  fi
   if [[ $ec -ne 0 ]]; then
-    echo "execution of /usr/local/bin/${LLMDBENCH_RUN_EXPERIMENT_HARNESS} failed, wating 30 seconds and trying again"
+    echo "execution of ${LLMDBENCH_RUN_EXPERIMENT_HARNESS_PATH} failed, wating 30 seconds and trying again"
     sleep 30
     counter="$(( ${counter} + 1 ))"
     set -x
@@ -120,19 +147,19 @@ while [[ $LLMDBENCH_RUN_EXPERIMENT_HARNESS_LOADGEN_EC -ne 0 && "${counter}" -le 
     export LLMDBENCH_RUN_EXPERIMENT_HARNESS_LOADGEN_EC=0
   fi
 done
-echo "Harness completed: /usr/local/bin/${LLMDBENCH_RUN_EXPERIMENT_HARNESS}"
+echo "Harness completed: ${LLMDBENCH_RUN_EXPERIMENT_HARNESS_PATH}"
 
 if [[ -f ~/fixbashrc ]]; then
   mv -f ~/fixbashrc ~/.bashrc
 fi
 
-echo "Running analysis: /usr/local/bin/${LLMDBENCH_RUN_EXPERIMENT_ANALYZER}"
+echo "Running analysis: ${LLMDBENCH_RUN_EXPERIMENT_ANALYZER_PATH}"
 counter=1
 while [[ $LLMDBENCH_RUN_EXPERIMENT_HARNESS_REPORT_EC -ne 0 && "${counter}" -le $LLMDBENCH_RUN_EXPERIMENT_HARNESS_MAX_TRIES ]]; do
-/usr/local/bin/${LLMDBENCH_RUN_EXPERIMENT_ANALYZER}
+${LLMDBENCH_RUN_EXPERIMENT_ANALYZER_PATH}
 ec=$?
 if [[ $ec -ne 0 ]]; then
-    echo "execution of /usr/local/bin/${LLMDBENCH_RUN_EXPERIMENT_ANALYZER} failed, wating 30 seconds and trying again"
+    echo "execution of ${LLMDBENCH_RUN_EXPERIMENT_ANALYZER_PATH} failed, wating 30 seconds and trying again"
     sleep 30
     counter="$(( ${counter} + 1 ))"
     set -x
