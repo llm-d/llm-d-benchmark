@@ -1271,6 +1271,84 @@ def import_vllm_benchmark(results_file: str) -> BenchmarkReportV02:
     return load_benchmark_report(br_dict)
 
 
+def _aiperf_concurrency(input_config: dict) -> Any:
+    """The concurrency of an aiperf run, from either shape of its input_config.
+
+    aiperf before v0.13 records it as ``loadgen.concurrency``. v0.13 records one
+    entry per phase, so it is the profiling phase's; each result set of a sweep
+    holds its own value there.
+    """
+    concurrency = get_nested(input_config, ["loadgen", "concurrency"])
+    if concurrency is not None:
+        return concurrency
+    for phase in input_config.get("phases") or []:
+        if isinstance(phase, dict) and "profiling" in (
+            phase.get("kind"),
+            phase.get("name"),
+        ):
+            return phase.get("concurrency")
+    return None
+
+
+def _aiperf_load_source(input_config: dict) -> LoadSource:
+    """SAMPLED when aiperf v0.13+ replayed a dataset (public, a file, traces).
+
+    RANDOM for synthetic prompts, and for the older input_config shape, which
+    has no ``datasets`` list.
+    """
+    types = [
+        dataset.get("type")
+        for dataset in input_config.get("datasets") or []
+        if isinstance(dataset, dict)
+    ]
+    if any(kind and kind != "synthetic" for kind in types):
+        return LoadSource.SAMPLED
+    return LoadSource.RANDOM
+
+
+def _aiperf_model_name(input_config: dict) -> str | None:
+    """The model aiperf sent requests for: ``models.items[0].name`` (v0.13+),
+    or ``endpoint.model_names[0]`` (before)."""
+    # get_nested walks dicts only, so the list steps are taken here.
+    items = get_nested(input_config, ["models", "items"]) or []
+    if items and isinstance(items[0], dict) and items[0].get("name"):
+        return items[0]["name"]
+    names = get_nested(input_config, ["endpoint", "model_names"]) or []
+    return names[0] if names else None
+
+
+def _aiperf_time(results: dict) -> dict:
+    """run.time from the result set's own start_time/end_time.
+
+    A sweep writes one result set per value, all from one harness run, so the
+    harness's start and stop would give every value the whole sweep's window.
+    aiperf writes naive local times. Both ways llm-d-benchmark runs aiperf pin
+    TZ=UTC (the harness pod, 20_harness_pod.yaml.j2, and the local container,
+    step_07_deploy_harness_local.py), so a naive time is read as UTC, as
+    stage_windows reads the pod's logs, whatever the converter's own zone. For
+    results of aiperf run outside llm-d-benchmark on a host that is not on UTC,
+    run.time is off by that host's UTC offset. Returns {} when either is
+    missing or unreadable.
+    """
+
+    def _utc(value: str) -> datetime:
+        moment = datetime.fromisoformat(value)
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        return moment
+
+    try:
+        start = _utc(results["start_time"])
+        end = _utc(results["end_time"])
+    except (KeyError, TypeError, ValueError):
+        return {}
+    return {
+        "start": start.isoformat(timespec="seconds"),
+        "end": end.isoformat(timespec="seconds"),
+        "duration": f"PT{(end - start).total_seconds():.6f}S",
+    }
+
+
 def _aiperf_percentiles(data: dict, ms_to_s: bool = False) -> dict:
     """Extract percentile stats from an aiperf metric block."""
     scale = 0.001 if ms_to_s else 1.0
@@ -1313,18 +1391,21 @@ def import_aiperf(results_file: str) -> BenchmarkReportV02:
 
     br_dict = _populate_benchmark_report_from_envars()
 
-    model_name = get_nested(  # noqa: F841
-        br_dict,
-        ["scenario", "model", "name"],
-        get_nested(results, ["input_config", "endpoint", "model_names", 0], "unknown"),
-    )
-
     input_config = results.get("input_config", {})
     cfg_id = config_hash(input_config)
 
-    concurrency = _normalize_concurrency(
-        get_nested(input_config, ["loadgen", "concurrency"])
-    )
+    # The stack's model comes from the run's parameters; an engine that has no
+    # name there gets the one aiperf sent requests for.
+    model_name = _aiperf_model_name(input_config)
+    if model_name:
+        for component in get_nested(br_dict, ["scenario", "stack"]) or []:
+            standardized = component.get("standardized") or {}
+            if standardized.get("kind") == "inference_engine" and not get_nested(
+                standardized, ["model", "name"]
+            ):
+                standardized.setdefault("model", {})["name"] = model_name
+
+    concurrency = _normalize_concurrency(_aiperf_concurrency(input_config))
     isl_mean = get_nested(results, ["input_sequence_length", "avg"])
     osl_mean = get_nested(results, ["output_sequence_length", "avg"])
 
@@ -1340,7 +1421,7 @@ def import_aiperf(results_file: str) -> BenchmarkReportV02:
                     "standardized": {
                         "tool": WorkloadGenerator.AIPERF,
                         "concurrency": concurrency,
-                        "source": LoadSource.RANDOM,
+                        "source": _aiperf_load_source(input_config),
                         "input_seq_len": {
                             "distribution": Distribution.FIXED,
                             "value": isl_mean,
@@ -1369,6 +1450,23 @@ def import_aiperf(results_file: str) -> BenchmarkReportV02:
             },
         },
     )
+
+    # The version aiperf stamped on its own result beats the harness's record.
+    # Written as the release tag (v0.13.0), the form of the pod's
+    # LLMDBENCH_HARNESS_VERSION (from the image's /workspace/repos.txt), which
+    # in-pod reports already carry; run_metadata.yaml records aiperf --version
+    # (0.13.0).
+    aiperf_version = str(results.get("aiperf_version") or "")
+    if aiperf_version:
+        if not aiperf_version.startswith("v"):
+            aiperf_version = f"v{aiperf_version}"
+        update_dict(
+            br_dict,
+            {"scenario": {"load": {"standardized": {"tool_version": aiperf_version}}}},
+        )
+    run_time = _aiperf_time(results)
+    if run_time:
+        update_dict(br_dict, {"run": {"time": run_time}})
 
     ttft = results.get("time_to_first_token", {})
     itl = results.get("inter_token_latency", {})
