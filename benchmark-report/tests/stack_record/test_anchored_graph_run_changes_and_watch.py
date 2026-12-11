@@ -977,3 +977,72 @@ def test_broken_watch_stops_after_one_retry_and_is_logged_without_a_status():
     ]
     assert len(watch_reads) == 1 and watch_reads[0].status is None
     assert all(obs.events == [] for obs in rec.kubernetes.observations[1:])
+
+
+@pytest.mark.parametrize("ref_field", ["endpointPickerRef", "extensionRef"])
+def test_standalone_router_epp_service_discovers_inferencepool_and_pd_pods(ref_field: str) -> None:
+    """In llm-d-router-standalone mode, traffic enters the EPP Service directly (no Gateway/HTTPRoute).
+    Walking from that Service must follow any InferencePool referencing it via endpointPickerRef
+    or extensionRef down to its prefill and decode serving Pods while excluding unrelated Pods.
+    """
+    objs = [
+        {
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": {"name": "pd-disagg-epp", "namespace": "serving", "uid": "uid-svc-epp"},
+            "spec": {"selector": {"app": "pd-disagg-epp"}, "ports": [{"port": 80}, {"port": 9090}]},
+        },
+        {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": "pd-disagg-epp-0", "namespace": "serving", "uid": "uid-pod-epp", "labels": {"app": "pd-disagg-epp"}},
+            "spec": {"nodeName": "cpu-node-0"},
+        },
+        {
+            "apiVersion": "inference.networking.k8s.io/v1",
+            "kind": "InferencePool",
+            "metadata": {"name": "pd-disagg", "namespace": "serving", "uid": "uid-pool-pd"},
+            "spec": {
+                "selector": {"matchLabels": {"llm-d.ai/guide": "pd-disaggregation"}},
+                ref_field: {"kind": "Service", "name": "pd-disagg-epp", "port": {"number": 9002}},
+            },
+        },
+        {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "name": "pd-prefill-0",
+                "namespace": "serving",
+                "uid": "uid-pod-prefill",
+                "labels": {"llm-d.ai/guide": "pd-disaggregation", "llm-d.ai/role": "prefill"},
+            },
+            "spec": {"nodeName": "gpu-node-0"},
+        },
+        {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "name": "pd-decode-0",
+                "namespace": "serving",
+                "uid": "uid-pod-decode",
+                "labels": {"llm-d.ai/guide": "pd-disaggregation", "llm-d.ai/role": "decode"},
+            },
+            "spec": {"nodeName": "gpu-node-1"},
+        },
+        {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": "unrelated-pod", "namespace": "serving", "uid": "uid-pod-other", "labels": {"app": "other"}},
+            "spec": {"nodeName": "cpu-node-1"},
+        },
+    ]
+
+    res = discover_anchored_graph(objs, target_url="http://pd-disagg-epp.serving.svc.cluster.local:80")
+    assert res.anchor_resolved is True
+    names = {(o["kind"], o["metadata"]["name"]) for o in res.objects}
+    assert ("Service", "pd-disagg-epp") in names
+    assert ("Pod", "pd-disagg-epp-0") in names
+    assert ("InferencePool", "pd-disagg") in names
+    assert ("Pod", "pd-prefill-0") in names
+    assert ("Pod", "pd-decode-0") in names
+    assert ("Pod", "unrelated-pod") not in names

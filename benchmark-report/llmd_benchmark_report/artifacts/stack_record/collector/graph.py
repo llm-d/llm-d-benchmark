@@ -637,6 +637,26 @@ def _walk(
                                 )
                                 if tpod is not None and _add(tpod, "endpointslice_pod"):
                                     routing_q.append(tpod)
+            # Standalone router mode (e.g. llm-d-router-standalone): traffic enters the EPP
+            # Service directly, and an InferencePool points to it via endpointPickerRef/extensionRef.
+            svc_key = _name_key(cur)
+            for candidate in valid_objects:
+                if candidate.get("kind") != "InferencePool":
+                    continue
+                ispec = candidate.get("spec") or {}
+                if not isinstance(ispec, dict):
+                    continue
+                ins = str(_obj_meta(candidate).get("namespace") or "")
+                for ref_key in ("endpointPickerRef", "extensionRef"):
+                    ref = ispec.get(ref_key)
+                    if isinstance(ref, dict) and ref.get("name"):
+                        rk = str(ref.get("kind") or "Service").lower()
+                        rns = str(ref.get("namespace") or ins).lower()
+                        rn = str(ref["name"]).lower()
+                        if (rk, rns, rn) == svc_key:
+                            if _add(candidate, "service_epp_inferencepool"):
+                                routing_q.append(candidate)
+                            break
 
     # ------------------------------------------------------------------
     # The remaining rules repeat until nothing new is found, so an object
