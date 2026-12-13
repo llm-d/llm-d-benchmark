@@ -458,9 +458,14 @@ DRAIN_TIMEOUT_S ?= 600
 # Runs after the drain so leftover queue cannot inflate the floor estimate.
 PROBE_RATE ?= 0.1
 PROBE_SECONDS ?= 30
+# Opt-in confirmation hold: after the ladder, drain the pool, offer the chosen rate for
+# CONFIRM_SECONDS and step R down one rung if the hold misses the SLO. Near the knee a
+# stage short next to the request latency can end before its backlog shows. Empty or 0
+# skips it.
+CONFIRM_SECONDS ?=
 
 .PHONY: calibrate-serving-capacity
-calibrate-serving-capacity: check-kubectl ## Measure R, the SLO-bounded req/s one replica serves, with the guide's own profile. NAMESPACE=<ns> SPEC=<spec> [R_RATES=0.25,0.5,1,1.5,2,3] [R_STAGE_SECONDS=120] [TTFT_TARGET=2] [REPLICAS=1] [WORKLOAD=<profile>] [OVERRIDES=k=v,...] [RUN_ARGS=...] [DRAIN_TIMEOUT_S=600] [PROBE_RATE=0.1] [PROBE_SECONDS=30]
+calibrate-serving-capacity: check-kubectl ## Measure R, the SLO-bounded req/s one replica serves, with the guide's own profile. NAMESPACE=<ns> SPEC=<spec> [R_RATES=0.25,0.5,1,1.5,2,3] [R_STAGE_SECONDS=120] [TTFT_TARGET=2] [REPLICAS=1] [WORKLOAD=<profile>] [OVERRIDES=k=v,...] [RUN_ARGS=...] [DRAIN_TIMEOUT_S=600] [PROBE_RATE=0.1] [PROBE_SECONDS=30] [CONFIRM_SECONDS=<s>]
 	@test -n "$(NAMESPACE)" -a -n "$(SPEC)" || { \
 	  echo "❌ usage: make calibrate-serving-capacity NAMESPACE=<ns> SPEC=<spec> [R_RATES=...] [TTFT_TARGET=2]"; exit 1; }
 	@set -e; \
@@ -485,13 +490,27 @@ calibrate-serving-capacity: check-kubectl ## Measure R, the SLO-bounded req/s on
 	echo "▶️  $(if $(WORKLOAD),$(WORKLOAD),the guide's own profile) at $(R_RATES) req/s, $(R_STAGE_SECONDS)s each, against $$BEFORE replica(s)"; \
 	$(LLMDBENCH) --spec "$(SPEC)" --ws "$$WS" run -p "$$NS" -l inference-perf $(if $(WORKLOAD),-w $(WORKLOAD)) \
 	  -o "load.type=poisson$(comma)load.stages=[$$STAGES]$(if $(OVERRIDES),$(comma)$(OVERRIDES))" $(RUN_ARGS); \
+	LADDER=$$(cd "$$WS/latest/results" && pwd -P); \
 	AFTER=$$(ready); \
 	test "$$BEFORE" = "$$AFTER" || { \
 	  echo "❌ Ready replicas changed during the run ($$BEFORE -> $$AFTER); re-run with the pool fixed."; exit 3; }; \
 	echo "📊 per stage (a stage counts only while p90 TTFT <= $(TTFT_TARGET)s and nothing failed):"; \
-	"$$PY" -m llmdbenchmark.run.autoscaling_sizing serving-capacity "$$(ls -d "$$WS"/*/results | head -1)" "$$BEFORE" "$(TTFT_TARGET)" \
+	"$$PY" -m llmdbenchmark.run.autoscaling_sizing serving-capacity "$$LADDER" "$$BEFORE" "$(TTFT_TARGET)" \
 	  | tee "$$WS/serving-capacity.txt"; \
 	R=$$(sed -n 's/^SERVING_CAPACITY=\([0-9.]*\).*/\1/p' "$$WS/serving-capacity.txt"); \
+	RATE=$$(sed -n 's/^LADDER_RATE=\([0-9.]*\)$$/\1/p' "$$WS/serving-capacity.txt"); \
+	if [ -n "$(CONFIRM_SECONDS)" ] && [ "$(CONFIRM_SECONDS)" != 0 ] && [ -n "$$RATE" ]; then \
+	  "$$PY" -m llmdbenchmark.run.pool_drain check --namespace "$$NS" --timeout "$(DRAIN_TIMEOUT_S)" || exit 4; \
+	  echo "⏱️  confirmation hold: $$RATE req/s for $(CONFIRM_SECONDS)s against $$BEFORE replica(s)"; \
+	  $(LLMDBENCH) --spec "$(SPEC)" --ws "$$WS" run -p "$$NS" -l inference-perf $(if $(WORKLOAD),-w $(WORKLOAD)) \
+	    -o "load.type=poisson$(comma)load.stages=[{rate: $$RATE, duration: $(CONFIRM_SECONDS)}]$(if $(OVERRIDES),$(comma)$(OVERRIDES))" $(RUN_ARGS); \
+	  test "$$(ready)" = "$$BEFORE" || { \
+	    echo "❌ Ready replicas changed during the hold; re-run with the pool fixed."; exit 3; }; \
+	  "$$PY" -m llmdbenchmark.run.autoscaling_sizing serving-capacity "$$LADDER" "$$BEFORE" "$(TTFT_TARGET)" "$$WS/latest/results" \
+	    | tee "$$WS/serving-capacity-confirmed.txt"; \
+	  R=$$(sed -n 's/^SERVING_CAPACITY=\([0-9.]*\).*/\1/p' "$$WS/serving-capacity-confirmed.txt"); \
+	  test -n "$$R" || exit 6; \
+	fi; \
 	echo "✅ SERVING_CAPACITY (R)=$$R req/s per replica"; \
 	echo "   Use it in a ScaledObject trigger query as \$${servingCapacity}:"; \
 	echo "     --set eppKedaSaturation.scaledObject.servingCapacity=$$R"; \
