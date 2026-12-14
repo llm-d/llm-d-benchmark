@@ -2306,7 +2306,9 @@ class BaseSmoketest:
                 return {"success": False, "error": err}
 
             try:
-                resp = json.loads(stdout)
+                # kubectl >= 1.36 can print a fast pod's output twice;
+                # parse only the first JSON object.
+                resp, _ = json.JSONDecoder().raw_decode(stdout)
             except json.JSONDecodeError:
                 # JSON decode failed -- empty body, partial body, or
                 # garbage. All three are dominated by transient
@@ -2468,7 +2470,9 @@ class BaseSmoketest:
                 return {"success": False, "error": err}
 
             try:
-                resp = json.loads(stdout)
+                # kubectl >= 1.36 can print a fast pod's output twice;
+                # parse only the first JSON object.
+                resp, _ = json.JSONDecoder().raw_decode(stdout)
             except json.JSONDecodeError:
                 # JSON decode failed -- empty body, partial body, or
                 # garbage. All three are dominated by transient
