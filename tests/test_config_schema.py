@@ -307,6 +307,16 @@ class TestScenarioOnlyFields:
         warnings = validate_config(defaults_copy)
         assert warnings == [], f"decode.accelerator should be accepted: {warnings}"
 
+    def test_decode_accelerator_model(self, defaults_copy: dict) -> None:
+        defaults_copy["decode"]["accelerator"] = {
+            "count": 0,
+            "model": "Intel(R) Xeon(R) 6767P",
+        }
+        warnings = validate_config(defaults_copy)
+        assert warnings == [], (
+            f"decode.accelerator.model should be accepted: {warnings}"
+        )
+
     def test_decode_vllm_model_command(self, defaults_copy: dict) -> None:
         defaults_copy["decode"]["vllm"]["modelCommand"] = "serve"
         warnings = validate_config(defaults_copy)

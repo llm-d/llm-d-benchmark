@@ -136,6 +136,10 @@ class AcceleratorConfig(BaseModel):
     count: int | str | None = None
     resourceName: str | None = None
     memory: str | None = None
+    #: Display label for benchmark reports. Not used for scheduling. Set this
+    #: for CPU-only or other hardware whose model cannot be inferred from a
+    #: node label (e.g. "CPU" or "Intel(R) Xeon(R) 6767P").
+    model: str | None = None
 
 
 class PodMonitorConfig(BaseModel):
