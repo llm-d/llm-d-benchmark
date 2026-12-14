@@ -589,3 +589,32 @@ def test_end_to_end_golden_vllm_discovery_to_co_scrubbed_reconciliation(
         )
         == []
     )
+
+
+def test_reregistering_a_target_keeps_the_time_it_was_first_seen(
+    tmp_path: Path,
+) -> None:
+    """A collector registers its targets again on every cluster snapshot. The target's
+    ``active_from`` must stay at the first registration, not move to the last one.
+    """
+    pytest.importorskip("pyarrow")
+    _, base_mts, _ = _make_raw_pair(tmp_path / "base", anonymize=False)
+    writer = MetricTimeSeriesParquetWriter(base_mts, tmp_path / "out", anonymize=False)
+    first = base_mts.targets[0]
+    assert first.active_from is not None
+
+    later = first.model_copy(deep=True)
+    later.active_from = first.active_from + datetime.timedelta(minutes=5)
+    writer.register_target(later)
+
+    earlier = first.model_copy(deep=True)
+    earlier.active_from = first.active_from - datetime.timedelta(minutes=1)
+    writer.register_target(earlier)
+
+    unset = first.model_copy(deep=True)
+    unset.active_from = None
+    writer.register_target(unset)
+
+    final_mts = writer.close(compact=True)
+    registered = next(t for t in final_mts.targets if t.id == first.id)
+    assert registered.active_from == first.active_from - datetime.timedelta(minutes=1)
