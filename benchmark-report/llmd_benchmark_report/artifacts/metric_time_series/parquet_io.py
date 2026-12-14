@@ -260,7 +260,11 @@ class MetricTimeSeriesParquetWriter:
         existing = self._targets_by_id.get(target.id)
         copy = target.model_copy(deep=True)
         if existing is not None:
-            if copy.active_from is None:
+            # A target that is registered again (for example on every cluster snapshot)
+            # keeps the time it was first seen.
+            if existing.active_from is not None and (
+                copy.active_from is None or existing.active_from < copy.active_from
+            ):
                 copy.active_from = existing.active_from
             if copy.scrape_stats.attempts == 0 and existing.scrape_stats.attempts > 0:
                 copy.scrape_stats = existing.scrape_stats.model_copy(deep=True)
