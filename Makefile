@@ -544,7 +544,7 @@ pending-aware-standup: check-kubectl ## Turn on pending-aware scaling (R-based d
 	  LOG=$$(mktemp); \
 	  $(MAKE) --no-print-directory calibrate-serving-capacity NAMESPACE="$$NS" SPEC="$(SPEC)" REPLICAS=1 \
 	    R_RATES="$(R_RATES)" R_STAGE_SECONDS="$(R_STAGE_SECONDS)" TTFT_TARGET="$(TTFT_TARGET)" RUN_ARGS="$(RUN_ARGS)" | tee "$$LOG"; \
-	  R=$$(sed -n 's/^SERVING_CAPACITY=\([0-9.]*\).*/\1/p' "$$LOG"); rm -f "$$LOG"; \
+	  R=$$(sed -n 's/^SERVING_CAPACITY=\([0-9.]*\).*/\1/p' "$$LOG" | tail -n 1); rm -f "$$LOG"; \
 	  test -n "$$R" || { echo "❌ calibrate-serving-capacity did not produce R"; exit 2; }; \
 	fi; \
 	echo "🧹 resetting before the benchmark: no paused ScaledObject, fresh router, a Ready replica"; \
