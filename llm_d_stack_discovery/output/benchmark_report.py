@@ -3,8 +3,6 @@
 import hashlib
 import json
 import logging
-import re
-import shlex
 from collections import defaultdict
 from typing import Any
 
@@ -15,6 +13,10 @@ from llmd_benchmark_report.schema_v0_2_components import (
     HostType,
 )
 
+from ..discovery.vllm_args import (
+    extract_vllm_serve_tokens as _extract_vllm_serve_tokens,
+    resolve_env_ref as _resolve_env_ref,
+)
 from ..models.components import Component as DiscoveryComponent, DiscoveryResult
 
 logger = logging.getLogger(__name__)
@@ -36,74 +38,6 @@ def _cfg_id(standardized_dict: dict, native_dict: dict) -> str:
         default=str,
     )
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
-
-
-def _extract_vllm_serve_tokens(raw_args: list) -> list[str]:
-    """Extract tokenized vllm serve arguments from raw pod args.
-
-    Handles two formats:
-    1. Pre-tokenized arg lists (e.g. ["--model", "llama"]) -- returned as-is.
-    2. Single shell script strings containing ``vllm serve`` -- the portion
-       after ``vllm serve`` is extracted, line continuations are collapsed,
-       and the result is split into tokens with :func:`shlex.split`.
-
-    Args:
-        raw_args: Raw args list from the pod container spec.
-
-    Returns:
-        List of argument tokens suitable for flag/value parsing.
-    """
-    if not raw_args:
-        return []
-
-    # Already a proper token list
-    if len(raw_args) > 1 or raw_args[0].startswith("--"):
-        return raw_args
-
-    # Single string -- look for 'vllm serve'
-    script = raw_args[0]
-    match = re.search(r"vllm\s+serve\s+", script)
-    if not match:
-        return raw_args
-
-    vllm_portion = script[match.end() :]
-
-    # Collapse shell line continuations (backslash + newline)
-    vllm_portion = vllm_portion.replace("\\\n", " ")
-
-    # Trim at first bare newline or semicolon (end of the vllm command)
-    for end_char in ("\n", ";"):
-        idx = vllm_portion.find(end_char)
-        if idx != -1:
-            vllm_portion = vllm_portion[:idx]
-
-    try:
-        return shlex.split(vllm_portion)
-    except ValueError:
-        return raw_args
-
-
-def _resolve_env_ref(value: str, env_lookup: dict[str, str]) -> str:
-    """Resolve environment variable references in a string value.
-
-    Handles ``$VAR`` and ``${VAR}`` patterns.  Unknown variables are left
-    as-is so the caller can see something was unresolved.
-
-    Args:
-        value: String that may contain env-var references.
-        env_lookup: Mapping of variable names to values.
-
-    Returns:
-        String with known references replaced.
-    """
-    if not value or "$" not in value:
-        return value
-
-    def _replacer(m: re.Match) -> str:
-        var_name = m.group(1) or m.group(2)
-        return env_lookup.get(var_name, m.group(0))
-
-    return re.sub(r"\$\{(\w+)\}|\$(\w+)", _replacer, value)
 
 
 def _resolve_model_name(
