@@ -216,9 +216,10 @@ These are embedded in the report as `epp_inflight_requests`, `epp_inflight_token
 Polled on every collection interval, alongside the Prometheus scrapes:
 
 #### Replica Status (`replica_status.json`, `replica_status_timeseries.json`)
-Per Deployment/StatefulSet whose pod template is labelled `llm-d.ai/inferenceServing=true`, plus the KEDA dry-run shadow (`llm-d.ai/autoscaling-dry-run=true`, role `<role>-dryrun`) and FMA requesters (`llm-d.ai/role=requester`). `replica_status.json` holds the latest snapshot and `replica_status_timeseries.json` every snapshot. The report embeds `desired_replicas` and `ready_replicas` over time as one `results.observability.components[]` entry per controller (`decode-engine`, `prefill-engine`, `FMA requester`, ...), keeping only the samples around each change and not downsampling them, so every step is kept however long the run. The dry-run shadow (`<engine> (autoscaling dry-run)`) carries only `desired_replicas`, what the autoscaler would have asked for; it runs no pods:
+Per Deployment/StatefulSet whose pod template is labelled `llm-d.ai/inferenceServing=true`, plus the KEDA dry-run shadow (`llm-d.ai/autoscaling-dry-run=true`, role `<role>-dryrun`) and FMA requesters (`llm-d.ai/role=requester`). `replica_status.json` holds the latest snapshot and `replica_status_timeseries.json` every snapshot. The report embeds `desired_replicas`, `ready_replicas`, and `pending_replicas` (desired minus ready, floored at zero, derived per snapshot) over time as one `results.observability.components[]` entry per controller (`decode-engine`, `prefill-engine`, `FMA requester`, ...), keeping only the samples around each change and not downsampling them, so every step is kept however long the run. The dry-run shadow (`<engine> (autoscaling dry-run)`) carries only `desired_replicas`, what the autoscaler would have asked for; it runs no pods:
 - **`desired_replicas`** - `spec.replicas`
 - **`ready_replicas`** - `status.readyReplicas`
+- **`pending_replicas`** - desired minus ready, floored at zero (derived, not collected)
 - **`available_replicas`** - `status.availableReplicas`
 - **`updated_replicas`** - `status.updatedReplicas`
 - **`model`** - From `llm-d.ai/model` label

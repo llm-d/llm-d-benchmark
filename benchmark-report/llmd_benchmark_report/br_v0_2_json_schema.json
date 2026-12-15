@@ -3597,6 +3597,18 @@
           "default": null,
           "description": "Ready replicas of the controller over time."
         },
+        "pending_replicas": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeSeriesData"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Desired replicas that were not ready (desired minus ready, floored at zero) over time."
+        },
         "requests_sent": {
           "anyOf": [
             {

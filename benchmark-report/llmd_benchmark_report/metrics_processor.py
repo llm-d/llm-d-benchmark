@@ -190,10 +190,13 @@ _SERIES_AGGREGATION: dict[str, str] = {
 }
 
 # Replica counts embedded per controller from replica_status_timeseries.json:
-# field -> (controller key, units).
+# field -> (controller key, units). pending_replicas is derived from the
+# collected desired/ready counts (max(desired - ready, 0)), not read from
+# the controller, so its key is never looked up.
 _REPLICA_TIME_SERIES: dict[str, tuple[str, str]] = {
     "desired_replicas": ("desired_replicas", "count"),
     "ready_replicas": ("ready_replicas", "count"),
+    "pending_replicas": ("pending_replicas", "count"),
 }
 
 _V0_2_2_TIME_SERIES_FIELDS = frozenset(
@@ -769,10 +772,19 @@ def _build_replica_time_series(
                 continue
             ckey = (controller.get("kind") or "", name, controller.get("role") or "")
             by_field = points.setdefault(ckey, {})
+            values: dict[str, float] = {}
             for field, (key, _units) in _REPLICA_TIME_SERIES.items():
                 value = controller.get(key)
                 if isinstance(value, (int, float)):
-                    by_field.setdefault(field, []).append((ts, float(value)))
+                    values[field] = float(value)
+            # pending_replicas is derived, not collected: desired replicas
+            # that were not ready at this snapshot, floored at zero.
+            if "desired_replicas" in values and "ready_replicas" in values:
+                values["pending_replicas"] = max(
+                    values["desired_replicas"] - values["ready_replicas"], 0.0
+                )
+            for field, value in values.items():
+                by_field.setdefault(field, []).append((ts, value))
 
     # Pre-clip, as in _build_embedded_time_series, so the stage reports of one
     # run declare the same version.
