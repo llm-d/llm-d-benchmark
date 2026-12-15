@@ -418,6 +418,21 @@ class TestAuthModeBearerSecret:
         assert len(refs) >= 1
         assert refs[0]["name"] == "keda-prom-secret"
 
+    def test_trigger_authentication_empty_secret_name_uses_default(
+        self, tmp_path: Path
+    ) -> None:
+        """authMode=bearer-secret without secretName: the default "" renders as prometheus-auth."""
+        scenario = _scenario_bearer_auth().replace(
+            "        secretName: keda-prom-secret\n", ""
+        )
+        assert "secretName" not in scenario
+        result = _render_with_overrides(tmp_path, scenario)
+        ta_file = _find_yaml(result.rendered_paths[0], "27a_keda-triggerauthentication")
+        assert ta_file is not None
+        doc = yaml.safe_load(ta_file.read_text(encoding="utf-8"))
+        refs = doc["spec"]["secretTargetRef"]
+        assert [ref["name"] for ref in refs] == ["prometheus-auth", "prometheus-auth"]
+
     def test_no_keda_block_produces_empty_template_27a(self, tmp_path: Path) -> None:
         """A scenario without keda produces an empty template 27a."""
         result = _render_with_overrides(tmp_path, _SCENARIO_NO_KEDA)
