@@ -74,7 +74,7 @@ esac
 
 tool_version_for() {
     case "$1" in
-        curl)      echo "8_21_0"  ;;
+        curl)      echo "8_23_0"  ;;
         helmfile)  echo "1.5.1"   ;;
         helm)      echo "v3.19.0" ;;
         helm-diff) echo "v3.13.0" ;;
@@ -474,13 +474,13 @@ version_gte() {
     local ver1="${1}" ver2="${2}"
     local higher
 
-    # Normalize a leading 'v'. Tools report versions inconsistently:
+    # Normalize a leading 'v' and underscore separators. Tools report versions inconsistently:
     # `helmfile --version` prints 'v1.1.3' while tool_version_for helmfile
     # is '1.5.1'. Without this, `sort -V` ranks 'v1.1.3' ABOVE '1.5.1'
     # (the 'v' breaks numeric ordering), so a stale helmfile is wrongly
     # judged up-to-date and never upgraded.
-    ver1="${ver1#v}"
-    ver2="${ver2#v}"
+    ver1="${ver1#v}"; ver1="${ver1//_/.}"
+    ver2="${ver2#v}"; ver2="${ver2//_/.}"
 
     [[ "$ver1" == "$ver2" ]] && return 0
     [[ -z "$ver1" || "$ver1" == "(unknown)" ]] && return 1
@@ -586,7 +586,7 @@ install_oc_linux() {
 
 install_curl_linux() {
     # version is read by the SBOM generator (util/generate_sbom.py) to track the pinned minimum
-    local version=8_21_0
+    local version=8_23_0
     ${PKG_MGR} curl || true
 }
 
