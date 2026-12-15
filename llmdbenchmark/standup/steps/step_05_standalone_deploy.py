@@ -8,6 +8,7 @@ from llmdbenchmark.executor.step import Step, StepResult, Phase
 from llmdbenchmark.executor.context import ExecutionContext
 from llmdbenchmark.executor.command import CommandExecutor
 from llmdbenchmark.utilities.standup_parameters import (
+    accelerator_model_for_report,
     write as write_standup_parameters,
 )
 
@@ -362,6 +363,12 @@ class StandaloneDeployStep(Step):
             params["release"] = self._require_config(plan_config, "release")
             params["standalone_replicas"] = str(
                 self._require_config(plan_config, "standalone", "replicas")
+            )
+            # Hardware label for the benchmark report. ``common.accelerator``
+            # is expanded to the top-level section, so check the role-specific
+            # value first and fall back to the shared one.
+            params["accelerator_model"] = accelerator_model_for_report(
+                plan_config, "standalone"
             )
 
         write_standup_parameters(cmd, context, params)

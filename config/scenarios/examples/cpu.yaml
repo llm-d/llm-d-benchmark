@@ -28,6 +28,10 @@ scenario:
       # -------------------------------------------------------------------------
       accelerator:
         count: 0
+        # Display label recorded in BR0.2 benchmark reports. Override with the
+        # exact CPU SKU, for example:
+        #   --set common.accelerator.model="Intel(R) Xeon(R) 6767P"
+        model: "CPU"
 
       acceleratorType:
         labelKey: kubernetes.io/os

@@ -69,6 +69,27 @@ def stack_names(raw) -> frozenset[str] | None:
     return names or None
 
 
+def accelerator_model_for_report(plan_config: dict, role: str = "standalone") -> str:
+    """Hardware label the benchmark report should record.
+
+    ``accelerator.model`` is an explicit display label and wins over the
+    node-selector value. For modelservice deployments, preserve the historical
+    fallback to ``<role>.acceleratorType.labelValue`` (typically a GPU product
+    label). Standalone CPU deployments must not use their ``linux`` selector as
+    a hardware name, so no such fallback applies there.
+    """
+    role_config = plan_config.get(role) or {}
+    role_accel = role_config.get("accelerator") or {}
+    root_accel = plan_config.get("accelerator") or {}
+    explicit = role_accel.get("model") or root_accel.get("model")
+    if explicit:
+        return str(explicit)
+    if role != "standalone":
+        selector = role_config.get("acceleratorType") or {}
+        return str(selector.get("labelValue") or "")
+    return ""
+
+
 def invocation_params(args) -> dict[str, str]:
     """Flatten the render-affecting flags of this invocation.
 

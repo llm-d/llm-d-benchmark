@@ -387,7 +387,15 @@ def _detect_accelerator_model(ev_dict: dict, timeout: int = 5) -> str:
 
 
 def _resolve_accelerator_model(ev_dict: dict) -> str:
-    """Accelerator model from the affinity value, falling back to node labels."""
+    """Accelerator/hardware model from explicit metadata, affinity, or labels.
+
+    Explicit ``accelerator.model`` (written to ``accelerator_model`` by the
+    standup steps) wins because CPU-only deployments have no accelerator node
+    label and their affinity value is a scheduling label such as ``linux``.
+    """
+    explicit = ev_dict.get("vllm_common_accelerator_model", "")
+    if explicit:
+        return explicit
     accelerator = ev_dict.get("vllm_common_affinity", "").rsplit(":", 1)[-1]
     return accelerator or _detect_accelerator_model(ev_dict)
 
@@ -937,7 +945,7 @@ def _populate_minimal_stack(ev_dict: dict) -> dict:
             "replicas": 1,
             "model": {"name": model},
             "accelerator": {
-                "model": _detect_accelerator_model(ev_dict),
+                "model": _resolve_accelerator_model(ev_dict),
                 "count": 0,
                 "parallelism": {"tp": 1, "dp": 1, "dp_local": 1, "workers": 1},
             },
@@ -956,6 +964,9 @@ def _ev_dict_from_params(data: dict) -> dict:
     ev = {
         "deploy_current_model": data.get("model_name", ""),
         "vllm_common_namespace": data.get("namespace", ""),
+        "vllm_common_accelerator_model": data.get("accelerator_model", ""),
+        # Keep the affinity alias for older standup ConfigMaps that only had
+        # this field; _resolve_accelerator_model prefers the explicit key.
         "vllm_common_affinity": data.get("accelerator_model", ""),
         "vllm_common_replicas": data.get("decode_replicas", 1),
         "vllm_modelservice_prefill_replicas": data.get("prefill_replicas", 0),
