@@ -73,19 +73,21 @@ captured in the snapshot table below.
 
 | Dependency | Current Pin | Pin Type | File Location | Upstream Repo |
 |---|---|---|---|---|
+| **boto3** | `>=1.28.0` | constraint | `pyproject.toml` line 19 | [boto3 (PyPI)](https://pypi.org/project/boto3/) |
 | **GitPython** | `(unpinned)` | (unpinned) | `pyproject.toml` line 13 | [GitPython (PyPI)](https://pypi.org/project/gitpython/) |
 | **google-auth** | `(unpinned)` | (unpinned) | `pyproject.toml` line 17 | [google-auth (PyPI)](https://pypi.org/project/google-auth/) |
 | **google-cloud-storage** | `>=2.10.0` | constraint | `pyproject.toml` line 18 | [google-cloud-storage (PyPI)](https://pypi.org/project/google-cloud-storage/) |
 | **huggingface_hub** | `(unpinned)` | (unpinned) | `pyproject.toml` line 14 | [huggingface_hub (PyPI)](https://pypi.org/project/huggingface-hub/) |
 | **Jinja2** | `(unpinned)` | (unpinned) | `pyproject.toml` line 8 | [Jinja2 (PyPI)](https://pypi.org/project/jinja2/) |
 | **kubernetes** | `==35.0.0` | constraint | `pyproject.toml` line 11 | [kubernetes (PyPI)](https://pypi.org/project/kubernetes/) |
-| **llmd-benchmark-report** | `>=0.2.1,<0.3` | constraint | `pyproject.toml` line 19 | [llmd-benchmark-report (PyPI)](https://pypi.org/project/llmd-benchmark-report/) |
+| **llmd-benchmark-report** | `>=0.2.1,<0.3` | constraint | `pyproject.toml` line 20 | [llmd-benchmark-report (PyPI)](https://pypi.org/project/llmd-benchmark-report/) |
 | **packaging** | `(unpinned)` | (unpinned) | `pyproject.toml` line 10 | [packaging (PyPI)](https://pypi.org/project/packaging/) |
 | **pydantic** | `>=2.0,<3` | constraint | `pyproject.toml` line 16 | [pydantic (PyPI)](https://pypi.org/project/pydantic/) |
 | **pykube-ng** | `(unpinned)` | (unpinned) | `pyproject.toml` line 12 | [pykube-ng (PyPI)](https://pypi.org/project/pykube-ng/) |
 | **PyYAML** | `(unpinned)` | (unpinned) | `pyproject.toml` line 7 | [PyYAML (PyPI)](https://pypi.org/project/pyyaml/) |
 | **requests** | `(unpinned)` | (unpinned) | `pyproject.toml` line 9 | [requests (PyPI)](https://pypi.org/project/requests/) |
 | **transformers** | `(unpinned)` | (unpinned) | `pyproject.toml` line 15 | [transformers (PyPI)](https://pypi.org/project/transformers/) |
+
 
 ## Python Package Dependencies (installed snapshot)
 
@@ -106,6 +108,8 @@ annotated with their `pyproject.toml` line.
 | **anyio** | `4.14.2` | version | (transitive in `.venv`) | [anyio (PyPI)](https://pypi.org/project/anyio/) |
 | **attrs** | `26.1.0` | version | (transitive in `.venv`) | [attrs (PyPI)](https://pypi.org/project/attrs/) |
 | **binaryornot** | `0.6.0` | version | (transitive in `.venv`) | [binaryornot (PyPI)](https://pypi.org/project/binaryornot/) |
+| **boto3** | `1.45.1` | version | `pyproject.toml` line 19 (direct) | [boto3 (PyPI)](https://pypi.org/project/boto3/) |
+| **botocore** | `1.45.1` | version | (transitive in `.venv`) | [botocore (PyPI)](https://pypi.org/project/botocore/) |
 | **boxsdk** | `3.14.0` | version | (transitive in `.venv`) | [boxsdk (PyPI)](https://pypi.org/project/boxsdk/) |
 | **certifi** | `2026.7.22` | version | (transitive in `.venv`) | [certifi (PyPI)](https://pypi.org/project/certifi/) |
 | **cffi** | `2.1.1` | version | (transitive in `.venv`) | [cffi (PyPI)](https://pypi.org/project/cffi/) |
@@ -146,6 +150,7 @@ annotated with their `pyproject.toml` line.
 | **iniconfig** | `2.3.0` | version | (transitive in `.venv`) | [iniconfig (PyPI)](https://pypi.org/project/iniconfig/) |
 | **Jinja2** | `3.1.6` | version | `pyproject.toml` line 8 (direct) | [Jinja2 (PyPI)](https://pypi.org/project/jinja2/) |
 | **jiter** | `0.16.0` | version | (transitive in `.venv`) | [jiter (PyPI)](https://pypi.org/project/jiter/) |
+| **jmespath** | `1.1.0` | version | (transitive in `.venv`) | [jmespath (PyPI)](https://pypi.org/project/jmespath/) |
 | **kubernetes** | `35.0.0` | version | `pyproject.toml` line 11 (direct) | [kubernetes (PyPI)](https://pypi.org/project/kubernetes/) |
 | **kubernetes_asyncio** | `36.1.0` | version | (transitive in `.venv`) | [kubernetes_asyncio (PyPI)](https://pypi.org/project/kubernetes-asyncio/) |
 | **llm-optimizer** | `bb82d22e8863b762e856be66e831d551d27576b1` | commit SHA | (transitive in `.venv`) | [llm-optimizer (PyPI)](https://pypi.org/project/llm-optimizer/) |
@@ -197,6 +202,7 @@ annotated with their `pyproject.toml` line.
 | **requests-toolbelt** | `1.0.0` | version | (transitive in `.venv`) | [requests-toolbelt (PyPI)](https://pypi.org/project/requests-toolbelt/) |
 | **rich** | `15.0.0` | version | (transitive in `.venv`) | [rich (PyPI)](https://pypi.org/project/rich/) |
 | **ruff** | `0.16.2` | version | (transitive in `.venv`) | [ruff (PyPI)](https://pypi.org/project/ruff/) |
+| **s3transfer** | `0.19.4` | version | (transitive in `.venv`) | [s3transfer (PyPI)](https://pypi.org/project/s3transfer/) |
 | **safetensors** | `0.8.0` | version | (transitive in `.venv`) | [safetensors (PyPI)](https://pypi.org/project/safetensors/) |
 | **scipy** | `1.18.0` | version | (transitive in `.venv`) | [scipy (PyPI)](https://pypi.org/project/scipy/) |
 | **shellingham** | `1.5.4` | version | (transitive in `.venv`) | [shellingham (PyPI)](https://pypi.org/project/shellingham/) |

@@ -33,8 +33,8 @@ def execute(args, logger):
             return
 
         # Parse URI to get base prefix for relative path calculation
-        if uri.startswith("gs://"):
-            parts = uri[5:].split("/", 1)
+        if uri.startswith(("gs://", "s3://")):
+            parts = uri.split("://", 1)[1].split("/", 1)
             base_prefix = parts[1] if len(parts) > 1 else ""
         else:
             base_prefix = ""

@@ -45,6 +45,15 @@ Manage connections to shared remote buckets (e.g., prod, staging).
     llmdbenchmark results remote rm prod
     ```
 
+#### Use Case: Use an S3-compatible bucket
+Remotes can be `gs://` (Google Cloud Storage) or `s3://` (AWS S3, MinIO, Ceph RGW, IBM Cloud Object Storage).
+```bash
+llmdbenchmark results remote add prod s3://my-team-results/published
+```
+Credentials, region and endpoint come from the standard AWS settings that `boto3` reads:
+*   **AWS S3**: `AWS_PROFILE` (or `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`) and `AWS_DEFAULT_REGION`, or an instance or pod role.
+*   **Other S3-compatible services**: also set `AWS_ENDPOINT_URL_S3`, for example `export AWS_ENDPOINT_URL_S3=http://minio.example:9000`.
+
 ---
 
 ### 2. Publishing Benchmark Results
