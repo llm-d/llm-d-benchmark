@@ -1792,6 +1792,7 @@ All images are defined in `defaults.yaml`. There are two groups: the shared `ima
 |-----|---------|---------|
 | `images.vllm` | `docker.io/vllm/vllm-openai:auto` | Modelservice decode/prefill pods, standalone fallback |
 | `images.benchmark` | `ghcr.io/llm-d/llm-d-benchmark:auto` | Download job, harness pod, data access pod, eval-containers report sidecar and run summary pod |
+| `images.curl` | `quay.io/fedora/fedora:45` | Ephemeral pods for model verification, smoke tests and cache resets |
 | `images.routerEndpointPicker` | `ghcr.io/llm-d/llm-d-router-endpoint-picker-dev:auto` | llm-d-router EPP |
 | `images.routingSidecar` | `ghcr.io/llm-d/llm-d-routing-sidecar:auto` | Modelservice routing sidecar (proxy in front of vLLM) |
 | `images.udsTokenizer` | `ghcr.io/llm-d/llm-d-uds-tokenizer:auto` | Legacy UDS tokenizer. **No longer wired to `router.tokenizer`** -- the llm-d-router chart runs its own `vllm-render` sidecar, configured via `router.tokenizer.image`. Retained only for scenarios that reference it as an init container via `imageKey: udsTokenizer`. |
@@ -1808,6 +1809,8 @@ All images are defined in `defaults.yaml`. There are two groups: the shared `ima
 | `wva.image` | `ghcr.io/llm-d/llm-d-workload-variant-autoscaler:auto` | Workload Variant Autoscaler |
 
 Each image key has `repository`, `tag`, and `pullPolicy` sub-fields. The one exception is `standalone.launcher` --its pull policy is set via a separate flat key `standalone.launcher.imagePullPolicy` (defaults to `Always`), not nested under `image`.
+
+For ephemeral curl pods, set `images.curl.digest` to a digest such as `sha256:<hash>` to use `repository@digest`. With an empty digest, the pod uses `repository:tag`. The default pull policy is `IfNotPresent`.
 
 ### Which Template Uses Which Image
 
