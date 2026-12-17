@@ -8,7 +8,7 @@ from pathlib import Path
 
 from llmdbenchmark.executor.command import CommandExecutor
 from llmdbenchmark.executor.context import ExecutionContext
-from llmdbenchmark.kustomize.guides import is_fma_guide
+from llmdbenchmark.kustomize.guides import is_fma_guide, is_pd_disaggregation_guide
 from llmdbenchmark.smoketests.autoscaling import (
     ScaleTarget,
     discover_scale_targets,
@@ -239,7 +239,7 @@ class BaseSmoketest:
 
         # 1. Check pods running for each configured role
         if is_kustomize:
-            if guide_name == "pd-disaggregation" or (
+            if is_pd_disaggregation_guide(guide_name) or (
                 guide_name == "wide-ep" and not self._is_xpu_ci_wide_ep(plan_config)
             ):
                 roles_to_check = [("prefill", "prefill"), ("decode", "decode")]

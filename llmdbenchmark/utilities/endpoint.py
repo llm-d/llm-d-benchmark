@@ -10,6 +10,7 @@ import string
 import time
 
 from llmdbenchmark.executor.command import CommandExecutor, CommandResult
+from llmdbenchmark.kustomize.guides import guide_label_name
 
 
 def _rand_suffix(length: int = 8) -> str:
@@ -591,7 +592,7 @@ def find_kustomize_endpoint(
     if exists:
         return address, KUSTOMIZE_GATEWAY_NAME, gateway_port
 
-    svc_name = f"{guide_name.split('/')[-1]}-epp"
+    svc_name = f"{guide_label_name(guide_name)}-epp"
     result = cmd.kube(
         "get",
         f"service/{svc_name}",
