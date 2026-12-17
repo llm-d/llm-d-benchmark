@@ -138,40 +138,6 @@ class TestNonJsonTriggersFallback:
         assert result["generated_text"] == "Washington, D.C."
         assert "should_fallback" not in result
 
-    def test_doubled_completion_body_returns_success(self, monkeypatch):
-        """kubectl >= 1.36 prints a fast pod's output twice; _curl_post
-        then returns '<json>\\n200<json>'. Parse the first copy."""
-        cmd, ctx = self._mocks()
-        body = '{"choices": [{"text": " Washington, D.C."}], "id": "x"}'
-        self._patch_curl(monkeypatch, f"{body}\n200{body}")
-        result = self._build()._try_completions(
-            cmd,
-            ctx,
-            "ns",
-            "http://svc:80",
-            "model-name",
-            plan_config=None,
-            max_retries=1,
-        )
-        assert result["success"] is True
-        assert result["generated_text"] == "Washington, D.C."
-
-    def test_doubled_chat_body_returns_success(self, monkeypatch):
-        cmd, ctx = self._mocks()
-        body = '{"choices": [{"message": {"content": "Paris"}}], "id": "x"}'
-        self._patch_curl(monkeypatch, f"{body}\n200{body}")
-        result = self._build()._try_chat_completions(
-            cmd,
-            ctx,
-            "ns",
-            "http://svc:80",
-            "model-name",
-            plan_config=None,
-            max_retries=1,
-        )
-        assert result["success"] is True
-        assert result["generated_text"] == "Paris"
-
     def test_transient_empty_then_valid_succeeds(self, monkeypatch):
         """The kind-sim warmup race: first request returns empty
         body (sim's request handler not yet bound), second request
@@ -377,8 +343,19 @@ class TestCurlPostStatusParsing:
         return result
 
     def _make_cmd(self, kube_result):
+        def _dispatch(*args, check=False):
+            if args and args[0] == "run":
+                if kube_result.dry_run or not kube_result.success:
+                    return kube_result
+                return self._mock_kube_result("")
+            if args[:2] == ("get", "pod"):
+                return self._mock_kube_result("Succeeded")
+            if args and args[0] == "logs":
+                return kube_result
+            return self._mock_kube_result("")
+
         cmd = MagicMock()
-        cmd.kube = MagicMock(return_value=kube_result)
+        cmd.kube = MagicMock(side_effect=_dispatch)
         return cmd
 
     def test_2xx_with_body_returns_body_no_error(self):

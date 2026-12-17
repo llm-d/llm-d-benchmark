@@ -36,9 +36,15 @@ class FakeCmd:
         self.calls.append(tuple(args))
         if args[:2] == ("get", "pods"):
             return FakeResult(success=True, stdout="10.0.0.1")
+        if args[:2] == ("get", "pod"):
+            return FakeResult(success=True, stdout="Succeeded")
         if args[0] == "get":
             return FakeResult(success=self.gets_succeed)
         if args[0] == "run":
+            if self.run_result.dry_run or not self.run_result.success:
+                return self.run_result
+            return FakeResult(success=True)
+        if args[0] == "logs":
             return self.run_result
         return FakeResult()
 

@@ -30,9 +30,29 @@ def _result(stdout: str = "", success: bool = True, dry_run: bool = False):
 
 
 def _cmd(side_effect):
+    pending = list(side_effect)
+
+    def _dispatch(*args, check=False):
+        if args[:2] == ("get", "pods"):
+            return pending.pop(0)
+        if args and args[0] == "run":
+            nxt = pending[0]
+            if nxt.dry_run or not nxt.success:
+                return pending.pop(0)
+            return _result()
+        if args[:2] == ("get", "pod"):
+            return _result(stdout="Succeeded")
+        if args and args[0] == "logs":
+            return pending.pop(0)
+        return _result()
+
     cmd = MagicMock()
-    cmd.kube = MagicMock(side_effect=side_effect)
+    cmd.kube = MagicMock(side_effect=_dispatch)
     return cmd
+
+
+def _run_calls(cmd) -> list[tuple]:
+    return [c.args for c in cmd.kube.call_args_list if c.args and c.args[0] == "run"]
 
 
 def _prefix_reply(ip: str, ok: bool) -> str:
@@ -58,16 +78,19 @@ def test_posts_all_endpoints_to_every_pod_ip_in_one_batched_pod():
     warns = reset_caches_pods(cmd, "bench", "my-model", 8000, plan_config=None)
 
     assert warns == []
-    # Two kube calls: list, then the ephemeral curl pod.
-    assert cmd.kube.call_count == 2
+    # One pod-list call and one detached ephemeral curl pod.
+    run_calls = _run_calls(cmd)
+    assert len(run_calls) == 1
     # The jsonpath handed to `get pods` must be space-free -- cmd.kube joins
     # argv with spaces into a shell string, so a spaced `{range ...}` template
     # would be word-split and mis-read by kubectl as a positional pod name.
     list_args = cmd.kube.call_args_list[0].args
     jsonpath = next(a for a in list_args if str(a).startswith("jsonpath="))
     assert " " not in jsonpath
-    curl_args = cmd.kube.call_args_list[1].args
+    curl_args = run_calls[0]
     assert curl_args[0] == "run"
+    assert "--attach" not in curl_args
+    assert "--rm" not in curl_args
     joined = " ".join(str(a) for a in curl_args)
     # Both IPs and all three cache endpoints appear in the single command.
     assert "10.0.0.1" in joined
@@ -158,7 +181,7 @@ def test_prefix_reset_success_body_does_not_retry(no_sleep):
     )
 
     assert warns == []
-    assert cmd.kube.call_count == 2  # list + one curl pod
+    assert len(_run_calls(cmd)) == 1  # one curl pod
 
 
 def test_prefix_reset_failure_is_retried_then_warned(no_sleep):
@@ -176,7 +199,7 @@ def test_prefix_reset_failure_is_retried_then_warned(no_sleep):
         cmd, "bench", "my-model", 8000, logger=logger, max_retries=3, retry_interval=0
     )
 
-    assert cmd.kube.call_count == 4  # list + three curl-pod attempts
+    assert len(_run_calls(cmd)) == 3  # three curl-pod attempts
     assert len(warns) == 1
     assert "10.0.0.1" in warns[0]
     assert "reset_prefix_cache" in warns[0]
@@ -199,7 +222,7 @@ def test_prefix_reset_failure_recovers_on_retry(no_sleep):
     )
 
     assert warns == []
-    assert cmd.kube.call_count == 3  # list + two curl-pod attempts
+    assert len(_run_calls(cmd)) == 2  # two curl-pod attempts
 
 
 def test_only_refusing_pods_are_retried(no_sleep):
@@ -217,8 +240,9 @@ def test_only_refusing_pods_are_retried(no_sleep):
     )
 
     assert warns == []
-    assert cmd.kube.call_count == 3
-    retry_cmd = " ".join(str(a) for a in cmd.kube.call_args_list[2].args)
+    run_calls = _run_calls(cmd)
+    assert len(run_calls) == 2
+    retry_cmd = " ".join(str(a) for a in run_calls[1])
     assert "for ip in 10.0.0.1;" in retry_cmd
     assert "10.0.0.2" not in retry_cmd
     assert "/reset_mm_cache" not in retry_cmd

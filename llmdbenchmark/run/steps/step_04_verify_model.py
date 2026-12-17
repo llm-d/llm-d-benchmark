@@ -190,7 +190,7 @@ class VerifyModelStep(Step):
             context.logger.log_warning(f"Scale-from-zero request failed: {err[:200]}")
             return False
         try:
-            resp, _ = json.JSONDecoder().raw_decode(body)
+            resp = json.loads(body)
         except json.JSONDecodeError:
             return False
         return isinstance(resp, dict) and resp.get("model") == model_name

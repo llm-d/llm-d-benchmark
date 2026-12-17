@@ -22,15 +22,12 @@ from llmdbenchmark.executor.step import Step, StepResult, Phase
 from llmdbenchmark.executor.context import ExecutionContext
 from llmdbenchmark.executor.command import CommandExecutor
 from llmdbenchmark.utilities.endpoint import (
-    _rand_suffix,
-    _build_overrides,
-    _ephemeral_label_args,
-    CURL_IMAGE,
     find_standalone_endpoint,
     find_gateway_endpoint,
     find_direct_modelservice_endpoint,
     find_epponly_endpoint,
     resolve_direct_service_namespace,
+    run_ephemeral_pod,
 )
 
 # Transient HTTP status codes / error substrings that warrant a retry.
@@ -459,9 +456,6 @@ class InferenceTestStep(Step):
         The JSON payload is base64-encoded and decoded inside the pod to
         avoid shell quoting issues when passing through kubectl to sh -c.
         """
-        override_args = _build_overrides(plan_config)
-        curl_image = CURL_IMAGE
-        pod_name = f"inference-test-{_rand_suffix()}"
         payload_json = json.dumps(payload)
         payload_b64 = base64.b64encode(payload_json.encode()).decode()
 
@@ -475,24 +469,14 @@ class InferenceTestStep(Step):
             f"-d @- 2>&1'"
         )
 
-        kubectl_args = (
-            [
-                "run",
-                pod_name,
-                "--rm",
-                "--attach",
-                "--quiet",
-                "--restart=Never",
-                "--namespace",
-                namespace,
-                f"--image={curl_image}",
-            ]
-            + _ephemeral_label_args()
-            + override_args
-            + ["--command", "--", "sh", "-c", curl_cmd]
+        result = run_ephemeral_pod(
+            cmd,
+            namespace,
+            "inference-test",
+            ["sh", "-c", curl_cmd],
+            plan_config=plan_config,
+            run_timeout=timeout_seconds + 30,
         )
-
-        result = cmd.kube(*kubectl_args, check=False)
 
         if result.dry_run:
             return "", None  # Command logged, return empty success

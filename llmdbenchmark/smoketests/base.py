@@ -21,10 +21,7 @@ from llmdbenchmark.smoketests.nok8s import (
 )
 from llmdbenchmark.smoketests.report import CheckResult, SmoketestReport
 from llmdbenchmark.utilities.endpoint import (
-    _build_overrides,
-    _ephemeral_label_args,
     _normalize_url_prefix,
-    _rand_suffix,
     CURL_IMAGE,
     compute_gateway_path_prefix,
     ensure_service_account,
@@ -34,8 +31,8 @@ from llmdbenchmark.utilities.endpoint import (
     find_gateway_endpoint,
     find_kustomize_endpoint,
     find_standalone_endpoint,
-    is_pod_start_failure,
     resolve_direct_service_namespace,
+    run_ephemeral_pod,
     test_model_serving,
 )
 
@@ -1931,7 +1928,6 @@ class BaseSmoketest:
         curl_image = CURL_IMAGE
         # Fresh namespaces have no SA until the run phase creates it.
         ensure_service_account(cmd, namespace, plan_config)
-        override_args = _build_overrides(plan_config)
 
         context.logger.log_info(
             f"Health check: verifying vLLM is listening at {host}:{port}/health... Using curl image: {curl_image}"
@@ -1948,26 +1944,17 @@ class BaseSmoketest:
                 )
 
             attempt += 1
-            pod_name = f"healthcheck-{_rand_suffix()}"
             curl_cmd = f"'curl -sk --max-time 10 -o /dev/null -w %{{http_code}} {url}'"
 
-            kubectl_args = (
-                [
-                    "run",
-                    pod_name,
-                    "--rm",
-                    "--attach",
-                    "--quiet",
-                    "--restart=Never",
-                    "--namespace",
-                    namespace,
-                    f"--image={curl_image}",
-                ]
-                + _ephemeral_label_args()
-                + override_args
-                + ["--command", "--", "sh", "-c", curl_cmd]
+            result = run_ephemeral_pod(
+                cmd,
+                namespace,
+                "healthcheck",
+                ["sh", "-c", curl_cmd],
+                plan_config=plan_config,
+                run_timeout=60,
+                max_pod_attempts=1,
             )
-            result = cmd.kube(*kubectl_args, check=False)
 
             if result.dry_run:
                 return None
@@ -2306,9 +2293,7 @@ class BaseSmoketest:
                 return {"success": False, "error": err}
 
             try:
-                # kubectl >= 1.36 can print a fast pod's output twice;
-                # parse only the first JSON object.
-                resp, _ = json.JSONDecoder().raw_decode(stdout)
+                resp = json.loads(stdout)
             except json.JSONDecodeError:
                 # JSON decode failed -- empty body, partial body, or
                 # garbage. All three are dominated by transient
@@ -2470,9 +2455,7 @@ class BaseSmoketest:
                 return {"success": False, "error": err}
 
             try:
-                # kubectl >= 1.36 can print a fast pod's output twice;
-                # parse only the first JSON object.
-                resp, _ = json.JSONDecoder().raw_decode(stdout)
+                resp = json.loads(stdout)
             except json.JSONDecodeError:
                 # JSON decode failed -- empty body, partial body, or
                 # garbage. All three are dominated by transient
@@ -2563,8 +2546,6 @@ class BaseSmoketest:
     ) -> tuple[str, str | None]:
         # Fresh namespaces have no SA until the run phase creates it.
         ensure_service_account(cmd, namespace, plan_config)
-        override_args = _build_overrides(plan_config)
-        curl_image = CURL_IMAGE
         payload_json = json.dumps(payload)
         payload_b64 = base64.b64encode(payload_json.encode()).decode()
 
@@ -2581,46 +2562,20 @@ class BaseSmoketest:
             f"-d @- 2>&1'"
         )
 
-        # A failed pull is often transient; a new pod may land on a
-        # node that already has the image.
-        max_pod_attempts = 3
-        result = None
-        for attempt in range(1, max_pod_attempts + 1):
-            pod_name = f"inference-test-{_rand_suffix()}"
+        result = run_ephemeral_pod(
+            cmd,
+            namespace,
+            "inference-test",
+            ["sh", "-c", curl_cmd],
+            plan_config=plan_config,
+            run_timeout=timeout_seconds + 30,
+        )
 
-            kubectl_args = (
-                [
-                    "run",
-                    pod_name,
-                    "--rm",
-                    "--attach",
-                    "--quiet",
-                    "--restart=Never",
-                    "--namespace",
-                    namespace,
-                    f"--image={curl_image}",
-                ]
-                + _ephemeral_label_args()
-                + override_args
-                + ["--command", "--", "sh", "-c", curl_cmd]
-            )
+        if result.dry_run:
+            return "", None
 
-            result = cmd.kube(*kubectl_args, check=False)
-
-            if result.dry_run:
-                return "", None
-
-            if result.success:
-                break
-
+        if not result.success:
             detail = result.stderr[:300] or result.stdout[:300]
-            if is_pod_start_failure(detail) and attempt < max_pod_attempts:
-                cmd.logger.log_info(
-                    f"Attempt {attempt}/{max_pod_attempts}: curl pod "
-                    f"never started, retrying in 15s..."
-                )
-                time.sleep(15)
-                continue
             return "", f"Curl to {url} failed: {detail}"
 
         # Split the trailing HTTP status off from the body. Curl writes
