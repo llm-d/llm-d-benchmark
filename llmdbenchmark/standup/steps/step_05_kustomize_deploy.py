@@ -12,6 +12,7 @@ import yaml
 from llmdbenchmark.executor.step import Step, StepResult, Phase
 from llmdbenchmark.executor.context import ExecutionContext
 from llmdbenchmark.executor.command import CommandExecutor
+from llmdbenchmark.kustomize.guides import guide_label_name, resolve_guide_dir
 from llmdbenchmark.kustomize.readme_parser import (
     CommandPhase,
     DeployMode,
@@ -113,7 +114,8 @@ class KustomizeDeployStep(Step):
                 )
             repo_path = clone_result
 
-        readme_path = Path(repo_path) / "guides" / guide_name / "README.md"
+        guide_dir, effective_guide_name = resolve_guide_dir(Path(repo_path), guide_name)
+        readme_path = guide_dir / "README.md"
         if not readme_path.exists():
             return self._fail(
                 [f"File does not exist: {readme_path}"],
@@ -123,7 +125,7 @@ class KustomizeDeployStep(Step):
 
         context.logger.log_info(f"Parsing guide README: {readme_path}")
 
-        parsed = parse_guide_readme(readme_path, guide_name)
+        parsed = parse_guide_readme(readme_path, effective_guide_name)
         if parsed.variables:
             context.logger.log_info(
                 f"README variables: {', '.join(f'{k}={v}' for k, v in parsed.variables.items())}"
@@ -146,7 +148,7 @@ class KustomizeDeployStep(Step):
         )
 
         resolver = GuideVariableResolver(
-            guide_name=guide_name,
+            guide_name=effective_guide_name,
             namespace=namespace,
             gaie_version=gaie_version,
             router_chart_version=effective_router_chart_version,
@@ -262,9 +264,7 @@ class KustomizeDeployStep(Step):
         resolved_ms = resolver.resolve(target_cmd.raw)
         ms_path = self._extract_kustomize_path(resolved_ms)
         if not ms_path:
-            ms_path = str(
-                Path(repo_path) / "guides" / guide_name / "modelserver" / accel_backend
-            )
+            ms_path = str(guide_dir / "modelserver" / accel_backend)
         ms_path = self._dedupe_path_segments(ms_path)
         needs_wrapper = patches or (overlay_path and Path(overlay_path).is_dir())
 
@@ -337,11 +337,11 @@ class KustomizeDeployStep(Step):
         # --- 5. Wait ---
         context.logger.log_info(f"Waiting for pods (timeout={deploy_timeout}s)...")
         wait_result = cmd.wait_for_pods(
-            label=f"llm-d.ai/guide={guide_name.split('/')[-1]}",
+            label=f"llm-d.ai/guide={guide_label_name(effective_guide_name)}",
             namespace=namespace,
             timeout=deploy_timeout,
             poll_interval=10,
-            description=f"kustomize {guide_name}",
+            description=f"kustomize {effective_guide_name}",
         )
         if not wait_result.success:
             return self._fail(
@@ -483,7 +483,7 @@ class KustomizeDeployStep(Step):
         EPP name is also the fallback when nothing is found yet (dry run).
         """
         address, _, _ = find_kustomize_endpoint(cmd, namespace, guide_name)
-        endpoint = address or f"{guide_name.split('/')[-1]}-epp"
+        endpoint = address or f"{guide_label_name(guide_name)}-epp"
         context.deployed_endpoints[stack_name] = endpoint
         context.logger.log_info(f"Endpoint registered: {endpoint}")
         return endpoint

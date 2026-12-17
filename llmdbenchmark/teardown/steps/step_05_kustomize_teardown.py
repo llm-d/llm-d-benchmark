@@ -8,6 +8,7 @@ from pathlib import Path
 from llmdbenchmark.executor.step import Step, StepResult, Phase
 from llmdbenchmark.executor.context import ExecutionContext
 from llmdbenchmark.executor.command import CommandExecutor
+from llmdbenchmark.kustomize.guides import guide_label_name, resolve_guide_dir
 from llmdbenchmark.kustomize.readme_parser import (
     parse_guide_readme,
 )
@@ -68,10 +69,11 @@ class KustomizeTeardownStep(Step):
             )
             return self._fallback_teardown(cmd, context, namespace, guide_name)
 
-        readme_path = Path(repo_path) / "guides" / guide_name / "README.md"
+        guide_dir, effective_guide_name = resolve_guide_dir(Path(repo_path), guide_name)
+        readme_path = guide_dir / "README.md"
 
         if readme_path.exists():
-            parsed = parse_guide_readme(readme_path, guide_name)
+            parsed = parse_guide_readme(readme_path, effective_guide_name)
 
             if not gaie_version:
                 gaie_version = parsed.variables.get("GAIE_VERSION", "v1.6.1")
@@ -83,7 +85,7 @@ class KustomizeTeardownStep(Step):
             )
 
             resolver = GuideVariableResolver(
-                guide_name=guide_name,
+                guide_name=effective_guide_name,
                 namespace=namespace,
                 gaie_version=gaie_version,
                 router_chart_version=effective_router_chart_version,
@@ -179,7 +181,7 @@ class KustomizeTeardownStep(Step):
         if guide_name:
             cmd.helm(
                 "uninstall",
-                guide_name,
+                guide_label_name(guide_name),
                 "-n",
                 namespace,
                 check=False,
