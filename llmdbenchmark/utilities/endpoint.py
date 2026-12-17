@@ -6,6 +6,7 @@ smoketest step and the run phase can reuse the same logic.
 
 import json
 import random
+import shlex
 import string
 import time
 
@@ -19,15 +20,6 @@ def _rand_suffix(length: int = 8) -> str:
 
 EPHEMERAL_POD_LABEL = "llm-d-benchmark/ephemeral=true"
 """Label applied to all ephemeral curl/smoketest pods for cleanup."""
-
-CURL_IMAGE = "quay.io/fedora/fedora:45"
-"""Image for every ephemeral curl pod.
-
-Pinned on purpose: the API server only defaults the pull policy to
-IfNotPresent when the tag is not ``:latest``. No tag or ``:latest``
-asks the registry for every pod, and that lookup fails often enough
-to kill runs.
-"""
 
 # kubectl run --attach gave up before the pod started. --quiet hides
 # the pull events, so this timeout is the only failure marker that
@@ -105,6 +97,20 @@ def _sa_name(
     return service_account or (
         plan_config.get("serviceAccount", {}).get("name") if plan_config else None
     )
+
+
+def _curl_image_args(plan_config: dict | None) -> list[str]:
+    """Build kubectl run flags, including defaults for older plans."""
+    config = (plan_config or {}).get("images", {}).get("curl", {})
+    repository = config.get("repository") or "quay.io/fedora/fedora"
+    tag = config.get("tag") or "45"
+    digest = config.get("digest")
+    image = f"{repository}@{digest}" if digest else f"{repository}:{tag}"
+    policy = config.get("pullPolicy") or "IfNotPresent"
+    return [
+        f"--image={shlex.quote(image)}",
+        f"--image-pull-policy={shlex.quote(policy)}",
+    ]
 
 
 def _build_overrides(
@@ -848,7 +854,7 @@ def test_model_serving(
     ensure_service_account(cmd, namespace, plan_config, service_account, with_rbac=True)
 
     override_args = _build_overrides(plan_config, service_account=service_account)
-    curl_image = CURL_IMAGE
+    image_args = _curl_image_args(plan_config)
     last_error: str | None = None
 
     for attempt in range(1, max_retries + 1):
@@ -874,7 +880,7 @@ def test_model_serving(
                     "--restart=Never",
                     "--namespace",
                     namespace,
-                    f"--image={curl_image}",
+                    *image_args,
                 ]
                 + _ephemeral_label_args()
                 + override_args
@@ -1084,7 +1090,7 @@ def reset_caches_pods(
     override_args = _build_overrides(plan_config)
     # Fresh namespaces have no SA until the run phase creates it.
     ensure_service_account(cmd, namespace, plan_config)
-    curl_image = CURL_IMAGE
+    image_args = _curl_image_args(plan_config)
 
     def _run_curl_pod(ips: list[str], endpoints: tuple[str, ...]) -> CommandResult:
         # Batch every pod IP x endpoint into a single ephemeral curl pod.
@@ -1125,7 +1131,7 @@ def reset_caches_pods(
                     "--restart=Never",
                     "--namespace",
                     namespace,
-                    f"--image={curl_image}",
+                    *image_args,
                 ]
                 + _ephemeral_label_args()
                 + override_args

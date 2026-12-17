@@ -25,7 +25,7 @@ from llmdbenchmark.utilities.endpoint import (
     _ephemeral_label_args,
     _normalize_url_prefix,
     _rand_suffix,
-    CURL_IMAGE,
+    _curl_image_args,
     compute_gateway_path_prefix,
     ensure_service_account,
     find_custom_endpoint,
@@ -1928,13 +1928,13 @@ class BaseSmoketest:
         protocol = "https" if str(port) == "443" else "http"
         prefix = _normalize_url_prefix(url_path_prefix)
         url = f"{protocol}://{host}:{port}{prefix}/health"
-        curl_image = CURL_IMAGE
+        image_args = _curl_image_args(plan_config)
         # Fresh namespaces have no SA until the run phase creates it.
         ensure_service_account(cmd, namespace, plan_config)
         override_args = _build_overrides(plan_config)
 
         context.logger.log_info(
-            f"Health check: verifying vLLM is listening at {host}:{port}/health... Using curl image: {curl_image}"
+            f"Health check: verifying vLLM is listening at {host}:{port}/health... Using {' '.join(image_args)}"
         )
         start = time.time()
         attempt = 0
@@ -1961,7 +1961,7 @@ class BaseSmoketest:
                     "--restart=Never",
                     "--namespace",
                     namespace,
-                    f"--image={curl_image}",
+                    *image_args,
                 ]
                 + _ephemeral_label_args()
                 + override_args
@@ -2564,7 +2564,7 @@ class BaseSmoketest:
         # Fresh namespaces have no SA until the run phase creates it.
         ensure_service_account(cmd, namespace, plan_config)
         override_args = _build_overrides(plan_config)
-        curl_image = CURL_IMAGE
+        image_args = _curl_image_args(plan_config)
         payload_json = json.dumps(payload)
         payload_b64 = base64.b64encode(payload_json.encode()).decode()
 
@@ -2598,7 +2598,7 @@ class BaseSmoketest:
                     "--restart=Never",
                     "--namespace",
                     namespace,
-                    f"--image={curl_image}",
+                    *image_args,
                 ]
                 + _ephemeral_label_args()
                 + override_args
