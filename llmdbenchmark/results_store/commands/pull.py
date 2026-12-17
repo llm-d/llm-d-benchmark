@@ -38,8 +38,8 @@ def execute(args, logger):
             sys.exit(1)
 
         # Parse URI to get base prefix
-        if uri.startswith("gs://"):
-            parts = uri[5:].split("/", 1)
+        if uri.startswith(("gs://", "s3://")):
+            parts = uri.split("://", 1)[1].split("/", 1)
             base_prefix = parts[1] if len(parts) > 1 else ""
         else:
             base_prefix = ""
@@ -102,9 +102,10 @@ def execute(args, logger):
             # Construct target prefix from blob_name (remove report_v0.2.yaml)
             target_prefix = blob_name.rsplit("/", 1)[0]
 
-            if uri.startswith("gs://"):
-                bucket_name = uri[5:].split("/", 1)[0]
-                full_uri = f"gs://{bucket_name}/{target_prefix}"
+            if uri.startswith(("gs://", "s3://")):
+                scheme, rest = uri.split("://", 1)
+                bucket_name = rest.split("/", 1)[0]
+                full_uri = f"{scheme}://{bucket_name}/{target_prefix}"
             else:
                 full_uri = f"{uri.rstrip('/')}/{target_prefix}"
 

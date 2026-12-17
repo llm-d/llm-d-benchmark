@@ -37,7 +37,10 @@ def add_subcommands(
 
     remote_add = remote_subparsers.add_parser("add", help="Add a remote.")
     remote_add.add_argument("name", help="Name of the remote (e.g. private)")
-    remote_add.add_argument("uri", help="GCS URI (e.g. gs://my-bucket/prefix)")
+    remote_add.add_argument(
+        "uri",
+        help="Bucket URI (e.g. gs://my-bucket/prefix or s3://my-bucket/prefix)",
+    )
 
     remote_rm = remote_subparsers.add_parser("rm", help="Remove a remote.")
     remote_rm.add_argument("name", help="Name of the remote to remove")
