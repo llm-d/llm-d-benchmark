@@ -41,7 +41,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -72,6 +72,8 @@ class Stage:
     # Min TTFT of the stage: the least-queued request, so the closest sample of
     # the stack's no-load latency floor. The idle-TTFT pre-check reads it.
     ttft_min: float | None = None
+    # Mean request latency (seconds): how long requests take next to the stage.
+    latency_mean: float | None = None
 
 
 def _ts(value: str) -> float:
@@ -118,6 +120,7 @@ def stage_windows(results_dir: Path, exp_ids: str | list[str]) -> list[Stage]:
             tpot = (latency.get("time_per_output_token") or {}).get("p90")
             ttft = (latency.get("time_to_first_token") or {}).get("p90")
             ttft_min = (latency.get("time_to_first_token") or {}).get("min")
+            latency_mean = (latency.get("request_latency") or {}).get("mean")
             failures = (aggregate.get("requests") or {}).get("failures")
             offered = _offered_rate(data, int(match.group(1)))
             rate, tokens_in, tokens_out = (
@@ -138,6 +141,7 @@ def stage_windows(results_dir: Path, exp_ids: str | list[str]) -> list[Stage]:
                     offered,
                     failures,
                     ttft_min=ttft_min,
+                    latency_mean=latency_mean,
                 ),
             )
         metadata = result_dir / "run_metadata.yaml"
@@ -546,8 +550,19 @@ def peak_decode_throughput(
     return round(best.output_token_rate / decode_replicas, 1), best
 
 
+def _meets_slo(stage: Stage, ttft_target: float) -> bool:
+    return (
+        stage.ttft_p90 is not None
+        and stage.ttft_p90 <= ttft_target
+        and not stage.failures
+    )
+
+
 def serving_capacity(
-    stages: list[Stage], replicas: int, ttft_target: float
+    stages: list[Stage],
+    replicas: int,
+    ttft_target: float,
+    hold: Stage | None = None,
 ) -> tuple[float, Stage] | None:
     """R: requests/s per replica at the top of the SLO-bounded part of the ladder.
 
@@ -560,20 +575,27 @@ def serving_capacity(
     that passed with every lower rate passing too: a stage that passes above a
     failing one is measurement noise (a short stage of long requests can pass
     or miss on timing luck), not capacity.
+
+    hold is the confirmation run at that rate (CONFIRM_SECONDS, after the pool
+    drained). Near the knee a rate builds its queue slowly, so a stage short
+    next to the request latency can end before its backlog shows. A hold that
+    meets the SLO keeps R; a missed hold steps R down one rung of the ladder,
+    and leaves no R when the chosen rate was the lowest rung.
     """
     ladder = sorted(
         (s for s in stages if s.name != "whole run" and s.offered_rate),
         key=lambda s: s.offered_rate,
     )
-    best = None
+    passed: list[Stage] = []
     for s in ladder:
-        if not (
-            s.ttft_p90 is not None and s.ttft_p90 <= ttft_target and not s.failures
-        ):
+        if not _meets_slo(s, ttft_target):
             break
-        best = s
-    if best is None or replicas < 1:
+        passed.append(s)
+    if passed and hold is not None and not _meets_slo(hold, ttft_target):
+        passed.pop()
+    if not passed or replicas < 1:
         return None
+    best = passed[-1]
     return round(best.offered_rate / replicas, 3), best
 
 
@@ -646,7 +668,7 @@ if __name__ == "__main__":
     # make calibrate-peak-decode: python -m llmdbenchmark.run.autoscaling_sizing
     #   peak-decode <results_dir> <decode_replicas> <tpot_target_seconds>
     # make calibrate-serving-capacity: python -m llmdbenchmark.run.autoscaling_sizing
-    #   serving-capacity <results_dir> <replicas> <ttft_target_seconds>
+    #   serving-capacity <results_dir> <replicas> <ttft_target_seconds> [<hold_results_dir>]
     # idle-TTFT pre-check (run before the ladder): python -m ...autoscaling_sizing
     #   idle-floor <probe_results_dir> <ttft_target_seconds>
     import sys
@@ -671,30 +693,58 @@ if __name__ == "__main__":
                 "prefill floor) and re-run"
             )
         sys.exit(0)
-    _, command, results, replicas, target = sys.argv
+    _, command, results, replicas, target, *hold_results = sys.argv
+    assert command == "serving-capacity" or not hold_results, sys.argv
     stages = stage_windows(Path(results), "")
     ladder = stages[:-1] if stages and stages[-1].name == "whole run" else stages
     if command == "serving-capacity":
+        hold = None
+        if hold_results:
+            held = [
+                s
+                for s in stage_windows(Path(hold_results[0]), "")
+                if s.name != "whole run"
+            ]
+            if not held:
+                sys.exit(
+                    "the confirmation hold produced no report, so R is unconfirmed"
+                )
+            hold = replace(held[0], name="hold")
         print(
-            f"   {'stage':<9} {'offered req/s':>13} {'failed':>6} {'p90 TTFT':>9}  within {target}s?"
+            f"   {'stage':<9} {'offered req/s':>13} {'failed':>6} {'p90 TTFT':>9} "
+            f"{'mean latency':>12}  within {target}s?"
         )
-        for s in ladder:
+        for s in ladder + ([hold] if hold else []):
             ttft = f"{s.ttft_p90:.2f}s" if s.ttft_p90 is not None else "n/a"
-            ok = (
-                s.ttft_p90 is not None
-                and s.ttft_p90 <= float(target)
-                and not s.failures
-            )
+            latency = f"{s.latency_mean:.1f}s" if s.latency_mean is not None else "n/a"
+            ok = _meets_slo(s, float(target))
             print(
                 f"   {s.name:<9} {s.offered_rate if s.offered_rate is not None else 'n/a':>13} "
-                f"{s.failures if s.failures is not None else 'n/a':>6} {ttft:>9}  {'yes' if ok else 'no'}"
+                f"{s.failures if s.failures is not None else 'n/a':>6} {ttft:>9} "
+                f"{latency:>12}  {'yes' if ok else 'no'}"
             )
-        found = serving_capacity(stages, int(replicas), float(target))
+        unconfirmed = serving_capacity(stages, int(replicas), float(target))
+        found = serving_capacity(stages, int(replicas), float(target), hold)
+        if found is None and unconfirmed is not None:
+            sys.exit(
+                f"the hold at {unconfirmed[1].offered_rate:g} req/s missed the SLO and "
+                "no lower rate passed the ladder; lower RATES"
+            )
         if found is None:
             sys.exit(
                 f"no stage met p90 TTFT <= {target}s with zero failures; lower RATES"
             )
         print(f"SERVING_CAPACITY={found[0]:g} ({found[1].name}, {replicas} replica(s))")
+        if hold is None:
+            # The rate a confirmation hold (CONFIRM_SECONDS) runs at.
+            print(f"LADDER_RATE={found[1].offered_rate:g}")
+        elif found[1] is unconfirmed[1]:
+            print(f"   the hold met the SLO, so R stays at the ladder's {found[0]:g}")
+        else:
+            print(
+                f"   the hold missed the SLO, so R steps down one rung from the "
+                f"ladder's {unconfirmed[0]:g} ({unconfirmed[1].name})"
+            )
         offered = [s for s in ladder if s.offered_rate]
         if found[1] is max(offered, key=lambda s: s.offered_rate):
             print("! the highest offered rate still met the SLO, so R may be higher --")

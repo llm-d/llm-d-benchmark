@@ -61,6 +61,12 @@ What the target does:
    token shape is the guide's.
 5. **Picks R.** From the per-stage v0.2 benchmark reports, R is the highest offered rate whose stage
    had p90 TTFT ≤ `TTFT_TARGET` and zero failed requests, divided by `REPLICAS`.
+6. **Optionally confirms R with one hold.** Near the knee a rate builds its queue slowly. When
+   requests are long next to `R_STAGE_SECONDS`, a stage can end before its backlog shows and pass a
+   rate the pool cannot hold, so R reads high. With `CONFIRM_SECONDS` set, the target waits for the
+   pool to drain again, offers the chosen rate for `CONFIRM_SECONDS`, keeps R if that hold meets the
+   SLO, and otherwise steps R down one rung of the ladder. It prints both values. The per-stage
+   table's mean request latency shows when this matters: hold several request lengths.
 
 If the highest rate still met the SLO, the target warns that R may be higher. Raise `R_RATES` and
 re-run.
@@ -78,6 +84,22 @@ re-run.
 | `DRAIN_TIMEOUT_S` | `600` | Seconds to wait for in-flight requests to drain before the ladder. Raise it (or restart the model pods) when a previous overloaded run left a long vLLM queue. |
 | `PROBE_RATE` | `0.1` | req/s of the idle-TTFT pre-check stage (a handful of requests) |
 | `PROBE_SECONDS` | `30` | Length of the idle-TTFT pre-check stage |
+| `CONFIRM_SECONDS` | none | Length of the confirmation hold at the chosen rate (step 6), for example `600` for requests of about 80 s. Unset or `0` skips it. |
+
+### With `llmdbenchmark calibrate`
+
+`llmdbenchmark --spec <spec> calibrate serving-capacity -p <ns>` runs the same measurement from the
+CLI and narrows the ladder's answer. The ladder (`--rates`, default `0.25,0.5,1,1.5,2,3`) brackets the
+knee between the last rate that meets the SLO and the first that misses it; each of
+`--bisect-steps` (default 3) offers the middle of the bracket for one `--stage-seconds` stage after
+the pool drained, and keeps the half that holds the knee. `--hold-seconds` runs the confirmation hold
+at the chosen rate; a missed hold falls back to the next lower rate that passed. The pause of
+ScaledObjects, the Ready-replica check and the idle-TTFT pre-check work as in the target.
+
+It prints `SERVING_CAPACITY=<R>` and writes `calibration-report.yaml` to the workspace (`--ws`): R
+(`servingCapacity`), whether a hold confirmed it (`confirmed`), whether every ladder rate passed
+(`mayBeHigher`), and each measured stage with its phase, rate, p90 TTFT, failures and mean request
+latency.
 
 ## Use it
 

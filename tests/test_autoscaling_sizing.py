@@ -933,3 +933,124 @@ def test_idle_floor_cli_warns_and_proceeds_without_a_measurement(tmp_path):
         text=True,
     )
     assert r.returncode == 0 and "skipping the pre-check" in r.stdout
+
+
+# --- confirmation hold of R (CONFIRM_SECONDS) ----------------------------------
+
+# Passes through 1.5 req/s and breaks the SLO at 2.0, so the ladder reads R = 1.5.
+_KNEE_AT_1_5 = ((0.5, 0.3, 0), (1.0, 0.4, 0), (1.5, 1.2, 0), (2.0, 9.4, 0))
+
+
+def _hold(ttft: float, failures: int = 0, rate: float = 1.5) -> Stage:
+    """The confirmation run: one long stage at the ladder's chosen rate."""
+    return Stage("hold", T0, T0 + 600, rate, 1.0, 1.0, None, ttft, rate, failures)
+
+
+def test_a_hold_that_meets_the_slo_keeps_r():
+    r, stage = serving_capacity(_rate_ladder(*_KNEE_AT_1_5), 1, 2.0, _hold(1.9))
+    assert (r, stage.name) == (1.5, "stage 2")
+
+
+def test_a_missed_hold_steps_r_down_one_rung():
+    # Near the knee the backlog builds slowly: a 120 s stage of ~80 s requests
+    # can end before it shows, and the longer hold at the same rate misses.
+    r, stage = serving_capacity(_rate_ladder(*_KNEE_AT_1_5), 1, 2.0, _hold(6.0))
+    assert (r, stage.name) == (1.0, "stage 1")
+
+
+def test_a_hold_with_failed_requests_misses():
+    r, _ = serving_capacity(_rate_ladder(*_KNEE_AT_1_5), 2, 2.0, _hold(0.5, 3))
+    assert r == 0.5
+
+
+def test_a_missed_hold_on_the_lowest_rung_leaves_no_r():
+    ladder = _rate_ladder((0.5, 0.3, 0), (1.0, 9.0, 0))
+    assert serving_capacity(ladder, 1, 2.0, _hold(6.0, rate=0.5)) is None
+
+
+def _run_results(tmp_path: Path, name: str, points) -> Path:
+    """v0.2 reports of one run: (offered req/s, p90 TTFT, failures) per stage."""
+    results = tmp_path / name
+    run = results / "exp_1"
+    run.mkdir(parents=True)
+    load = {"stages": [{"rate": rate, "duration": 120} for rate, _, _ in points]}
+    for i, (rate, ttft, failures) in enumerate(points):
+        aggregate = {
+            "throughput": {"request_rate": {"mean": rate}},
+            "latency": {
+                "time_to_first_token": {"p90": ttft},
+                "request_latency": {"mean": 80.0},
+            },
+            "requests": {"failures": failures},
+        }
+        (run / f"benchmark_report_v0.2,_stage_{i}_x.yaml").write_text(
+            yaml.safe_dump(
+                {
+                    "run": {
+                        "time": {
+                            "start": f"2026-12-01T00:{2 * i:02d}:00Z",
+                            "end": f"2026-12-01T00:{2 * i + 2:02d}:00Z",
+                        }
+                    },
+                    "scenario": {"load": {"native": {"config": {"load": load}}}},
+                    "results": {"request_performance": {"aggregate": aggregate}},
+                }
+            )
+        )
+    return results
+
+
+def _serving_capacity_cli(*args) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "llmdbenchmark.run.autoscaling_sizing",
+            "serving-capacity",
+            *map(str, args),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_stage_windows_read_the_mean_request_latency(tmp_path):
+    stages = stage_windows(_run_results(tmp_path, "run", _KNEE_AT_1_5), "")
+    assert [s.latency_mean for s in stages] == [80.0] * 4
+
+
+def test_cli_without_a_hold_reports_the_ladder_r_and_the_rate_to_hold(tmp_path):
+    r = _serving_capacity_cli(_run_results(tmp_path, "ladder", _KNEE_AT_1_5), 1, 2)
+    assert r.returncode == 0, r.stderr
+    assert "SERVING_CAPACITY=1.5 (stage 2, 1 replica(s))" in r.stdout
+    assert "LADDER_RATE=1.5" in r.stdout
+    assert "80.0s" in r.stdout
+
+
+def test_cli_keeps_r_when_the_hold_meets_the_slo(tmp_path):
+    ladder = _run_results(tmp_path, "ladder", _KNEE_AT_1_5)
+    hold = _run_results(tmp_path, "hold", [(1.5, 1.9, 0)])
+    r = _serving_capacity_cli(ladder, 1, 2, hold)
+    assert r.returncode == 0, r.stderr
+    assert "SERVING_CAPACITY=1.5 (stage 2, 1 replica(s))" in r.stdout
+    assert "the hold met the SLO" in r.stdout
+    assert "LADDER_RATE" not in r.stdout
+
+
+def test_cli_steps_down_one_rung_when_the_hold_misses(tmp_path):
+    ladder = _run_results(tmp_path, "ladder", _KNEE_AT_1_5)
+    hold = _run_results(tmp_path, "hold", [(1.5, 6.0, 0)])
+    r = _serving_capacity_cli(ladder, 1, 2, hold)
+    assert r.returncode == 0, r.stderr
+    assert "SERVING_CAPACITY=1 (stage 1, 1 replica(s))" in r.stdout
+    assert "one rung from the ladder's 1.5 (stage 2)" in r.stdout
+
+
+def test_cli_refuses_a_hold_that_produced_no_report(tmp_path):
+    ladder = _run_results(tmp_path, "ladder", _KNEE_AT_1_5)
+    hold = tmp_path / "hold"
+    (hold / "exp_1").mkdir(parents=True)
+    r = _serving_capacity_cli(ladder, 1, 2, hold)
+    assert r.returncode != 0
+    assert "R is unconfirmed" in r.stderr
