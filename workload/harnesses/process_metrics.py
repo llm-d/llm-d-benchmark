@@ -36,7 +36,39 @@ def _load_time_series_metrics():
     return [name for name in value if isinstance(name, str) and name]
 
 
+def _load_engine_type():
+    """The serving engine collect_metrics.sh read from the scraped pods'
+    llm-d.ai/engine-type label; vllm when it recorded none."""
+    try:
+        with open(os.path.join(raw_dir, "engine_type"), encoding="utf-8") as f:
+            return f.read().strip().lower() or "vllm"
+    except OSError:
+        return "vllm"
+
+
+ENGINE_TYPE = _load_engine_type()
+
+# The engine's own names for vLLM serving metrics, by llm-d.ai/engine-type. A
+# vllm: name in the configured or legacy metric lists is read under the
+# engine's name; an engine without a table keeps the vllm: names.
+ENGINE_METRIC_NAMES = {
+    "sglang": {
+        "vllm:num_requests_running": "sglang:num_running_reqs",
+        "vllm:num_requests_waiting": "sglang:num_queue_reqs",
+        "vllm:kv_cache_usage_perc": "sglang:token_usage",
+    },
+}
+
+
+def _engine_names(names):
+    """The metric names under the engine's own names, in order."""
+    table = ENGINE_METRIC_NAMES.get(ENGINE_TYPE, {})
+    return list(dict.fromkeys(table.get(name, name) for name in names))
+
+
 TIME_SERIES_METRICS = _load_time_series_metrics()
+if TIME_SERIES_METRICS is not None:
+    TIME_SERIES_METRICS = _engine_names(TIME_SERIES_METRICS)
 TIME_SERIES_METRIC_SET = (
     set(TIME_SERIES_METRICS) if TIME_SERIES_METRICS is not None else None
 )
@@ -71,7 +103,7 @@ LEGACY_AGGREGATE_METRICS = {
 AGGREGATE_METRICS = (
     TIME_SERIES_METRIC_SET
     if TIME_SERIES_METRIC_SET is not None
-    else LEGACY_AGGREGATE_METRICS
+    else set(_engine_names(LEGACY_AGGREGATE_METRICS))
 )
 
 # Metrics exported as several series per pod (per endpoint, stage, finish
@@ -140,6 +172,9 @@ METRIC_UNITS = {
     "vllm:num_requests_running": "count",
     "vllm:num_requests_waiting": "count",
     "vllm:num_requests_swapped": "count",
+    "sglang:num_running_reqs": "count",
+    "sglang:num_queue_reqs": "count",
+    "sglang:token_usage": "%",
     # Computed ratio metrics
     "vllm:prefix_cache_hit_rate": "%",
     "vllm:external_prefix_cache_hit_rate": "%",

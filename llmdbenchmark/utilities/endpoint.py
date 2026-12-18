@@ -629,6 +629,38 @@ def find_kustomize_endpoint(
     return svc_name, svc_name, str(ports[0].get("port", "80"))
 
 
+def detect_engine_type(cmd: CommandExecutor, namespace: str) -> str | None:
+    """Return the ``llm-d.ai/engine-type`` label of the running model servers.
+
+    Model-server overlays label their pods with the engine they run (the
+    SGLang overlays set ``sglang``). None when no running pod carries it.
+    """
+    result = cmd.kube(
+        "get",
+        "pods",
+        "--namespace",
+        namespace,
+        "-l",
+        "llm-d.ai/engine-type",
+        "--field-selector=status.phase=Running",
+        "-o",
+        "json",
+        check=False,
+    )
+    if not result.success:
+        return None
+    try:
+        pods = json.loads(result.stdout).get("items", [])
+    except json.JSONDecodeError, TypeError, AttributeError:
+        return None
+    for pod in pods:
+        labels = (pod.get("metadata") or {}).get("labels") or {}
+        engine = str(labels.get("llm-d.ai/engine-type", "")).strip().lower()
+        if engine:
+            return engine
+    return None
+
+
 def find_custom_endpoint(
     cmd: CommandExecutor,
     namespace: str,

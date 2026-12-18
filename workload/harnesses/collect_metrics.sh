@@ -103,6 +103,18 @@ get_pod_info() {
     echo "$pod_info"
 }
 
+# The serving engine of a scraped pod, from its llm-d.ai/engine-type label
+# (vllm, sglang, trtllm); vllm when the pod carries none.
+get_engine_type() {
+    local namespace="$1"
+    local pod="$2"
+    local kubectl_cmd="${KUBECTL_CMD:-kubectl}"
+    local engine
+    engine=$($kubectl_cmd get pod -n "$namespace" "$pod" \
+        -o jsonpath='{.metadata.labels.llm-d\.ai/engine-type}' 2>/dev/null || true)
+    echo "${engine:-vllm}"
+}
+
 # Get EPP (inference scheduler) pod names and IPs.
 # Output: lines of "pod_name pod_ip" pairs.
 get_epp_pod_info() {
@@ -599,6 +611,13 @@ collect_metrics_snapshot() {
     else
         echo "Found vLLM pods:"
         echo "$pod_info"
+
+        # Read once, from the first pod: process_metrics.py picks the
+        # engine's metric names from it.
+        if [[ ! -s "$METRICS_DIR/raw/engine_type" ]]; then
+            get_engine_type "$namespace" "$(awk 'NF {print $1; exit}' <<< "$pod_info")" \
+                > "$METRICS_DIR/raw/engine_type"
+        fi
 
         echo "$pod_info" | while read -r pod_name pod_ip; do
             [[ -z "$pod_ip" || -z "$pod_name" ]] && continue
