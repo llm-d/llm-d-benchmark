@@ -14,3 +14,4 @@ class Command(Enum):
     TEARDOWN = "teardown"
     EXPERIMENT = "experiment"
     RESULTS = "results"
+    CALIBRATE = "calibrate"

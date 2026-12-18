@@ -86,6 +86,21 @@ re-run.
 | `PROBE_SECONDS` | `30` | Length of the idle-TTFT pre-check stage |
 | `CONFIRM_SECONDS` | none | Length of the confirmation hold at the chosen rate (step 6), for example `600` for requests of about 80 s. Unset or `0` skips it. |
 
+### With `llmdbenchmark calibrate`
+
+`llmdbenchmark --spec <spec> calibrate serving-capacity -p <ns>` runs the same measurement from the
+CLI and narrows the ladder's answer. The ladder (`--rates`, default `0.25,0.5,1,1.5,2,3`) brackets the
+knee between the last rate that meets the SLO and the first that misses it; each of
+`--bisect-steps` (default 3) offers the middle of the bracket for one `--stage-seconds` stage after
+the pool drained, and keeps the half that holds the knee. `--hold-seconds` runs the confirmation hold
+at the chosen rate; a missed hold falls back to the next lower rate that passed. The pause of
+ScaledObjects, the Ready-replica check and the idle-TTFT pre-check work as in the target.
+
+It prints `SERVING_CAPACITY=<R>` and writes `calibration-report.yaml` to the workspace (`--ws`): R
+(`servingCapacity`), whether a hold confirmed it (`confirmed`), whether every ladder rate passed
+(`mayBeHigher`), and each measured stage with its phase, rate, p90 TTFT, failures and mean request
+latency.
+
 ## Use it
 
 Set the measured value with `--set eppKedaSaturation.scaledObject.servingCapacity=<R>`, or in the
