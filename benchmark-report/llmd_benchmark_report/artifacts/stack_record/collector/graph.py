@@ -315,6 +315,11 @@ def _forward_refs(obj: dict[str, Any]) -> list[tuple[str, str | None, str]]:
             for item in node:
                 _walk(item)
 
+    if obj.get("kind") == "PersistentVolumeClaim":
+        vol_name = (obj.get("spec") or {}).get("volumeName")
+        if isinstance(vol_name, str) and vol_name:
+            refs.append(("PersistentVolume", None, vol_name))
+
     _walk(obj.get("spec"))
     # Pod.status.resourceClaimStatuses names the ResourceClaim generated from a template.
     _walk((obj.get("status") or {}).get("resourceClaimStatuses"))

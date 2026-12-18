@@ -18,7 +18,7 @@
   "anonymized": true,
   "scrub_policy": {
     "version": "0.3",
-    "digest": "sha256:f41029a2661006b89a8f10359141dc8d3b3c407c408e46251c191d5fc158dde0",
+    "digest": "sha256:fe4f8af8470450c64bdc47500df4eb13948a0bffa61f47291b7cb51910a09363",
     "profile": "public"
   },
   "docker": {
