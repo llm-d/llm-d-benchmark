@@ -18,19 +18,28 @@ dependencies = [
     "numpy",
 ]
 
+[project.optional-dependencies]
+parquet = ["pyarrow>=14.0"]
+
 [project.urls]
 Homepage = "https://llm-d.ai"
 Repository = "https://github.com/llm-d/llm-d-benchmark"
 
 [project.scripts]
 benchmark-report = "llmd_benchmark_report.cli:main"
+stack-record = "llmd_benchmark_report.artifacts.stack_record.collector.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["llmd_benchmark_report", "llmd_benchmark_report.*", "benchmark_report"]
 
 [tool.setuptools.package-data]
-llmd_benchmark_report = ["*.yaml", "*.json"]
+llmd_benchmark_report = [
+    "*.yaml",
+    "*.json",
+    "artifacts/**/*.yaml",
+    "artifacts/**/*.json",
+]
 
 [tool.black]
 line-length = 88
