@@ -218,7 +218,7 @@ def _select_objects(
     """
     workload = _index(snap.objects)
     everything: dict[str, dict[str, Any]] = dict(workload)
-    for extra in (snap.nodes, snap.cluster_infra, snap.events):
+    for extra in (snap.nodes, snap.persistent_volumes, snap.cluster_infra, snap.events):
         for key, obj in _index(extra).items():
             everything.setdefault(key, obj)
 
@@ -253,6 +253,15 @@ def _select_objects(
         for key, node in _index(snap.nodes).items():
             if str(_meta(node).get("name")) in node_names:
                 selected.setdefault(key, node)
+
+        pv_names = {
+            str((obj.get("spec") or {}).get("volumeName"))
+            for obj in selected.values()
+            if obj.get("kind") == "PersistentVolumeClaim" and (obj.get("spec") or {}).get("volumeName")
+        }
+        for key, pv in _index(snap.persistent_volumes).items():
+            if str(_meta(pv).get("name")) in pv_names:
+                selected.setdefault(key, pv)
 
         for key, obj in _index(snap.cluster_infra).items():
             selected.setdefault(key, obj)
@@ -361,6 +370,8 @@ def build_k8s_stack_record(
                 if read_key not in succeeded:
                     selected[key] = obj
             elif obj.get("kind") == "Node" and snap.nodes is None:
+                selected[key] = obj
+            elif obj.get("kind") == "PersistentVolume" and snap.persistent_volumes is None:
                 selected[key] = obj
 
         observations.append(

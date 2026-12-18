@@ -332,6 +332,15 @@ allowed_storageclass_parameter_keys:
   - csi.storage.k8s.io/fstype
   - replication-type
 
+# PersistentVolume.spec.csi.volumeAttributes keys whose values are published. Every other
+# attribute keeps its key with a withheld marker (attributes routinely carry filesystem,
+# share, bucket, or provisioner instance names).
+allowed_pv_volume_attribute_keys:
+  - csi.storage.k8s.io/fstype
+  - fsType
+  - readOnly
+  - mountOptions
+
 # Label, annotation, and taint key prefixes that are public vocabulary. An entry under one of
 # these prefixes that is not allowlisted keeps its key readable with an alias in place of its
 # value. Outside them the key is aliased too. One rule decides key readability in every field

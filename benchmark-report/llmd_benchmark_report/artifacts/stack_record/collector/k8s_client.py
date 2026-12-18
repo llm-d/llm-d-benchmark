@@ -183,6 +183,8 @@ class RawClusterSnapshot:
     server_version: dict[str, Any] | None = None
     # Cluster Nodes. None means the Node list could not be read.
     nodes: list[dict[str, Any]] | None = None
+    # PersistentVolumes fetched by name for bound PVCs in `objects`. None means unread.
+    persistent_volumes: list[dict[str, Any]] | None = None
     # Objects listed in the requested namespaces, plus cluster-scoped custom resources.
     objects: list[dict[str, Any]] = field(default_factory=list)
     # Cluster-scoped class objects and controller workloads from system namespaces.
@@ -212,6 +214,18 @@ class K8sReader(Protocol):
 
 _SERVER_ERROR_RE = re.compile(r"Error from server \((?P<reason>[A-Za-z]+)\)")
 _CLUSTER_CLASS_KINDS = frozenset({"GatewayClass", "StorageClass", "RuntimeClass", "DeviceClass"})
+
+
+def _referenced_pv_names(objects: Iterable[dict[str, Any]]) -> list[str]:
+    """Sorted unique PersistentVolume names bound by PersistentVolumeClaims in `objects`."""
+    names: set[str] = set()
+    for obj in objects:
+        if obj.get("kind") != "PersistentVolumeClaim":
+            continue
+        vol_name = (obj.get("spec") or {}).get("volumeName")
+        if isinstance(vol_name, str) and vol_name.strip():
+            names.add(vol_name.strip())
+    return sorted(names)
 
 
 class KubectlReader:
@@ -333,6 +347,33 @@ class KubectlReader:
             "list", res_name, group=group, namespace=namespace, status=self._status_from_kubectl(rc, err)
         )
 
+    def _get(
+        self,
+        resource: str,
+        name: str,
+        *,
+        namespace: str | None = None,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        """Get one object by name. Returns (object or None, read entry)."""
+        args = ["get", resource, name, "-o", "json"]
+        if namespace:
+            args.extend(["-n", namespace])
+        rc, out, err = self._run_safe(args)
+        res_name, _, group = resource.partition(".")
+        if rc == 0:
+            try:
+                data = json.loads(out or "{}")
+            except ValueError:
+                return None, resource_read("get", res_name, group=group, namespace=namespace, name=name, status=None)
+            if isinstance(data, dict):
+                return data, resource_read(
+                    "get", res_name, group=group, namespace=namespace, name=name, status=status_success()
+                )
+            return None, resource_read("get", res_name, group=group, namespace=namespace, name=name, status=None)
+        return None, resource_read(
+            "get", res_name, group=group, namespace=namespace, name=name, status=self._status_from_kubectl(rc, err)
+        )
+
     def snapshot(
         self,
         *,
@@ -427,6 +468,18 @@ class KubectlReader:
                         snap.cluster_infra.append(it)
                     else:
                         snap.objects.append(it)
+
+            # Fetch only PersistentVolumes bound by listed PVCs so other tenants' PVs are never read.
+            pv_names = _referenced_pv_names(snap.objects)
+            if pv_names and _served("persistentvolumes"):
+                pv_futures = [pool.submit(self._get, "persistentvolumes", name) for name in pv_names]
+                fetched_pvs: list[dict[str, Any]] = []
+                for pfut in pv_futures:
+                    pv_obj, pv_read = pfut.result()
+                    fetched_pvs.extend(_record([pv_obj] if pv_obj is not None else None, pv_read))
+                snap.persistent_volumes = fetched_pvs
+            elif not pv_names:
+                snap.persistent_volumes = []
 
             for fut in sys_futures:
                 items, read = fut.result()
@@ -952,6 +1005,38 @@ class ApiServerReader:
             params["continue"] = str(token)
         return items, resource_read("list", rtype.resource, group=rtype.group, namespace=namespace, status=status_success())
 
+    def _get(
+        self,
+        transport: ApiTransport,
+        rtype: ApiResourceType,
+        name: str,
+        *,
+        namespace: str | None = None,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        """Get one object by name. Returns (object or None, read entry)."""
+        path = f"{rtype.path(namespace)}/{urllib.parse.quote(name, safe='')}"
+        status, body = transport.get(path)
+        if status != 200:
+            return None, resource_read(
+                "get",
+                rtype.resource,
+                group=rtype.group,
+                namespace=namespace,
+                name=name,
+                status=_status_from_response(status, body),
+            )
+        try:
+            doc = json.loads(body)
+        except ValueError:
+            return None, resource_read("get", rtype.resource, group=rtype.group, namespace=namespace, name=name, status=None)
+        if not isinstance(doc, dict):
+            return None, resource_read("get", rtype.resource, group=rtype.group, namespace=namespace, name=name, status=None)
+        doc.setdefault("apiVersion", rtype.api_version)
+        doc.setdefault("kind", rtype.kind)
+        return doc, resource_read(
+            "get", rtype.resource, group=rtype.group, namespace=namespace, name=name, status=status_success()
+        )
+
     def snapshot(
         self,
         *,
@@ -1074,6 +1159,19 @@ class ApiServerReader:
             for fut in ns_futures:
                 items, read = fut.result()
                 snap.objects.extend(_record(items, read))
+
+            # Fetch only PersistentVolumes bound by listed PVCs so other tenants' PVs are never read.
+            pv_names = _referenced_pv_names(snap.objects)
+            pv_type = table.get("persistentvolumes")
+            if pv_names and pv_type is not None:
+                pv_futures = [pool.submit(self._get, transport, pv_type, name) for name in pv_names]
+                fetched_pvs: list[dict[str, Any]] = []
+                for pfut in pv_futures:
+                    pv_obj, pv_read = pfut.result()
+                    fetched_pvs.extend(_record([pv_obj] if pv_obj is not None else None, pv_read))
+                snap.persistent_volumes = fetched_pvs
+            elif not pv_names:
+                snap.persistent_volumes = []
 
             for fut in sys_futures:
                 items, read = fut.result()
