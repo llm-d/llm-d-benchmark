@@ -146,7 +146,7 @@ scenario:
           pluginsConfigFile: "predicted-latency-plugins.yaml"
           pluginsCustomConfig:
             predicted-latency-plugins.yaml: |
-              apiVersion: llm-d.ai/v1alpha1
+              apiVersion: llm-d.ai/v1
               kind: EndpointPickerConfig
               plugins:
               - type: approx-prefix-cache-producer

@@ -776,13 +776,13 @@ router:
     pluginsConfigFile: "default-plugins.yaml"
     # Custom plugin content to embed in router-values.yaml.
     # Keys are filenames, values are the YAML content as literal strings.
-    # The chart expects apiVersion `llm-d.ai/v1alpha1` for the
+    # The chart expects apiVersion `llm-d.ai/v1` for the
     # EndpointPickerConfig (the legacy `inference.networking.x-k8s.io/v1alpha1`
     # is also accepted but deprecated).
     # Example:
     #   pluginsCustomConfig:
     #     my-plugins.yaml: |
-    #       apiVersion: llm-d.ai/v1alpha1
+    #       apiVersion: llm-d.ai/v1
     #       kind: EndpointPickerConfig
     #       ...
     pluginsCustomConfig: {}
