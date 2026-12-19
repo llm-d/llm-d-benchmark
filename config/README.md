@@ -1023,7 +1023,7 @@ scenario:
         workers: 1
 
     # Configure the router EPP with the context-length-aware plugin.
-    # `apiVersion: llm-d.ai/v1alpha1` is the canonical API group on the
+    # `apiVersion: llm-d.ai/v1` is the canonical API group on the
     # llm-d-router charts; the legacy
     # `inference.networking.x-k8s.io/v1alpha1` is still accepted but
     # deprecated.
@@ -1039,7 +1039,7 @@ scenario:
         pluginsConfigFile: "context-length-aware-config.yaml"
         pluginsCustomConfig:
           context-length-aware-config.yaml: |
-            apiVersion: llm-d.ai/v1alpha1
+            apiVersion: llm-d.ai/v1
             kind: EndpointPickerConfig
             plugins:
               - type: token-producer

@@ -61,7 +61,7 @@ class TestToYamlLiteralBlock:
         value = {
             "pluginsCustomConfig": {
                 "custom.yaml": (
-                    "apiVersion: llm-d.ai/v1alpha1\n"
+                    "apiVersion: llm-d.ai/v1\n"
                     "kind: EndpointPickerConfig\n"
                     "plugins:\n"
                     "- type: queue-scorer\n"
@@ -71,7 +71,7 @@ class TestToYamlLiteralBlock:
         out = toyaml(value)
         assert "custom.yaml: |" in out
         assert "\\n" not in out
-        assert "apiVersion: llm-d.ai/v1alpha1" in out
+        assert "apiVersion: llm-d.ai/v1" in out
         assert "kind: EndpointPickerConfig" in out
 
     def test_single_line_string_stays_unquoted(self, toyaml):
