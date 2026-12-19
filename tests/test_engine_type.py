@@ -84,6 +84,9 @@ def test_sglang_run_reads_sglang_names(tmp_path: Path, monkeypatch) -> None:
     report = add_metrics_to_benchmark_report({}, str(tmp_path / "metrics"))
     running = report["results"]["observability"]["sglang_num_running_reqs"]
     assert running["components"][0]["statistics"]["mean"] == 7
+    # sglang:token_usage is a 0-1 fraction, like vllm:kv_cache_usage_perc.
+    usage = report["results"]["observability"]["sglang_token_usage"]
+    assert usage["components"][0]["statistics"]["units"] == "fraction"
 
 
 def test_sglang_run_without_configured_list(tmp_path: Path, monkeypatch) -> None:
@@ -113,22 +116,28 @@ def _fake_kubectl(tmp_path: Path, labels: dict[str, str]) -> Path:
     return fake
 
 
-def _engine_of(tmp_path: Path, pod: str, labels: dict[str, str]) -> str:
+def _get_engine_type(
+    tmp_path: Path, pod: str, kubectl: Path
+) -> subprocess.CompletedProcess:
     functions = tmp_path / "collect_metrics_functions.sh"
     functions.write_text(
         COLLECT_METRICS.read_text().split("# Main command dispatcher")[0]
     )
-    result = subprocess.run(
+    return subprocess.run(
         ["bash", "-c", f"source {functions}; get_engine_type ns {pod}"],
         env={
             "PATH": "/usr/bin:/bin",
-            "KUBECTL_CMD": str(_fake_kubectl(tmp_path, labels)),
+            "KUBECTL_CMD": str(kubectl),
             "LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR": str(tmp_path),
         },
-        check=True,
         capture_output=True,
         text=True,
     )
+
+
+def _engine_of(tmp_path: Path, pod: str, labels: dict[str, str]) -> str:
+    result = _get_engine_type(tmp_path, pod, _fake_kubectl(tmp_path, labels))
+    assert result.returncode == 0, result.stderr
     return result.stdout.strip()
 
 
@@ -138,6 +147,17 @@ def test_get_engine_type_reads_the_pod_label(tmp_path: Path) -> None:
 
 def test_get_engine_type_defaults_to_vllm(tmp_path: Path) -> None:
     assert _engine_of(tmp_path, "decode-0", {}) == "vllm"
+
+
+def test_get_engine_type_fails_when_the_pod_cannot_be_read(tmp_path: Path) -> None:
+    # A pod deleted between discovery and the label read: no vllm guess, so
+    # collect_metrics_snapshot leaves the engine unrecorded and reads it again.
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    kubectl.chmod(0o755)
+    result = _get_engine_type(tmp_path, "decode-0", kubectl)
+    assert result.returncode != 0
+    assert result.stdout == ""
 
 
 class _Cmd:
@@ -163,6 +183,58 @@ def test_detect_engine_type() -> None:
     assert detect_engine_type(_Cmd(_pods()), "bench") is None
     assert detect_engine_type(_Cmd("", exit_code=1), "bench") is None
     assert detect_engine_type(_Cmd("not json"), "bench") is None
+
+
+class _SelectorCmd:
+    """Answers each label selector with its own running pods."""
+
+    def __init__(self, pods: dict[str, list[dict[str, str]]]) -> None:
+        self.pods = pods
+
+    def kube(self, *args: str, **_: Any) -> SimpleNamespace:
+        selector = args[args.index("-l") + 1]
+        return SimpleNamespace(success=True, stdout=_pods(*self.pods.get(selector, [])))
+
+
+SGLANG_OTHER_STACK = {"llm-d.ai/model": "other", "llm-d.ai/engine-type": "sglang"}
+
+
+def test_detect_engine_type_reads_only_the_stacks_pods() -> None:
+    from llmdbenchmark.utilities.endpoint import detect_engine_type
+
+    unlabelled = _SelectorCmd(
+        {
+            "llm-d.ai/model=qwen": [{"llm-d.ai/model": "qwen"}],
+            "llm-d.ai/engine-type": [SGLANG_OTHER_STACK],
+        }
+    )
+    assert detect_engine_type(unlabelled, "bench", "qwen") is None
+    sglang = _SelectorCmd(
+        {
+            "llm-d.ai/model=qwen": [
+                {"llm-d.ai/model": "qwen", "llm-d.ai/engine-type": "sglang"}
+            ],
+            "llm-d.ai/engine-type": [{"llm-d.ai/engine-type": "vllm"}],
+        }
+    )
+    assert detect_engine_type(sglang, "bench", "qwen") == "sglang"
+
+
+def test_detect_engine_type_falls_back_to_the_namespace() -> None:
+    # Guide overlays do not set the stack's llm-d.ai/model label.
+    from llmdbenchmark.utilities.endpoint import detect_engine_type
+
+    cmd = _SelectorCmd({"llm-d.ai/engine-type": [SGLANG_OTHER_STACK]})
+    assert detect_engine_type(cmd, "bench", "qwen") == "sglang"
+
+
+def test_detect_engine_type_ignores_a_namespace_of_mixed_engines() -> None:
+    from llmdbenchmark.utilities.endpoint import detect_engine_type
+
+    mixed = _Cmd(
+        _pods({"llm-d.ai/engine-type": "sglang"}, {"llm-d.ai/engine-type": "vllm"})
+    )
+    assert detect_engine_type(mixed, "bench") is None
 
 
 class _Logger:

@@ -629,36 +629,53 @@ def find_kustomize_endpoint(
     return svc_name, svc_name, str(ports[0].get("port", "80"))
 
 
-def detect_engine_type(cmd: CommandExecutor, namespace: str) -> str | None:
-    """Return the ``llm-d.ai/engine-type`` label of the running model servers.
-
-    Model-server overlays label their pods with the engine they run (the
-    SGLang overlays set ``sglang``). None when no running pod carries it.
-    """
+def _running_pod_labels(
+    cmd: CommandExecutor, namespace: str, selector: str
+) -> list[dict]:
+    """Labels of the running pods that match ``selector``; empty on failure."""
     result = cmd.kube(
         "get",
         "pods",
         "--namespace",
         namespace,
         "-l",
-        "llm-d.ai/engine-type",
+        selector,
         "--field-selector=status.phase=Running",
         "-o",
         "json",
         check=False,
     )
     if not result.success:
-        return None
+        return []
     try:
         pods = json.loads(result.stdout).get("items", [])
     except json.JSONDecodeError, TypeError, AttributeError:
-        return None
-    for pod in pods:
-        labels = (pod.get("metadata") or {}).get("labels") or {}
-        engine = str(labels.get("llm-d.ai/engine-type", "")).strip().lower()
-        if engine:
-            return engine
-    return None
+        return []
+    return [(pod.get("metadata") or {}).get("labels") or {} for pod in pods]
+
+
+def detect_engine_type(
+    cmd: CommandExecutor, namespace: str, model_id_label: str = ""
+) -> str | None:
+    """Return the ``llm-d.ai/engine-type`` label of the stack's running model servers.
+
+    Model-server overlays label their pods with the engine they run (the
+    SGLang overlays set ``sglang``). When running pods carry the stack's
+    ``llm-d.ai/model`` label, only they count, so another stack in the
+    namespace cannot change the answer; otherwise every engine-labelled pod
+    in the namespace counts. None when the counted pods name no engine or
+    more than one.
+    """
+    labels = []
+    if model_id_label:
+        labels = _running_pod_labels(cmd, namespace, f"llm-d.ai/model={model_id_label}")
+    if not labels:
+        labels = _running_pod_labels(cmd, namespace, "llm-d.ai/engine-type")
+    engines = {
+        str(pod.get("llm-d.ai/engine-type", "")).strip().lower() for pod in labels
+    }
+    engines.discard("")
+    return engines.pop() if len(engines) == 1 else None
 
 
 def find_custom_endpoint(

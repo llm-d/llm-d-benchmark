@@ -211,7 +211,9 @@ class DetectEndpointStep(Step):
             endpoint_url = f"{endpoint_url}{path_prefix}"
         context.deployed_endpoints[stack_name] = endpoint_url
         if not context.dry_run:
-            engine = detect_engine_type(cmd, namespace)
+            engine = detect_engine_type(
+                cmd, namespace, plan_config.get("model_id_label", "")
+            )
             if engine:
                 context.deployed_engines[stack_name] = engine
                 context.logger.log_info(

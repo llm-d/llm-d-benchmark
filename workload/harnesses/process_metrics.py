@@ -174,7 +174,7 @@ METRIC_UNITS = {
     "vllm:num_requests_swapped": "count",
     "sglang:num_running_reqs": "count",
     "sglang:num_queue_reqs": "count",
-    "sglang:token_usage": "%",
+    "sglang:token_usage": "fraction",
     # Computed ratio metrics
     "vllm:prefix_cache_hit_rate": "%",
     "vllm:external_prefix_cache_hit_rate": "%",
