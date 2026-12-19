@@ -12,6 +12,7 @@ from llmdbenchmark.utilities.endpoint import (
     find_direct_modelservice_endpoint,
     find_custom_endpoint,
     find_kustomize_endpoint,
+    detect_engine_type,
     discover_hf_token_secret,
     extract_hf_token_from_secret,
     compute_gateway_path_prefix,
@@ -209,6 +210,15 @@ class DetectEndpointStep(Step):
         if path_prefix:
             endpoint_url = f"{endpoint_url}{path_prefix}"
         context.deployed_endpoints[stack_name] = endpoint_url
+        if not context.dry_run:
+            engine = detect_engine_type(
+                cmd, namespace, plan_config.get("model_id_label", "")
+            )
+            if engine:
+                context.deployed_engines[stack_name] = engine
+                context.logger.log_info(
+                    f"Serving engine (llm-d.ai/engine-type): {engine}"
+                )
 
         context.logger.log_info(
             f"Detected endpoint: {endpoint_url} "

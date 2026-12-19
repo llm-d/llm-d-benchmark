@@ -95,6 +95,8 @@ class ExecutionContext:  # pylint: disable=too-many-instance-attributes
 
     # Deployed state (populated during standup, consumed by run)
     deployed_endpoints: dict[str, str] = field(default_factory=dict)
+    # stack -> llm-d.ai/engine-type of its serving pods (run step 03).
+    deployed_engines: dict[str, str] = field(default_factory=dict)
     # stack -> URL reachable from outside the cluster (standup step 09).
     external_endpoints: dict[str, str] = field(default_factory=dict)
     # Stacks whose OpenShift Route could not be created (standup step 09);

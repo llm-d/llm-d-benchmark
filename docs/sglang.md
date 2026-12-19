@@ -252,14 +252,16 @@ not have. Use a GPU cloud (GKE/CoreWeave/AWS) or on-prem GPU cluster instead.
 
 ## Known caveats
 
-- **Workload profiles carry `server: { type: vllm }`.** In the
-  `inference-perf` profiles this selects the *server-side* metric client. The
-  core client-side results — TTFT, TPOT, ITL, throughput, failure rate — come
-  from hitting the OpenAI-compatible endpoint and are engine-agnostic, so they
-  are valid for SGLang. Engine-*internal* metric scraping keyed to
-  `type: vllm`, however, expects vLLM's `vllm:` metric names and will not map to
-  SGLang's `sglang:` names. Treat client-side latency/throughput as the source
-  of truth for SGLang runs.
+- **Server-side metrics follow `llm-d.ai/engine-type`.** The `inference-perf`
+  profiles carry `server: { type: vllm }`, which selects the *server-side*
+  metric client. When the model-server pods are labelled
+  `llm-d.ai/engine-type: sglang`, the run renders `type: sglang` instead, and
+  the harness's metric collection reads `sglang:num_running_reqs`,
+  `sglang:num_queue_reqs` and `sglang:token_usage` in place of the matching
+  `vllm:` gauges. The other `vllm:` metrics (prefix-cache hit rates,
+  preemptions, NIXL transfers) have no SGLang mapping yet. The client-side
+  results — TTFT, TPOT, ITL, throughput, failure rate — come from the
+  OpenAI-compatible endpoint and are engine-agnostic.
 - **PD disaggregation differs at the transport layer.** vLLM uses NIXL
   (decode pulls the KV cache); SGLang routes peer discovery through a bootstrap
   server and has prefill push the KV cache. This is handled entirely by the
