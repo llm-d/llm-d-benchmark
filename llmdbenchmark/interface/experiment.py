@@ -3,7 +3,7 @@
 import argparse
 
 from llmdbenchmark.interface.commands import Command
-from llmdbenchmark.interface.env import env, env_bool, env_int
+from llmdbenchmark.interface.env import env, env_int
 
 
 def add_subcommands(
@@ -215,14 +215,6 @@ def add_subcommands(
         "Under 'results' and 'skip', --validate-failures reads the PVC "
         "directly (env: LLMDBENCH_DATA_COLLECT). Default: default.",
     )
-    exp_parser.add_argument(
-        "--fast-collect",
-        dest="fast_collect_deprecated",
-        action="store_true",
-        default=env_bool("LLMDBENCH_FAST_COLLECT"),
-        help=argparse.SUPPRESS,
-    )
-
     exp_parser.add_argument(
         "--stop-on-error",
         action="store_true",

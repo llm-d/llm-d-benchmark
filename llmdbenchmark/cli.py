@@ -115,15 +115,7 @@ _DATA_COLLECT_MODES = ("default", "fast", "results", "skip")
 
 
 def _resolve_data_collect(args: argparse.Namespace, logger) -> str:
-    # Once per process: under `experiment`, `_do_run` runs per setup treatment off
-    # one shared Namespace, so resolving there would re-warn each time.
     mode = getattr(args, "data_collect", None)
-    if mode is None and getattr(args, "fast_collect_deprecated", False):
-        logger.log_warning(
-            "--fast-collect / LLMDBENCH_FAST_COLLECT is deprecated; use "
-            "--data-collect fast (LLMDBENCH_DATA_COLLECT=fast)."
-        )
-        mode = "fast"
     if mode is None:
         mode = env("LLMDBENCH_DATA_COLLECT") or "default"
     if mode not in _DATA_COLLECT_MODES:
@@ -135,14 +127,6 @@ def _resolve_data_collect(args: argparse.Namespace, logger) -> str:
 
     args.data_collect = mode
     return mode
-
-
-def _warn_deprecated_analyze(args: argparse.Namespace, logger) -> None:
-    if getattr(args, "analyze_deprecated", False):
-        logger.log_warning(
-            "--analyze / LLMDBENCH_RUN_EXPERIMENT_ANALYZE_LOCALLY is ignored: "
-            "results are always analyzed now."
-        )
 
 
 def _validate_data_collect(args: argparse.Namespace, logger) -> None:
@@ -184,7 +168,6 @@ def dispatch_cli(args: argparse.Namespace, logger: logging.Logger) -> None:
     if args.command in (Command.RUN.value, Command.EXPERIMENT.value):
         _resolve_data_collect(args, logger)
         _validate_data_collect(args, logger)
-        _warn_deprecated_analyze(args, logger)
 
     # Before the render, so a refused update does not first render a plan.
     update_components = None
@@ -2308,7 +2291,6 @@ def _log_env_overrides(logger, args):
         "LLMDBENCH_SKIP": ("skip", "--skip"),
         "LLMDBENCH_DEBUG": ("debug", "--debug"),
         "LLMDBENCH_DATA_COLLECT": ("data_collect", "--data-collect"),
-        "LLMDBENCH_FAST_COLLECT": ("fast_collect_deprecated", "--fast-collect"),
         "LLMDBENCH_COMPRESS": ("compress", "--compress"),
         "LLMDBENCH_COMPRESS_LEVEL": ("compress_level", "--compress-level"),
         "LLMDBENCH_AFFINITY": ("affinity", "--affinity"),
@@ -2430,7 +2412,6 @@ def _all_flag_forms(flag: str) -> list[str]:
         "--skip": ["--skip", "-z"],
         "--debug": ["--debug", "-d"],
         "--data-collect": ["--data-collect"],
-        "--fast-collect": ["--fast-collect"],
         "--compress": ["--compress", "--no-compress"],
         "--compress-level": ["--compress-level"],
         "--affinity": ["--affinity"],

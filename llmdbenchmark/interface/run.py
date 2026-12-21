@@ -363,13 +363,6 @@ def add_subcommands(
         help="Debug mode: start harness pods with 'sleep infinity' instead of running.",
     )
     run_parser.add_argument(
-        "--analyze",
-        dest="analyze_deprecated",
-        action="store_true",
-        default=env("LLMDBENCH_RUN_EXPERIMENT_ANALYZE_LOCALLY") == "1",
-        help=argparse.SUPPRESS,
-    )
-    run_parser.add_argument(
         "--data-collect",
         choices=("default", "fast", "results", "skip"),
         default=None,
@@ -379,13 +372,6 @@ def add_subcommands(
         "metadata; 'skip' nothing at all, leaving everything on the PVC. "
         "Under 'results' and 'skip', --validate-failures reads the PVC "
         "directly (env: LLMDBENCH_DATA_COLLECT). Default: default.",
-    )
-    run_parser.add_argument(
-        "--fast-collect",
-        dest="fast_collect_deprecated",
-        action="store_true",
-        default=env_bool("LLMDBENCH_FAST_COLLECT"),
-        help=argparse.SUPPRESS,
     )
 
     # Run-only / existing-stack mode
