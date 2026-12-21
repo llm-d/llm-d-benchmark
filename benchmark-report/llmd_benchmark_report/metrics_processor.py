@@ -15,7 +15,9 @@ from typing import Any
 # that field's validator. Hardware fields date from 0.2; the engine and router
 # fields below them were added in 0.2.1, the autoscaling signals in 0.2.2 (see
 # _V0_2_TIME_SERIES_FIELDS and _V0_2_2_TIME_SERIES_FIELDS).
-# Spec is either {"metric": <prometheus name>} or {"ratio": (num, den)}.
+# Spec is either {"metric": <prometheus name>} or {"ratio": (num, den)}, or
+# {"candidates": [{"metric": ..., "labels": ...}, ...]}: the first candidate
+# the pod exposes is used, so a renamed metric keeps reading older engines.
 # ---------------------------------------------------------------------------
 _EMBED_TIME_SERIES: dict[str, dict[str, Any]] = {
     "kv_cache_usage": {
@@ -88,26 +90,48 @@ _EMBED_TIME_SERIES: dict[str, dict[str, Any]] = {
         ),
         "units": "percent",
     },
-    # KV offload transfer counters. One metric per direction, distinguished only
-    # by transfer_type, so each needs a label selector
+    # KV offload transfer counters. vLLM publishes one flat counter per direction;
+    # older images only have one counter per quantity split by transfer_type,
+    # which vLLM still emits for CPU specs during the migration. Flat name first,
+    # so a pod that exposes both is not counted twice.
     "kv_offload_store_bytes": {
-        "metric": "vllm:kv_offload_total_bytes_total",
-        "labels": {"transfer_type": "GPU_to_CPU"},
+        "candidates": [
+            {"metric": "vllm:kv_offload_store_bytes_total"},
+            {
+                "metric": "vllm:kv_offload_total_bytes_total",
+                "labels": {"transfer_type": "GPU_to_CPU"},
+            },
+        ],
         "units": "bytes",
     },
     "kv_offload_load_bytes": {
-        "metric": "vllm:kv_offload_total_bytes_total",
-        "labels": {"transfer_type": "CPU_to_GPU"},
+        "candidates": [
+            {"metric": "vllm:kv_offload_load_bytes_total"},
+            {
+                "metric": "vllm:kv_offload_total_bytes_total",
+                "labels": {"transfer_type": "CPU_to_GPU"},
+            },
+        ],
         "units": "bytes",
     },
     "kv_offload_store_time": {
-        "metric": "vllm:kv_offload_total_time_total",
-        "labels": {"transfer_type": "GPU_to_CPU"},
+        "candidates": [
+            {"metric": "vllm:kv_offload_store_time_total"},
+            {
+                "metric": "vllm:kv_offload_total_time_total",
+                "labels": {"transfer_type": "GPU_to_CPU"},
+            },
+        ],
         "units": "s",
     },
     "kv_offload_load_time": {
-        "metric": "vllm:kv_offload_total_time_total",
-        "labels": {"transfer_type": "CPU_to_GPU"},
+        "candidates": [
+            {"metric": "vllm:kv_offload_load_time_total"},
+            {
+                "metric": "vllm:kv_offload_total_time_total",
+                "labels": {"transfer_type": "CPU_to_GPU"},
+            },
+        ],
         "units": "s",
     },
     # Token throughput counters
@@ -659,10 +683,14 @@ def _build_embedded_time_series(
                 }
                 points = compute_ratio_series(clipped, ratio[0], ratio[1])
             else:
-                metric = spec.get("metric", "")
-                labels = spec.get("labels")
-                key = series_key(metric, labels) if labels else metric
-                points = _metric_points(pod_metrics, key, metric)
+                points = []
+                for candidate in spec.get("candidates") or [spec]:
+                    metric = candidate.get("metric", "")
+                    labels = candidate.get("labels")
+                    key = series_key(metric, labels) if labels else metric
+                    points = _metric_points(pod_metrics, key, metric)
+                    if points:
+                        break
             if points:
                 available.add(field)
                 total += len(points)
@@ -935,7 +963,8 @@ def load_scraped_time_series(metrics_dir: str) -> dict[str, dict[str, list]]:
     label_names = frozenset(
         name
         for spec in _embed_time_series_specs().values()
-        for name in (spec.get("labels") or {})
+        for candidate in spec.get("candidates") or [spec]
+        for name in (candidate.get("labels") or {})
     )
     return collect_time_series_data(metrics_dir, label_names)
 
