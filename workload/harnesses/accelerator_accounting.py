@@ -3,27 +3,27 @@
 # Copyright 2025 The llm-d Authors.
 # Licensed under the Apache License, Version 2.0 (the "License");
 
-"""Per-pod GPU allocation samples for GPU-hour accounting.
+"""Per-pod accelerator allocation samples for accelerator-hour accounting.
 
 ``collect_metrics.sh`` calls this once per collection tick with the serving
 pods and the namespace's ResourceClaims. It appends one snapshot to
-``gpu_allocation_timeseries.json`` and annotates ``pod_startup_times.json``
-with the scheduling and GPU facts the benchmark report needs:
+``accelerator_allocation_timeseries.json`` and annotates ``pod_startup_times.json``
+with the scheduling and accelerator facts the benchmark report needs:
 
 * ``scheduled_timestamp`` -- when the scheduler bound the pod to a node. This is
-  the moment its GPUs start being billed, which is earlier than Ready while the
+  the moment its accelerators start being billed, which is earlier than Ready while the
   weights load.
-* ``gpus`` / ``gpu_source`` -- how many accelerators the pod holds and where the
-  count came from. GPUs are requested either as extended resources
+* ``accelerators`` / ``accelerator_source`` -- how many accelerators the pod holds and where the
+  count came from. Accelerators are requested either as extended resources
   (``nvidia.com/gpu`` and friends) or, on clusters that use Dynamic Resource
   Allocation, through a ResourceClaim whose device count never appears in the
-  pod spec. Counting only container requests reports zero GPU-hours on DRA
+  pod spec. Counting only container requests reports zero accelerator-hours on DRA
   clusters.
-* ``cold_start_seconds`` -- scheduled to Ready, i.e. the part of the GPU-hour
+* ``cold_start_seconds`` -- scheduled to Ready, i.e. the part of the accelerator-hour
   bill that served no request.
 
-The snapshot keeps ``scheduled_gpus`` and ``ready_gpus`` separate so the report
-can integrate allocated and ready GPU-hours over a stage window and expose the
+The snapshot keeps ``scheduled_accelerators`` and ``ready_accelerators`` separate so the report
+can integrate allocated and ready accelerator-hours over a stage window and expose the
 cold-start overhead between them.
 
 Runs on the harness image's Python (3.12+), standard library only.
@@ -39,7 +39,7 @@ import sys
 from datetime import datetime, timezone
 
 # Extended-resource names that reserve an accelerator for the pod.
-GPU_RESOURCE_KEYS = (
+ACCELERATOR_RESOURCE_KEYS = (
     "nvidia.com/gpu",
     "amd.com/gpu",
     "intel.com/gpu",
@@ -47,8 +47,10 @@ GPU_RESOURCE_KEYS = (
 )
 
 # DRA device classes / drivers that are accelerators. A claim may also carry
-# network or storage devices, which must not be billed as GPU-hours.
-GPU_CLASS_RE = re.compile(r"(gpu|nvidia|amd|intel|tpu|accelerator)", re.IGNORECASE)
+# network or storage devices, which must not be billed as accelerator-hours.
+ACCELERATOR_CLASS_RE = re.compile(
+    r"(gpu|nvidia|amd|intel|tpu|accelerator)", re.IGNORECASE
+)
 
 TERMINAL_PHASES = ("Succeeded", "Failed")
 
@@ -70,11 +72,11 @@ def format_timestamp(value: datetime) -> str:
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _claim_has_gpu_class(allocation: dict) -> bool:
+def _claim_has_accelerator_class(allocation: dict) -> bool:
     """True when the allocation names an accelerator class or driver.
 
     With no class information at all the claim is counted as-is: the usual
-    single-purpose claim is a GPU claim, and a zero count would hide it.
+    single-purpose claim is an accelerator claim, and a zero count would hide it.
     """
     devices = allocation.get("devices") or {}
     classes: list[str] = []
@@ -86,13 +88,13 @@ def _claim_has_gpu_class(allocation: dict) -> bool:
     # The requested class is authoritative: a claim for a network device may
     # still be allocated by a driver whose name contains "gpu".
     if classes:
-        return any(GPU_CLASS_RE.search(name) for name in classes)
+        return any(ACCELERATOR_CLASS_RE.search(name) for name in classes)
     results = devices.get("results")
     for result in results if isinstance(results, list) else []:
         for key in ("driver", "pool"):
-            if result.get(key) and GPU_CLASS_RE.search(str(result[key])):
+            if result.get(key) and ACCELERATOR_CLASS_RE.search(str(result[key])):
                 return True
-    # No class information at all: the usual single-purpose claim is a GPU claim,
+    # No class information at all: the usual single-purpose claim is an accelerator claim,
     # and a zero count would hide it.
     return True
 
@@ -109,7 +111,7 @@ def claim_device_counts(claims: dict) -> dict[str, int]:
         results = devices.get("results")
         if not isinstance(results, list):
             results = []
-        counts[name] = len(results) if _claim_has_gpu_class(allocation) else 0
+        counts[name] = len(results) if _claim_has_accelerator_class(allocation) else 0
     return counts
 
 
@@ -157,11 +159,11 @@ def _quantity(value: object) -> int:
     return 0
 
 
-def container_gpu_count(pod: dict) -> int:
+def container_accelerator_count(pod: dict) -> int:
     """Accelerators requested as extended resources by the pod's containers.
 
     Extended resources must set limits equal to requests, so the two are maxed
-    rather than summed; summing would double-count every ordinary GPU pod.
+    rather than summed; summing would double-count every ordinary accelerator pod.
     """
     total = 0
     spec = pod.get("spec") or {}
@@ -171,24 +173,24 @@ def container_gpu_count(pod: dict) -> int:
         resources = container.get("resources") or {}
         requests = resources.get("requests") or {}
         limits = resources.get("limits") or {}
-        for key in GPU_RESOURCE_KEYS:
+        for key in ACCELERATOR_RESOURCE_KEYS:
             total += max(_quantity(requests.get(key)), _quantity(limits.get(key)))
     return total
 
 
-def pod_gpu_count(
+def pod_accelerator_count(
     pod: dict,
     claim_counts: dict[str, int],
-    default_gpus: int = 0,
+    default_accelerators: int = 0,
 ) -> tuple[int, str]:
     """Return (accelerators, source) for a pod.
 
     Extended resources and DRA claims are summed; a pod uses one mechanism or
-    the other. ``default_gpus`` is the escape hatch for stacks where neither is
-    visible (for example a simulator that models GPUs as pods); it is only
+    the other. ``default_accelerators`` is the escape hatch for stacks where neither is
+    visible (for example a simulator that models accelerators as pods); it is only
     offered to serving pods -- see :func:`pod_is_serving`.
     """
-    containers = container_gpu_count(pod)
+    containers = container_accelerator_count(pod)
     dra = sum(claim_counts.get(name, 0) for name in pod_claim_names(pod))
     if containers and dra:
         return containers + dra, "container+dra"
@@ -196,17 +198,17 @@ def pod_gpu_count(
         return dra, "dra"
     if containers:
         return containers, "container"
-    if default_gpus > 0:
-        return default_gpus, "default"
+    if default_accelerators > 0:
+        return default_accelerators, "default"
     return 0, "none"
 
 
 def pod_is_serving(pod: dict) -> bool:
     """True when the pod belongs to a serving stack the harness measures.
 
-    Only serving pods may draw on the ``LLMDBENCH_GPUS_PER_POD`` fallback:
+    Only serving pods may draw on the ``LLMDBENCH_ACCELERATORS_PER_POD`` fallback:
     applying it to every pod in a shared namespace would also bill routers,
-    EPPs, and unrelated jobs as GPU holders. Serving pods are identified the
+    EPPs, and unrelated jobs as accelerator holders. Serving pods are identified the
     same way the rest of the collector discovers them: the
     ``llm-d.ai/inferenceServing=true`` label (modelservice, standalone, sim)
     or an ``llm-d.ai/model`` label.
@@ -239,14 +241,14 @@ def build_snapshot(
     pods: dict,
     claim_counts: dict[str, int],
     timestamp: str,
-    default_gpus: int = 0,
+    default_accelerators: int = 0,
     collection_error: str = "",
     model_filter: str = "",
 ) -> dict:
-    """One point-in-time GPU allocation sample over the serving pods.
+    """One point-in-time accelerator allocation sample over the serving pods.
 
     ``model_filter`` narrows the sample to one model so a namespace that hosts
-    several does not bill their GPU-hours to this run's stage.
+    several does not bill their accelerator-hours to this run's stage.
     """
     entries = []
     for pod in pods.get("items") or []:
@@ -263,9 +265,9 @@ def build_snapshot(
         spec = pod.get("spec") or {}
         node = spec.get("nodeName") or ""
         # The explicit fallback is only offered to serving pods; a namespace
-        # also holds routers, EPPs, and unrelated jobs that model no GPUs.
-        fallback = default_gpus if pod_is_serving(pod) else 0
-        gpus, source = pod_gpu_count(pod, claim_counts, fallback)
+        # also holds routers, EPPs, and unrelated jobs that model no accelerators.
+        fallback = default_accelerators if pod_is_serving(pod) else 0
+        accelerators, source = pod_accelerator_count(pod, claim_counts, fallback)
         entries.append(
             {
                 "name": name,
@@ -275,8 +277,8 @@ def build_snapshot(
                 "scheduled": bool(node),
                 "ready": pod_is_ready(pod),
                 "terminating": bool(metadata.get("deletionTimestamp")),
-                "gpus": gpus,
-                "gpu_source": source,
+                "accelerators": accelerators,
+                "accelerator_source": source,
             }
         )
 
@@ -288,14 +290,14 @@ def build_snapshot(
         if filtered:
             entries = filtered
 
-    scheduled = sum(e["gpus"] for e in entries if e["scheduled"])
-    ready = sum(e["gpus"] for e in entries if e["scheduled"] and e["ready"])
+    scheduled = sum(e["accelerators"] for e in entries if e["scheduled"])
+    ready = sum(e["accelerators"] for e in entries if e["scheduled"] and e["ready"])
     snapshot = {
         "timestamp": timestamp,
         "pods": entries,
-        "scheduled_gpus": scheduled,
-        "ready_gpus": ready,
-        "default_gpus_per_pod": default_gpus,
+        "scheduled_accelerators": scheduled,
+        "ready_accelerators": ready,
+        "default_accelerators_per_pod": default_accelerators,
     }
     if collection_error:
         snapshot["collection_error"] = collection_error
@@ -355,14 +357,14 @@ def _startup_entry(pod: dict, snapshot_entry: dict) -> dict:
         "ready_timestamp": format_timestamp(ready_ts) if ready_ts else None,
         "startup_seconds": startup_seconds,
         "scheduled_timestamp": scheduled_ts,
-        "gpus": snapshot_entry["gpus"],
-        "gpu_source": snapshot_entry["gpu_source"],
+        "accelerators": snapshot_entry["accelerators"],
+        "accelerator_source": snapshot_entry["accelerator_source"],
         "cold_start_seconds": cold_start,
     }
 
 
 def enrich_startup_times(path: str, pods: dict, snapshot: dict) -> int:
-    """Add scheduling and GPU facts to pod_startup_times.json.
+    """Add scheduling and accelerator facts to pod_startup_times.json.
 
     The collector's earlier pass owns creation/Ready/startup_seconds; this only
     fills what it does not know. Entries are added when this pass runs first, or
@@ -388,11 +390,14 @@ def enrich_startup_times(path: str, pods: dict, snapshot: dict) -> int:
             added += 1
             continue
         changed = False
-        if entry["gpus"] and target.get("gpus") != entry["gpus"]:
-            target["gpus"] = entry["gpus"]
+        if (
+            entry["accelerators"]
+            and target.get("accelerators") != entry["accelerators"]
+        ):
+            target["accelerators"] = entry["accelerators"]
             changed = True
-        if target.get("gpu_source") != entry["gpu_source"]:
-            target["gpu_source"] = entry["gpu_source"]
+        if target.get("accelerator_source") != entry["accelerator_source"]:
+            target["accelerator_source"] = entry["accelerator_source"]
             changed = True
         scheduled = pod_scheduled_timestamp(pod)
         if scheduled and target.get("scheduled_timestamp") != scheduled:
@@ -422,16 +427,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    snap = sub.add_parser("snapshot", help="append one GPU allocation sample")
+    snap = sub.add_parser("snapshot", help="append one accelerator allocation sample")
     snap.add_argument("--pods", required=True, help="file with the pod list JSON")
     snap.add_argument("--claims", help="file with the ResourceClaim list JSON")
-    snap.add_argument("--out", required=True, help="gpu_allocation_timeseries.json")
+    snap.add_argument(
+        "--out", required=True, help="accelerator_allocation_timeseries.json"
+    )
     snap.add_argument("--startup", help="pod_startup_times.json to annotate")
     snap.add_argument("--timestamp", required=True, help="sample time, RFC3339 UTC")
     snap.add_argument(
-        "--default-gpus",
+        "--default-accelerators",
         type=int,
-        default=int(os.environ.get("LLMDBENCH_GPUS_PER_POD", "0") or 0),
+        default=int(os.environ.get("LLMDBENCH_ACCELERATORS_PER_POD", "0") or 0),
         help="accelerators per pod when the pod exposes none (0 = disabled)",
     )
     snap.add_argument("--collection-error", default="", help="why a lookup failed")
@@ -450,7 +457,7 @@ def main(argv: list[str] | None = None) -> int:
         pods,
         claim_counts,
         args.timestamp,
-        max(args.default_gpus, 0),
+        max(args.default_accelerators, 0),
         args.collection_error,
         args.model_filter,
     )
@@ -460,10 +467,10 @@ def main(argv: list[str] | None = None) -> int:
         annotated = enrich_startup_times(args.startup, pods, snapshot)
 
     print(
-        "GPU allocation: %.0f scheduled, %.0f ready over %d pod(s); %d snapshot(s)%s"
+        "Accelerator allocation: %.0f scheduled, %.0f ready over %d pod(s); %d snapshot(s)%s"
         % (
-            snapshot["scheduled_gpus"],
-            snapshot["ready_gpus"],
+            snapshot["scheduled_accelerators"],
+            snapshot["ready_accelerators"],
             len(snapshot["pods"]),
             kept,
             ", %d startup entr(y/ies) annotated" % annotated if annotated else "",

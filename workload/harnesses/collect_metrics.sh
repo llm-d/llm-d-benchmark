@@ -632,26 +632,26 @@ collect_metrics_snapshot() {
     wait
 }
 
-# Record per-pod GPU allocation for GPU-hour accounting.
+# Record per-pod accelerator allocation for accelerator-hour accounting.
 #
-# GPUs are requested either as extended resources (nvidia.com/gpu and friends)
+# Accelerators are requested either as extended resources (nvidia.com/gpu and friends)
 # or, on clusters that use Dynamic Resource Allocation, through a ResourceClaim
 # whose device count never appears in it. Counting only container requests
-# reports zero GPU-hours on DRA clusters, so both are read here.
-collect_gpu_allocation() {
+# reports zero accelerator-hours on DRA clusters, so both are read here.
+collect_accelerator_allocation() {
     local namespace="${LLMDBENCH_VLLM_COMMON_NAMESPACE:-default}"
     local kubectl_cmd="${KUBECTL_CMD:-kubectl}"
     local model_filter="${LLMDBENCH_HARNESS_STACK_NAME:-}"
-    local output_file="$METRICS_DIR/processed/gpu_allocation_timeseries.json"
+    local output_file="$METRICS_DIR/processed/accelerator_allocation_timeseries.json"
     local startup_file="$METRICS_DIR/processed/pod_startup_times.json"
     local debug_log="$METRICS_DIR/raw/collection_debug.log"
-    local pods_raw="$METRICS_DIR/raw/pods_for_gpu_allocation.json"
+    local pods_raw="$METRICS_DIR/raw/pods_for_accelerator_allocation.json"
     local claims_raw="$METRICS_DIR/raw/resourceclaims.json"
 
     mkdir -p "$METRICS_DIR/processed" "$METRICS_DIR/raw"
 
-    # A failed call must not read as "no GPUs allocated": keep the error with the
-    # sample so the gap is visible instead of silently dropping GPU-hours.
+    # A failed call must not read as "no accelerators allocated": keep the error with the
+    # sample so the gap is visible instead of silently dropping accelerator-hours.
     local pods_json collect_error=""
     if ! pods_json=$($kubectl_cmd --namespace "$namespace" get pods -o json 2>>"$debug_log"); then
         pods_json='{"items":[]}'
@@ -667,16 +667,16 @@ collect_gpu_allocation() {
     fi
 
     local output
-    if ! output=$(python3 "$SCRIPT_DIR/gpu_accounting.py" snapshot \
+    if ! output=$(python3 "$SCRIPT_DIR/accelerator_accounting.py" snapshot \
         --pods "$pods_raw" \
         --claims "$claims_raw" \
         --out "$output_file" \
         --startup "$startup_file" \
         --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-        --default-gpus "${LLMDBENCH_GPUS_PER_POD:-0}" \
+        --default-accelerators "${LLMDBENCH_ACCELERATORS_PER_POD:-0}" \
         --model-filter "$model_filter" \
         --collection-error "$collect_error" 2>>"$debug_log"); then
-        echo "Warning: GPU allocation snapshot failed (see $debug_log)" >&2
+        echo "Warning: Accelerator allocation snapshot failed (see $debug_log)" >&2
         return 0
     fi
     echo "$output"
@@ -703,7 +703,7 @@ start_continuous_collection() {
         collect_replica_status
         collect_autoscaler_state
         collect_pod_startup_times
-        collect_gpu_allocation
+        collect_accelerator_allocation
 
         # Collect Prometheus metrics from all pods
         collect_metrics_snapshot
@@ -758,7 +758,7 @@ case "${1:-}" in
         collect_replica_status
         collect_autoscaler_state
         collect_pod_startup_times
-        collect_gpu_allocation
+        collect_accelerator_allocation
         ;;
     process)
         process_collected_metrics

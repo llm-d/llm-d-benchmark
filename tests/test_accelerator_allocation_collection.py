@@ -1,8 +1,8 @@
-"""GPU counts come from DRA claims and extended resources, never from one alone.
+"""Accelerator counts come from DRA claims and extended resources, never from one alone.
 
 On a Dynamic Resource Allocation cluster the pod spec requests no
 ``nvidia.com/gpu``; the GPUs live in a ResourceClaim. Counting only container
-requests yields zero GPU-hours there, so collect_gpu_allocation() reads both and
+requests yields zero accelerator-hours there, so collect_accelerator_allocation() reads both and
 records where each pod's count came from.
 """
 
@@ -16,7 +16,7 @@ from pathlib import Path
 
 HARNESS_DIR = Path(__file__).resolve().parent.parent / "workload" / "harnesses"
 COLLECT_METRICS = HARNESS_DIR / "collect_metrics.sh"
-GPU_ACCOUNTING = HARNESS_DIR / "gpu_accounting.py"
+ACCELERATOR_ACCOUNTING = HARNESS_DIR / "accelerator_accounting.py"
 
 _FAKE_KUBECTL = """#!/usr/bin/env bash
 if [[ "$*" == *"get pods"* ]]; then
@@ -39,7 +39,7 @@ def _pod(
     node: str = "node-1",
     ready: bool = True,
     model: str = "m",
-    gpus: str | None = None,
+    accelerators: str | None = None,
     claims: list[str] | None = None,
 ) -> dict:
     status: dict = {
@@ -59,16 +59,16 @@ def _pod(
     }
     if claims:
         status["resourceClaimStatuses"] = [
-            {"name": "gpus", "resourceClaimName": claim} for claim in claims
+            {"name": "accelerators", "resourceClaimName": claim} for claim in claims
         ]
     spec: dict = {
         "nodeName": node,
         "containers": [{"name": "vllm", "resources": {}}],
     }
-    if gpus is not None:
+    if accelerators is not None:
         spec["containers"][0]["resources"] = {
-            "requests": {"nvidia.com/gpu": gpus},
-            "limits": {"nvidia.com/gpu": gpus},
+            "requests": {"nvidia.com/gpu": accelerators},
+            "limits": {"nvidia.com/gpu": accelerators},
         }
     return {
         "metadata": {
@@ -115,15 +115,15 @@ def _run(
     fake_kubectl.write_text(_FAKE_KUBECTL)
     fake_kubectl.chmod(0o755)
 
-    # The sourced shell functions resolve gpu_accounting.py next to themselves.
+    # The sourced shell functions resolve accelerator_accounting.py next to themselves.
     functions = tmp_path / "collect_metrics_functions.sh"
     functions.write_text(
         COLLECT_METRICS.read_text().split("# Main command dispatcher")[0]
     )
-    shutil.copy(GPU_ACCOUNTING, tmp_path / GPU_ACCOUNTING.name)
+    shutil.copy(ACCELERATOR_ACCOUNTING, tmp_path / ACCELERATOR_ACCOUNTING.name)
 
     subprocess.run(
-        ["bash", "-c", f"source {functions}; collect_gpu_allocation"],
+        ["bash", "-c", f"source {functions}; collect_accelerator_allocation"],
         env={
             **os.environ,
             "KUBECTL_CMD": str(fake_kubectl),
@@ -138,9 +138,9 @@ def _run(
     )
 
     processed = tmp_path / "metrics" / "processed"
-    snapshots = json.loads((processed / "gpu_allocation_timeseries.json").read_text())[
-        "snapshots"
-    ]
+    snapshots = json.loads(
+        (processed / "accelerator_allocation_timeseries.json").read_text()
+    )["snapshots"]
     startup_file = processed / "pod_startup_times.json"
     startup = json.loads(startup_file.read_text()) if startup_file.exists() else {}
     return snapshots[-1], startup
@@ -154,27 +154,27 @@ def test_dra_claim_devices_are_counted(tmp_path: Path) -> None:
     )
 
     pod = snapshot["pods"][0]
-    assert pod["gpus"] == 8
-    assert pod["gpu_source"] == "dra"
-    assert snapshot["scheduled_gpus"] == 8
-    assert snapshot["ready_gpus"] == 8
+    assert pod["accelerators"] == 8
+    assert pod["accelerator_source"] == "dra"
+    assert snapshot["scheduled_accelerators"] == 8
+    assert snapshot["ready_accelerators"] == 8
 
     entry = {p["name"]: p for p in startup["pods"]}["m-decode-a"]
-    assert entry["gpus"] == 8
+    assert entry["accelerators"] == 8
     assert entry["scheduled_timestamp"] == "2026-10-01T00:00:30Z"
     assert entry["cold_start_seconds"] == 300.0
 
 
 def test_extended_resource_requests_are_counted_once(tmp_path: Path) -> None:
-    snapshot, _ = _run(tmp_path, [_pod("m-decode-a", gpus="8")])
+    snapshot, _ = _run(tmp_path, [_pod("m-decode-a", accelerators="8")])
 
     pod = snapshot["pods"][0]
-    assert pod["gpus"] == 8
-    assert pod["gpu_source"] == "container"
-    assert snapshot["scheduled_gpus"] == 8
+    assert pod["accelerators"] == 8
+    assert pod["accelerator_source"] == "container"
+    assert snapshot["scheduled_accelerators"] == 8
 
 
-def test_unscheduled_pod_holds_no_gpus(tmp_path: Path) -> None:
+def test_unscheduled_pod_holds_no_accelerators(tmp_path: Path) -> None:
     snapshot, _ = _run(
         tmp_path,
         [_pod("m-decode-a", node="", ready=False, claims=["m-decode-a-gpus"])],
@@ -182,41 +182,43 @@ def test_unscheduled_pod_holds_no_gpus(tmp_path: Path) -> None:
     )
 
     assert snapshot["pods"][0]["scheduled"] is False
-    assert snapshot["scheduled_gpus"] == 0
-    assert snapshot["ready_gpus"] == 0
+    assert snapshot["scheduled_accelerators"] == 0
+    assert snapshot["ready_accelerators"] == 0
 
 
-def test_non_gpu_claim_devices_are_not_billed(tmp_path: Path) -> None:
+def test_non_accelerator_claim_devices_are_not_billed(tmp_path: Path) -> None:
     snapshot, _ = _run(
         tmp_path,
         [_pod("m-decode-a", claims=["m-decode-a-nic"])],
         [_claim("m-decode-a-nic", "example.com/nic", 2)],
     )
 
-    assert snapshot["pods"][0]["gpus"] == 0
-    assert snapshot["pods"][0]["gpu_source"] == "none"
+    assert snapshot["pods"][0]["accelerators"] == 0
+    assert snapshot["pods"][0]["accelerator_source"] == "none"
 
 
 def test_unavailable_resourceclaims_do_not_fail_collection(tmp_path: Path) -> None:
-    snapshot, _ = _run(tmp_path, [_pod("m-decode-a", gpus="8")], claims_fail=True)
+    snapshot, _ = _run(
+        tmp_path, [_pod("m-decode-a", accelerators="8")], claims_fail=True
+    )
 
-    assert snapshot["scheduled_gpus"] == 8
+    assert snapshot["scheduled_accelerators"] == 8
     assert "collection_error" not in snapshot
 
 
-def test_default_gpus_per_pod_is_the_last_resort(tmp_path: Path) -> None:
+def test_default_accelerators_per_pod_is_the_last_resort(tmp_path: Path) -> None:
     snapshot, _ = _run(
         tmp_path,
         [_pod("m-decode-a")],
-        env={"LLMDBENCH_GPUS_PER_POD": "4"},
+        env={"LLMDBENCH_ACCELERATORS_PER_POD": "4"},
     )
 
-    assert snapshot["pods"][0]["gpus"] == 4
-    assert snapshot["pods"][0]["gpu_source"] == "default"
+    assert snapshot["pods"][0]["accelerators"] == 4
+    assert snapshot["pods"][0]["accelerator_source"] == "default"
 
 
-def test_default_gpus_skip_non_serving_pods(tmp_path: Path) -> None:
-    # The fallback exists for serving stacks that model GPUs as pods; routers
+def test_default_accelerators_skip_non_serving_pods(tmp_path: Path) -> None:
+    # The fallback exists for serving stacks that model accelerators as pods; routers
     # and other infrastructure in the same namespace must not be billed.
     router = {
         "metadata": {
@@ -239,26 +241,26 @@ def test_default_gpus_skip_non_serving_pods(tmp_path: Path) -> None:
     snapshot, _ = _run(
         tmp_path,
         [_pod("m-decode-a"), router],
-        env={"LLMDBENCH_GPUS_PER_POD": "4"},
+        env={"LLMDBENCH_ACCELERATORS_PER_POD": "4"},
     )
 
     by_name = {p["name"]: p for p in snapshot["pods"]}
-    assert by_name["m-decode-a"]["gpus"] == 4
-    assert by_name["m-decode-a"]["gpu_source"] == "default"
-    assert by_name["router-7d4f9b8c5-podx"]["gpus"] == 0
-    assert by_name["router-7d4f9b8c5-podx"]["gpu_source"] == "none"
-    assert snapshot["scheduled_gpus"] == 4
+    assert by_name["m-decode-a"]["accelerators"] == 4
+    assert by_name["m-decode-a"]["accelerator_source"] == "default"
+    assert by_name["router-7d4f9b8c5-podx"]["accelerators"] == 0
+    assert by_name["router-7d4f9b8c5-podx"]["accelerator_source"] == "none"
+    assert snapshot["scheduled_accelerators"] == 4
 
 
 def test_model_filter_excludes_other_stacks(tmp_path: Path) -> None:
     snapshot, _ = _run(
         tmp_path,
         [
-            _pod("m-decode-a", gpus="8", model="m"),
-            _pod("other-decode-b", gpus="8", model="other"),
+            _pod("m-decode-a", accelerators="8", model="m"),
+            _pod("other-decode-b", accelerators="8", model="other"),
         ],
         env={"LLMDBENCH_HARNESS_STACK_NAME": "m"},
     )
 
     assert [p["name"] for p in snapshot["pods"]] == ["m-decode-a"]
-    assert snapshot["scheduled_gpus"] == 8
+    assert snapshot["scheduled_accelerators"] == 8

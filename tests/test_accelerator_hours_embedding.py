@@ -1,9 +1,9 @@
-"""GPU-hours in the report integrate the per-tick GPU allocation samples.
+"""accelerator-hours in the report integrate the per-tick accelerator allocation samples.
 
-The collector samples scheduled and ready GPUs into
-``gpu_allocation_timeseries.json``; add_metrics_to_benchmark_report() integrates
+The collector samples scheduled and ready accelerators into
+``accelerator_allocation_timeseries.json``; add_metrics_to_benchmark_report() integrates
 them over the stage window with a zero-order hold and embeds the result under
-observability.gpu_hours. Scheduled-to-Ready GPU time is the cold-start overhead.
+observability.accelerator_hours. Scheduled-to-Ready accelerator time is the cold-start overhead.
 """
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ BASE = datetime(2026, 10, 1, tzinfo=timezone.utc)
 def _snapshot(at: datetime, allocated: float, ready: float) -> dict:
     return {
         "timestamp": at.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "scheduled_gpus": allocated,
-        "ready_gpus": ready,
+        "scheduled_accelerators": allocated,
+        "ready_accelerators": ready,
         "pods": [],
     }
 
@@ -38,13 +38,13 @@ def _report(
 ) -> dict:
     processed = tmp_path / "processed"
     processed.mkdir(parents=True)
-    (processed / "gpu_allocation_timeseries.json").write_text(
+    (processed / "accelerator_allocation_timeseries.json").write_text(
         json.dumps({"snapshots": snapshots})
     )
     return add_metrics_to_benchmark_report({}, str(tmp_path), time_series_window=window)
 
 
-def test_allocated_ready_and_cold_start_gpu_hours(tmp_path: Path) -> None:
+def test_allocated_ready_and_cold_start_accelerator_hours(tmp_path: Path) -> None:
     # One GPU allocated for 2 hours, serving all but the first 480 s. A real
     # collector ticks until the stage ends, so the series reaches window end.
     report = _report(
@@ -57,17 +57,23 @@ def test_allocated_ready_and_cold_start_gpu_hours(tmp_path: Path) -> None:
         window=(BASE, BASE + timedelta(seconds=7200)),
     )
 
-    gpu_hours = report["results"]["observability"]["gpu_hours"]
-    assert gpu_hours["units"] == "gpu-hours"
-    assert gpu_hours["allocated_gpu_hours"] == 2.0
-    assert gpu_hours["ready_gpu_hours"] == pytest.approx(1.8667, abs=1e-4)
-    assert gpu_hours["cold_start_gpu_hours"] == pytest.approx(0.1333, abs=1e-4)
-    assert gpu_hours["overhead_gpu_fraction"] == pytest.approx(0.0667, abs=1e-4)
-    assert gpu_hours["window_seconds"] == 7200.0
-    assert gpu_hours["samples"] == 2
-    assert gpu_hours["coverage_fraction"] == 1.0
-    assert gpu_hours["peak_allocated_gpus"] == 1.0
-    assert gpu_hours["mean_allocated_gpus"] == 1.0
+    accelerator_hours = report["results"]["observability"]["accelerator_hours"]
+    assert accelerator_hours["units"] == "accelerator-hours"
+    assert accelerator_hours["allocated_accelerator_hours"] == 2.0
+    assert accelerator_hours["ready_accelerator_hours"] == pytest.approx(
+        1.8667, abs=1e-4
+    )
+    assert accelerator_hours["cold_start_accelerator_hours"] == pytest.approx(
+        0.1333, abs=1e-4
+    )
+    assert accelerator_hours["overhead_accelerator_fraction"] == pytest.approx(
+        0.0667, abs=1e-4
+    )
+    assert accelerator_hours["window_seconds"] == 7200.0
+    assert accelerator_hours["samples"] == 2
+    assert accelerator_hours["coverage_fraction"] == 1.0
+    assert accelerator_hours["peak_allocated_accelerators"] == 1.0
+    assert accelerator_hours["mean_allocated_accelerators"] == 1.0
     Observability(**report["results"]["observability"])
 
 
@@ -83,17 +89,19 @@ def test_window_clips_the_integral(tmp_path: Path) -> None:
         window=(BASE + timedelta(seconds=300), BASE + timedelta(seconds=900)),
     )
 
-    gpu_hours = report["results"]["observability"]["gpu_hours"]
-    assert gpu_hours["allocated_gpu_hours"] == pytest.approx(0.4167, abs=1e-4)
-    assert gpu_hours["window_seconds"] == 600.0
-    assert gpu_hours["samples"] == 1
-    assert gpu_hours["coverage_fraction"] == 1.0
-    assert gpu_hours["peak_allocated_gpus"] == 4.0
-    assert gpu_hours["mean_allocated_gpus"] == pytest.approx(2.5)
+    accelerator_hours = report["results"]["observability"]["accelerator_hours"]
+    assert accelerator_hours["allocated_accelerator_hours"] == pytest.approx(
+        0.4167, abs=1e-4
+    )
+    assert accelerator_hours["window_seconds"] == 600.0
+    assert accelerator_hours["samples"] == 1
+    assert accelerator_hours["coverage_fraction"] == 1.0
+    assert accelerator_hours["peak_allocated_accelerators"] == 4.0
+    assert accelerator_hours["mean_allocated_accelerators"] == pytest.approx(2.5)
 
     # The series before the scale-up is held across the window start: the first
     # 300 s are billed at 1 GPU even though no sample falls in that interval.
-    assert gpu_hours["allocated_gpu_hours"] == pytest.approx(
+    assert accelerator_hours["allocated_accelerator_hours"] == pytest.approx(
         (300 * 1 + 300 * 4) / 3600, abs=1e-4
     )
 
@@ -107,11 +115,11 @@ def test_failed_sample_is_a_gap_not_zero_gpus(tmp_path: Path) -> None:
         window=(BASE, BASE + timedelta(seconds=7200)),
     )
 
-    gpu_hours = report["results"]["observability"]["gpu_hours"]
-    assert gpu_hours["collection_errors"] == 1
-    assert gpu_hours["allocated_gpu_hours"] == 2.0
+    accelerator_hours = report["results"]["observability"]["accelerator_hours"]
+    assert accelerator_hours["collection_errors"] == 1
+    assert accelerator_hours["allocated_accelerator_hours"] == 2.0
     # Half the window has no observation at all.
-    assert gpu_hours["coverage_fraction"] == 0.5
+    assert accelerator_hours["coverage_fraction"] == 0.5
 
 
 def test_stopped_early_collector_is_flagged_by_coverage(tmp_path: Path) -> None:
@@ -127,18 +135,18 @@ def test_stopped_early_collector_is_flagged_by_coverage(tmp_path: Path) -> None:
         window=(BASE, BASE + timedelta(seconds=7200)),
     )
 
-    gpu_hours = report["results"]["observability"]["gpu_hours"]
-    assert gpu_hours["allocated_gpu_hours"] == 32.0
-    assert gpu_hours["coverage_fraction"] == pytest.approx(0.2521, abs=1e-4)
+    accelerator_hours = report["results"]["observability"]["accelerator_hours"]
+    assert accelerator_hours["allocated_accelerator_hours"] == 32.0
+    assert accelerator_hours["coverage_fraction"] == pytest.approx(0.2521, abs=1e-4)
 
 
 def test_a_single_sample_has_no_elapsed_time(tmp_path: Path) -> None:
     report = _report(tmp_path, [_snapshot(BASE, 8, 8)])
 
-    assert "gpu_hours" not in report["results"]["observability"]
+    assert "accelerator_hours" not in report["results"]["observability"]
 
 
 def test_no_samples_adds_nothing(tmp_path: Path) -> None:
     report = _report(tmp_path, [], window=(BASE, BASE + timedelta(seconds=60)))
 
-    assert "gpu_hours" not in report["results"]["observability"]
+    assert "accelerator_hours" not in report["results"]["observability"]
