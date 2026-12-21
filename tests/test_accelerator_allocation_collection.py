@@ -14,6 +14,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from llmdbenchmark.analysis.benchmark_report.schema_v0_2 import PodStartupTimes
+
 HARNESS_DIR = Path(__file__).resolve().parent.parent / "workload" / "harnesses"
 COLLECT_METRICS = HARNESS_DIR / "collect_metrics.sh"
 ACCELERATOR_ACCOUNTING = HARNESS_DIR / "accelerator_accounting.py"
@@ -41,6 +43,9 @@ def _pod(
     model: str = "m",
     accelerators: str | None = None,
     claims: list[str] | None = None,
+    labels: dict | None = None,
+    init_accelerators: str | None = None,
+    sidecar_init_accelerators: str | None = None,
 ) -> dict:
     status: dict = {
         "phase": "Running",
@@ -70,28 +75,97 @@ def _pod(
             "requests": {"nvidia.com/gpu": accelerators},
             "limits": {"nvidia.com/gpu": accelerators},
         }
+    if init_accelerators is not None or sidecar_init_accelerators is not None:
+        init = spec.setdefault("initContainers", [])
+        if init_accelerators is not None:
+            init.append(
+                {
+                    "name": "setup",
+                    "resources": {
+                        "requests": {"nvidia.com/gpu": init_accelerators},
+                        "limits": {"nvidia.com/gpu": init_accelerators},
+                    },
+                }
+            )
+        if sidecar_init_accelerators is not None:
+            init.append(
+                {
+                    "name": "sidecar",
+                    "restartPolicy": "Always",
+                    "resources": {
+                        "requests": {"nvidia.com/gpu": sidecar_init_accelerators},
+                        "limits": {"nvidia.com/gpu": sidecar_init_accelerators},
+                    },
+                }
+            )
+    pod_labels = {"llm-d.ai/model": model, "llm-d.ai/role": "decode"}
+    if labels is not None:
+        pod_labels = labels
     return {
         "metadata": {
             "name": name,
             "creationTimestamp": "2026-10-01T00:00:00Z",
-            "labels": {"llm-d.ai/model": model, "llm-d.ai/role": "decode"},
+            "labels": pod_labels,
         },
         "spec": spec,
         "status": status,
     }
 
 
-def _claim(name: str, device_class: str, devices: int) -> dict:
+def _result(request: str, driver: str, device: str) -> dict:
+    # resource.k8s.io/v1 allocation results. ``pool`` is the node name on some
+    # clusters, so it must never drive classification.
     return {
+        "request": request,
+        "driver": driver,
+        "pool": "worker-node-1",
+        "device": device,
+    }
+
+
+def _claim(
+    name: str,
+    device_class: str | None = None,
+    devices: int = 1,
+    *,
+    request_name: str = "gpu",
+    requests: list[dict] | None = None,
+    results: list[dict] | None = None,
+) -> dict:
+    """A real ``resource.k8s.io/v1`` ResourceClaim shape.
+
+    ``deviceClassName`` lives under ``spec.devices.requests[].exactly`` (or
+    ``firstAvailable[]``); the allocation carries opaque driver config whose
+    ``requests`` are plain strings -- shapes the collector must survive
+    unchanged. With ``device_class=None`` the request uses inline
+    ``deviceRequest`` constraints, so only the allocating driver can classify.
+    """
+    if requests is None:
+        exactly = (
+            {"deviceClassName": device_class}
+            if device_class
+            else {"deviceRequest": {"count": devices}}
+        )
+        requests = [{"name": request_name, "exactly": exactly}]
+    if results is None:
+        results = [
+            _result(request_name, "gpu.nvidia.com", f"gpu-{d}") for d in range(devices)
+        ]
+    return {
+        "apiVersion": "resource.k8s.io/v1",
+        "kind": "ResourceClaim",
         "metadata": {"name": name},
+        "spec": {"devices": {"requests": requests}},
         "status": {
             "allocation": {
                 "devices": {
-                    "config": [{"requests": [{"deviceClassName": device_class}]}],
-                    "results": [
-                        {"driver": "gpu.nvidia.com", "pool": "node-1", "device": d}
-                        for d in range(devices)
+                    "config": [
+                        {
+                            "requests": [request_name],
+                            "opaque": {"driver": "gpu.nvidia.com"},
+                        }
                     ],
+                    "results": results,
                 }
             }
         },
@@ -147,10 +221,22 @@ def _run(
 
 
 def test_dra_claim_devices_are_counted(tmp_path: Path) -> None:
+    # The requested class is authoritative even when the allocating driver's
+    # own name says nothing about accelerators, and the opaque config block
+    # (whose requests are plain strings) must not crash classification.
     snapshot, startup = _run(
         tmp_path,
         [_pod("m-decode-a", claims=["m-decode-a-gpus"])],
-        [_claim("m-decode-a-gpus", "nvidia.com/gpu", 8)],
+        [
+            _claim(
+                "m-decode-a-gpus",
+                "gpu.nvidia.com",
+                8,
+                results=[
+                    _result("gpu", "compute.example.com", f"gpu-{d}") for d in range(8)
+                ],
+            )
+        ],
     )
 
     pod = snapshot["pods"][0]
@@ -163,6 +249,8 @@ def test_dra_claim_devices_are_counted(tmp_path: Path) -> None:
     assert entry["accelerators"] == 8
     assert entry["scheduled_timestamp"] == "2026-10-01T00:00:30Z"
     assert entry["cold_start_seconds"] == 300.0
+    # The enriched startup times must stay valid BenchmarkReport data.
+    PodStartupTimes(**startup)
 
 
 def test_extended_resource_requests_are_counted_once(tmp_path: Path) -> None:
@@ -187,14 +275,140 @@ def test_unscheduled_pod_holds_no_accelerators(tmp_path: Path) -> None:
 
 
 def test_non_accelerator_claim_devices_are_not_billed(tmp_path: Path) -> None:
+    # A NIC claim whose driver name happens to contain "gpu" must not be
+    # billed: the requested class is authoritative, and the driver only
+    # classifies when no class is declared.
     snapshot, _ = _run(
         tmp_path,
         [_pod("m-decode-a", claims=["m-decode-a-nic"])],
-        [_claim("m-decode-a-nic", "example.com/nic", 2)],
+        [
+            _claim(
+                "m-decode-a-nic",
+                "example.com/nic",
+                2,
+                request_name="nic",
+                results=[
+                    _result("nic", "gpu-pool.nic.example.com", f"nic-{d}")
+                    for d in range(2)
+                ],
+            )
+        ],
     )
 
     assert snapshot["pods"][0]["accelerators"] == 0
     assert snapshot["pods"][0]["accelerator_source"] == "none"
+
+
+def test_claim_driver_classifies_when_no_class_is_declared(tmp_path: Path) -> None:
+    # Inline deviceRequest constraints carry no class name; the allocating
+    # driver classifies.
+    snapshot, _ = _run(
+        tmp_path,
+        [_pod("m-decode-a", claims=["m-decode-a-gpus"])],
+        [_claim("m-decode-a-gpus", None, 8)],
+    )
+    assert snapshot["pods"][0]["accelerators"] == 8
+    assert snapshot["pods"][0]["accelerator_source"] == "dra"
+
+    snapshot, _ = _run(
+        tmp_path,
+        [_pod("m-decode-a", claims=["m-decode-a-nic"])],
+        [
+            _claim(
+                "m-decode-a-nic",
+                None,
+                2,
+                request_name="nic",
+                results=[
+                    _result("nic", "nic.example.com", f"nic-{d}") for d in range(2)
+                ],
+            )
+        ],
+    )
+    assert snapshot["pods"][0]["accelerators"] == 0
+    assert snapshot["pods"][0]["accelerator_source"] == "none"
+
+
+def test_mixed_claim_bills_only_accelerator_results(tmp_path: Path) -> None:
+    claim = _claim(
+        "m-decode-a-mixed",
+        requests=[
+            {"name": "gpu", "exactly": {"deviceClassName": "gpu.nvidia.com"}},
+            {"name": "nic", "exactly": {"deviceClassName": "example.com/nic"}},
+        ],
+        results=[
+            _result("gpu", "gpu.nvidia.com", "gpu-0"),
+            _result("gpu", "gpu.nvidia.com", "gpu-1"),
+            _result("nic", "nic.example.com", "nic-0"),
+            _result("nic", "nic.example.com", "nic-1"),
+        ],
+    )
+
+    snapshot, _ = _run(
+        tmp_path, [_pod("m-decode-a", claims=["m-decode-a-mixed"])], [claim]
+    )
+
+    assert snapshot["pods"][0]["accelerators"] == 2
+    assert snapshot["pods"][0]["accelerator_source"] == "dra"
+
+
+def test_first_available_subrequests_are_classified_per_candidate(
+    tmp_path: Path,
+) -> None:
+    first_available = [
+        {
+            "name": "accelerators",
+            "firstAvailable": [
+                {"deviceClassName": "example.com/nic"},
+                {"deviceClassName": "gpu.nvidia.com"},
+            ],
+        }
+    ]
+    settled_on_gpu = _claim(
+        "m-decode-a-fa",
+        requests=first_available,
+        results=[_result("accelerators/1", "gpu.nvidia.com", "gpu-0")],
+    )
+    snapshot, _ = _run(
+        tmp_path, [_pod("m-decode-a", claims=["m-decode-a-fa"])], [settled_on_gpu]
+    )
+    assert snapshot["pods"][0]["accelerators"] == 1
+
+    settled_on_nic = _claim(
+        "m-decode-a-fa-nic",
+        requests=first_available,
+        results=[_result("accelerators/0", "nic.example.com", "nic-0")],
+    )
+    snapshot, _ = _run(
+        tmp_path, [_pod("m-decode-a", claims=["m-decode-a-fa-nic"])], [settled_on_nic]
+    )
+    assert snapshot["pods"][0]["accelerators"] == 0
+    assert snapshot["pods"][0]["accelerator_source"] == "none"
+
+
+def test_v1beta1_device_class_name_is_classified(tmp_path: Path) -> None:
+    claim = {
+        "apiVersion": "resource.k8s.io/v1beta1",
+        "kind": "ResourceClaim",
+        "metadata": {"name": "m-decode-a-beta1"},
+        "spec": {
+            "devices": {
+                "requests": [{"name": "gpu", "deviceClassName": "gpu.nvidia.com"}]
+            }
+        },
+        "status": {
+            "allocation": {
+                "devices": {"results": [_result("gpu", "gpu.nvidia.com", "gpu-0")]}
+            }
+        },
+    }
+
+    snapshot, _ = _run(
+        tmp_path, [_pod("m-decode-a", claims=["m-decode-a-beta1"])], [claim]
+    )
+
+    assert snapshot["pods"][0]["accelerators"] == 1
+    assert snapshot["pods"][0]["accelerator_source"] == "dra"
 
 
 def test_unavailable_resourceclaims_do_not_fail_collection(tmp_path: Path) -> None:
@@ -264,3 +478,158 @@ def test_model_filter_excludes_other_stacks(tmp_path: Path) -> None:
 
     assert [p["name"] for p in snapshot["pods"]] == ["m-decode-a"]
     assert snapshot["scheduled_accelerators"] == 8
+
+
+def test_model_filter_scale_to_zero_bills_nothing(tmp_path: Path) -> None:
+    # The measured stack scaled to zero; another labelled stack in the shared
+    # namespace must not be billed to this stage.
+    snapshot, _ = _run(
+        tmp_path,
+        [_pod("other-decode-b", accelerators="8", model="other")],
+        env={"LLMDBENCH_HARNESS_STACK_NAME": "m"},
+    )
+
+    assert snapshot["pods"] == []
+    assert snapshot["scheduled_accelerators"] == 0
+    assert snapshot["ready_accelerators"] == 0
+
+
+def test_model_filter_keeps_unlabelled_standalone_pods(tmp_path: Path) -> None:
+    # A standalone stack whose pods carry no llm-d.ai/model label is the only
+    # thing running: the filter must not drop it.
+    pod = _pod(
+        "standalone-abc",
+        accelerators="8",
+        labels={"stood-up-via": "standalone", "app": "llmdbench"},
+    )
+    snapshot, _ = _run(tmp_path, [pod], env={"LLMDBENCH_HARNESS_STACK_NAME": "m"})
+
+    assert snapshot["scheduled_accelerators"] == 8
+
+
+def test_claims_rbac_failure_is_recorded_when_pods_use_claims(tmp_path: Path) -> None:
+    # An unreadable ResourceClaim list must not read as "no accelerators".
+    snapshot, _ = _run(
+        tmp_path,
+        [_pod("m-decode-a", claims=["m-decode-a-gpus"])],
+        [_claim("m-decode-a-gpus", "gpu.nvidia.com", 8)],
+        claims_fail=True,
+    )
+
+    assert snapshot["pods"][0]["accelerators"] == 0
+    assert (
+        snapshot["collection_error"]
+        == "kubectl get resourceclaims failed (see raw/collection_debug.log)"
+    )
+
+
+def test_shared_claim_is_billed_once(tmp_path: Path) -> None:
+    claim = _claim("shared-claim", "gpu.nvidia.com", 2)
+    snapshot, _ = _run(
+        tmp_path,
+        [
+            _pod("m-decode-a", claims=["shared-claim"]),
+            _pod("m-decode-b", claims=["shared-claim"]),
+        ],
+        [claim],
+    )
+
+    by_name = {p["name"]: p for p in snapshot["pods"]}
+    assert by_name["m-decode-a"]["accelerators"] == 2
+    assert by_name["m-decode-b"]["accelerators"] == 0
+    assert snapshot["scheduled_accelerators"] == 2
+
+
+def test_regular_init_container_does_not_stack_on_app_container(tmp_path: Path) -> None:
+    # Regular initContainers run sequentially before the app starts: the pod's
+    # effective demand is max(app, init), not app + init.
+    snapshot, _ = _run(
+        tmp_path,
+        [_pod("m-decode-a", accelerators="1", init_accelerators="1")],
+    )
+    assert snapshot["pods"][0]["accelerators"] == 1
+
+    # A larger init container's peak is what the node reserved.
+    snapshot, _ = _run(
+        tmp_path,
+        [_pod("m-decode-a", accelerators="1", init_accelerators="2")],
+    )
+    assert snapshot["pods"][0]["accelerators"] == 2
+
+
+def test_sidecar_init_container_stacks_on_app_container(tmp_path: Path) -> None:
+    # Sidecar initContainers (restartPolicy: Always) run alongside the app.
+    snapshot, _ = _run(
+        tmp_path,
+        [_pod("m-decode-a", accelerators="1", sidecar_init_accelerators="1")],
+    )
+    assert snapshot["pods"][0]["accelerators"] == 2
+
+
+def test_habana_and_intel_extended_resources_are_counted(tmp_path: Path) -> None:
+    pod = _pod("m-decode-a")
+    pod["spec"]["containers"][0]["resources"] = {
+        "requests": {"habana.ai/gaudi": "2"},
+        "limits": {"habana.ai/gaudi": "2"},
+    }
+    snapshot, _ = _run(tmp_path, [pod])
+    assert snapshot["pods"][0]["accelerators"] == 2
+    assert snapshot["pods"][0]["accelerator_source"] == "container"
+
+    pod = _pod("m-decode-a")
+    pod["spec"]["containers"][0]["resources"] = {
+        "requests": {"gpu.intel.com/xe": "2"},
+        "limits": {"gpu.intel.com/xe": "2"},
+    }
+    snapshot, _ = _run(tmp_path, [pod])
+    assert snapshot["pods"][0]["accelerators"] == 2
+
+
+def test_startup_times_skip_non_serving_pods(tmp_path: Path) -> None:
+    # Routers, EPPs, and sidecars must not pollute pod_startup_times.json.
+    router = {
+        "metadata": {
+            "name": "router-7d4f9b8c-podx",
+            "creationTimestamp": "2026-10-01T00:00:00Z",
+            "labels": {"app.kubernetes.io/name": "llm-d-router"},
+        },
+        "spec": {"nodeName": "node-1", "containers": [{"name": "router"}]},
+        "status": {
+            "phase": "Running",
+            "conditions": [
+                {
+                    "type": "Ready",
+                    "status": "True",
+                    "lastTransitionTime": "2026-10-01T00:01:00Z",
+                }
+            ],
+        },
+    }
+    _, startup = _run(tmp_path, [router])
+
+    assert startup.get("pods", []) == []
+
+
+def test_startup_entry_node_is_backfilled(tmp_path: Path) -> None:
+    # A pod first seen while Pending gets an empty node; once it schedules,
+    # the empty value must not stick.
+    pre = tmp_path / "metrics" / "processed"
+    pre.mkdir(parents=True)
+    (pre / "pod_startup_times.json").write_text(
+        json.dumps(
+            {
+                "collected_at": "",
+                "pods": [
+                    {"name": "m-decode-a", "node": "", "model": "m", "role": "decode"}
+                ],
+            }
+        )
+    )
+    _, startup = _run(tmp_path, [_pod("m-decode-a", accelerators="1")])
+
+    entry = {p["name"]: p for p in startup["pods"]}["m-decode-a"]
+    assert entry["node"] == "node-1"
+    assert entry["accelerators"] == 1
+    assert entry["accelerator_source"] == "container"
+    assert entry["scheduled_timestamp"] == "2026-10-01T00:00:30Z"
+    PodStartupTimes(**startup)

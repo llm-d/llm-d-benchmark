@@ -36,20 +36,25 @@ import json
 import os
 import re
 import sys
+import tempfile
 from datetime import datetime, timezone
 
-# Extended-resource names that reserve an accelerator for the pod.
+# Extended-resource names that reserve an accelerator for the pod. Kept in
+# sync with ClusterResourceResolver.KNOWN_ACCELERATOR_RESOURCES.
 ACCELERATOR_RESOURCE_KEYS = (
     "nvidia.com/gpu",
     "amd.com/gpu",
     "intel.com/gpu",
+    "gpu.intel.com/i915",
+    "gpu.intel.com/xe",
+    "habana.ai/gaudi",
     "google.com/tpu",
 )
 
 # DRA device classes / drivers that are accelerators. A claim may also carry
 # network or storage devices, which must not be billed as accelerator-hours.
 ACCELERATOR_CLASS_RE = re.compile(
-    r"(gpu|nvidia|amd|intel|tpu|accelerator)", re.IGNORECASE
+    r"(gpu|nvidia|amd|intel|tpu|habana|gaudi|accelerator)", re.IGNORECASE
 )
 
 TERMINAL_PHASES = ("Succeeded", "Failed")
@@ -72,46 +77,89 @@ def format_timestamp(value: datetime) -> str:
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _claim_has_accelerator_class(allocation: dict) -> bool:
-    """True when the allocation names an accelerator class or driver.
+def _request_class_map(claim: dict) -> dict[str, set[str]]:
+    """Map request names to the DeviceClasses a request may allocate from.
 
-    With no class information at all the claim is counted as-is: the usual
-    single-purpose claim is an accelerator claim, and a zero count would hide it.
+    ``deviceClassName`` lives under ``spec.devices.requests[]`` -- directly in
+    ``resource.k8s.io/v1beta1``, under ``exactly.deviceClassName`` or one of
+    the ``firstAvailable[].deviceClassName`` candidates in ``v1beta2``/``v1``
+    -- never under ``status.allocation.devices.config``. ``firstAvailable``
+    subrequests surface in allocation results as ``<request>/<index>``; both
+    spellings (and the bare request name) map to the class names seen there.
+    Requests with no class reference (inline ``deviceRequest`` constraints)
+    simply stay unmapped; the allocation result's driver classifies those.
     """
-    devices = allocation.get("devices") or {}
-    classes: list[str] = []
-    for config in devices.get("config") or []:
-        for request in config.get("requests") or []:
-            name = request.get("deviceClassName")
-            if name:
-                classes.append(str(name))
-    # The requested class is authoritative: a claim for a network device may
-    # still be allocated by a driver whose name contains "gpu".
-    if classes:
-        return any(ACCELERATOR_CLASS_RE.search(name) for name in classes)
-    results = devices.get("results")
-    for result in results if isinstance(results, list) else []:
-        for key in ("driver", "pool"):
-            if result.get(key) and ACCELERATOR_CLASS_RE.search(str(result[key])):
-                return True
-    # No class information at all: the usual single-purpose claim is an accelerator claim,
-    # and a zero count would hide it.
+    requests = ((claim.get("spec") or {}).get("devices") or {}).get("requests")
+    out: dict[str, set[str]] = {}
+    for request in requests if isinstance(requests, list) else []:
+        if not isinstance(request, dict):
+            continue
+        name = request.get("name")
+        if not name:
+            continue
+        exactly = request.get("exactly")
+        if isinstance(exactly, dict) and exactly.get("deviceClassName"):
+            out.setdefault(str(name), set()).add(str(exactly["deviceClassName"]))
+        first = request.get("firstAvailable")
+        if isinstance(first, list):
+            for index, option in enumerate(first):
+                if isinstance(option, dict) and option.get("deviceClassName"):
+                    class_name = str(option["deviceClassName"])
+                    out.setdefault(f"{name}/{index}", set()).add(class_name)
+                    out.setdefault(str(name), set()).add(class_name)
+        if request.get("deviceClassName"):  # v1beta1 spelling
+            out.setdefault(str(name), set()).add(str(request["deviceClassName"]))
+    return out
+
+
+def _result_is_accelerator(result: dict, class_map: dict[str, set[str]]) -> bool:
+    """Classify one allocation result; only accelerator devices are billed.
+
+    The requested DeviceClass is authoritative: a claim for a network device
+    may still be allocated by a driver whose name contains "gpu". The class is
+    resolved from the result's ``request`` name first and its ``driver``
+    second -- never from ``pool``, which is the node name on some clusters.
+    With neither class nor driver metadata the result is counted as-is: the
+    usual single-purpose claim is an accelerator claim, and a zero count would
+    hide it.
+    """
+    request = result.get("request")
+    if request:
+        request = str(request)
+        classes = class_map.get(request) or class_map.get(
+            request.rsplit("/", 1)[0], None
+        )
+        if classes:
+            return any(ACCELERATOR_CLASS_RE.search(name) for name in classes)
+    driver = result.get("driver")
+    if driver:
+        return bool(ACCELERATOR_CLASS_RE.search(str(driver)))
     return True
 
 
 def claim_device_counts(claims: dict) -> dict[str, int]:
-    """Map ResourceClaim name -> accelerator count from its allocation."""
+    """Map ResourceClaim name -> accelerator count from its allocation.
+
+    Classification is per allocation result, so a claim mixing accelerators
+    with network or storage devices only bills the accelerator entries.
+    """
     counts: dict[str, int] = {}
     for item in claims.get("items") or []:
         name = (item.get("metadata") or {}).get("name")
         if not name:
             continue
-        allocation = (item.get("status") or {}).get("allocation") or {}
-        devices = allocation.get("devices") or {}
+        class_map = _request_class_map(item)
+        devices = ((item.get("status") or {}).get("allocation") or {}).get(
+            "devices"
+        ) or {}
         results = devices.get("results")
         if not isinstance(results, list):
             results = []
-        counts[name] = len(results) if _claim_has_accelerator_class(allocation) else 0
+        counts[str(name)] = sum(
+            1
+            for result in results
+            if isinstance(result, dict) and _result_is_accelerator(result, class_map)
+        )
     return counts
 
 
@@ -159,17 +207,11 @@ def _quantity(value: object) -> int:
     return 0
 
 
-def container_accelerator_count(pod: dict) -> int:
-    """Accelerators requested as extended resources by the pod's containers.
-
-    Extended resources must set limits equal to requests, so the two are maxed
-    rather than summed; summing would double-count every ordinary accelerator pod.
-    """
+def _containers_accelerator_count(containers: object) -> int:
     total = 0
-    spec = pod.get("spec") or {}
-    for container in (spec.get("containers") or []) + (
-        spec.get("initContainers") or []
-    ):
+    for container in containers if isinstance(containers, list) else []:
+        if not isinstance(container, dict):
+            continue
         resources = container.get("resources") or {}
         requests = resources.get("requests") or {}
         limits = resources.get("limits") or {}
@@ -178,20 +220,53 @@ def container_accelerator_count(pod: dict) -> int:
     return total
 
 
+def container_accelerator_count(pod: dict) -> int:
+    """Accelerators requested as extended resources by the pod's containers.
+
+    Extended resources must set limits equal to requests, so the two are maxed
+    rather than summed; summing would double-count every ordinary accelerator pod.
+
+    Regular initContainers run sequentially before the app containers start
+    and terminate, so their demand does not stack on the app's -- effective
+    pod demand is ``max(app + sidecar initContainers, regular initContainers)``
+    where sidecar initContainers (``restartPolicy: Always``) keep running
+    alongside the app.
+    """
+    spec = pod.get("spec") or {}
+    app = _containers_accelerator_count(spec.get("containers"))
+    sidecar_init = 0
+    regular_init_peak = 0
+    for container in spec.get("initContainers") or []:
+        if not isinstance(container, dict):
+            continue
+        if (container.get("restartPolicy") or "") == "Always":
+            sidecar_init += _containers_accelerator_count([container])
+        else:
+            regular_init_peak = max(
+                regular_init_peak, _containers_accelerator_count([container])
+            )
+    return max(app + sidecar_init, regular_init_peak)
+
+
 def pod_accelerator_count(
     pod: dict,
     claim_counts: dict[str, int],
     default_accelerators: int = 0,
+    claim_names: list[str] | None = None,
 ) -> tuple[int, str]:
     """Return (accelerators, source) for a pod.
 
     Extended resources and DRA claims are summed; a pod uses one mechanism or
-    the other. ``default_accelerators`` is the escape hatch for stacks where neither is
-    visible (for example a simulator that models accelerators as pods); it is only
-    offered to serving pods -- see :func:`pod_is_serving`.
+    the other. ``claim_names`` overrides :func:`pod_claim_names` so a snapshot
+    can bill a claim shared by several pods only once. ``default_accelerators``
+    is the escape hatch for stacks where neither is visible (for example a
+    simulator that models accelerators as pods); it is only offered to serving
+    pods -- see :func:`pod_is_serving`.
     """
     containers = container_accelerator_count(pod)
-    dra = sum(claim_counts.get(name, 0) for name in pod_claim_names(pod))
+    if claim_names is None:
+        claim_names = pod_claim_names(pod)
+    dra = sum(claim_counts.get(name, 0) for name in claim_names)
     if containers and dra:
         return containers + dra, "container+dra"
     if dra:
@@ -206,15 +281,18 @@ def pod_accelerator_count(
 def pod_is_serving(pod: dict) -> bool:
     """True when the pod belongs to a serving stack the harness measures.
 
-    Only serving pods may draw on the ``LLMDBENCH_ACCELERATORS_PER_POD`` fallback:
-    applying it to every pod in a shared namespace would also bill routers,
-    EPPs, and unrelated jobs as accelerator holders. Serving pods are identified the
+    Only serving pods may draw on the ``LLMDBENCH_ACCELERATORS_PER_POD`` fallback
+    and be added to ``pod_startup_times.json`` by this pass: applying either to
+    every pod in a shared namespace would also bill routers, EPPs, and
+    unrelated jobs as accelerator holders. Serving pods are identified the
     same way the rest of the collector discovers them: the
-    ``llm-d.ai/inferenceServing=true`` label (modelservice, standalone, sim)
-    or an ``llm-d.ai/model`` label.
+    ``llm-d.ai/inferenceServing=true`` label (modelservice, sim), the
+    ``stood-up-via=standalone`` label, or an ``llm-d.ai/model`` label.
     """
     labels = (pod.get("metadata") or {}).get("labels") or {}
     if labels.get("llm-d.ai/inferenceServing") == "true":
+        return True
+    if labels.get("stood-up-via") == "standalone":
         return True
     return "llm-d.ai/model" in labels
 
@@ -248,9 +326,13 @@ def build_snapshot(
     """One point-in-time accelerator allocation sample over the serving pods.
 
     ``model_filter`` narrows the sample to one model so a namespace that hosts
-    several does not bill their accelerator-hours to this run's stage.
+    several does not bill their accelerator-hours to this run's stage. A
+    ResourceClaim referenced by several pods is billed once, to the first
+    scheduled pod holding it.
     """
     entries = []
+    labelled_models: set[str] = set()
+    billed_claims: set[str] = set()
     for pod in pods.get("items") or []:
         metadata = pod.get("metadata") or {}
         name = metadata.get("name")
@@ -258,6 +340,8 @@ def build_snapshot(
             continue
         labels = metadata.get("labels") or {}
         model = labels.get("llm-d.ai/model", labels.get("app", ""))
+        if labels.get("llm-d.ai/model"):
+            labelled_models.add(str(labels["llm-d.ai/model"]))
         status = pod.get("status") or {}
         phase = status.get("phase") or ""
         if phase in TERMINAL_PHASES:
@@ -267,7 +351,15 @@ def build_snapshot(
         # The explicit fallback is only offered to serving pods; a namespace
         # also holds routers, EPPs, and unrelated jobs that model no accelerators.
         fallback = default_accelerators if pod_is_serving(pod) else 0
-        accelerators, source = pod_accelerator_count(pod, claim_counts, fallback)
+        claim_names = pod_claim_names(pod)
+        if node:
+            # A claim shared by several pods reserves its devices once; bill
+            # it to the first scheduled pod referencing it in this snapshot.
+            claim_names = [c for c in claim_names if c not in billed_claims]
+            billed_claims.update(pod_claim_names(pod))
+        accelerators, source = pod_accelerator_count(
+            pod, claim_counts, fallback, claim_names
+        )
         entries.append(
             {
                 "name": name,
@@ -283,12 +375,16 @@ def build_snapshot(
         )
 
     if model_filter:
-        # The filter is advisory: a stack whose pods carry no model label (for
-        # example a standalone deployment) must still be accounted, so it only
-        # narrows the sample when it matches at least one pod.
-        filtered = [e for e in entries if e["model"] == model_filter]
-        if filtered:
-            entries = filtered
+        matching = [e for e in entries if e["model"] == model_filter]
+        if matching:
+            entries = matching
+        elif labelled_models:
+            # Every labelled pod belongs to another stack: the measured stack
+            # is at zero replicas (scale-to-zero). Bill nothing rather than
+            # another stack's accelerators.
+            entries = []
+        # No pod carries a llm-d.ai/model label (a standalone deployment):
+        # keep everything; there is nothing to disambiguate.
 
     scheduled = sum(e["accelerators"] for e in entries if e["scheduled"])
     ready = sum(e["accelerators"] for e in entries if e["scheduled"] and e["ready"])
@@ -314,9 +410,20 @@ def _load_json(path: str, default: dict) -> dict:
 
 
 def _save_json(path: str, data: dict) -> None:
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w") as handle:
-        json.dump(data, handle, indent=2)
+    """Write JSON atomically so a SIGTERM mid-write cannot truncate the file."""
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    handle, tmp_path = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".json")
+    try:
+        with os.fdopen(handle, "w") as tmp_file:
+            json.dump(data, tmp_file, indent=2)
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def append_snapshot(path: str, snapshot: dict) -> int:
@@ -367,8 +474,12 @@ def enrich_startup_times(path: str, pods: dict, snapshot: dict) -> int:
     """Add scheduling and accelerator facts to pod_startup_times.json.
 
     The collector's earlier pass owns creation/Ready/startup_seconds; this only
-    fills what it does not know. Entries are added when this pass runs first, or
-    for a pod the other pass never saw, so the two writers cannot leave a gap.
+    fills what it does not know. Only serving pods are handled -- routers,
+    EPPs, and sidecars in a shared namespace must not skew the startup
+    statistics. Entries are added when this pass runs first, or for a serving
+    pod the other pass never saw, so the two writers cannot leave a gap. A
+    ``node`` left empty while the pod was Pending is backfilled once the pod
+    schedules.
     """
     data = _load_json(path, {"collected_at": "", "pods": []})
     if not isinstance(data.get("pods"), list):
@@ -382,7 +493,7 @@ def enrich_startup_times(path: str, pods: dict, snapshot: dict) -> int:
     for entry in snapshot.get("pods") or []:
         name = entry["name"]
         pod = pod_by_name.get(name)
-        if pod is None:
+        if pod is None or not pod_is_serving(pod):
             continue
         target = by_name.get(name)
         if target is None:
@@ -390,6 +501,11 @@ def enrich_startup_times(path: str, pods: dict, snapshot: dict) -> int:
             added += 1
             continue
         changed = False
+        node = (pod.get("spec") or {}).get("nodeName") or ""
+        if node and not target.get("node"):
+            # First seen while Pending: the node is known once the pod schedules.
+            target["node"] = node
+            changed = True
         if (
             entry["accelerators"]
             and target.get("accelerators") != entry["accelerators"]
@@ -443,6 +559,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     snap.add_argument("--collection-error", default="", help="why a lookup failed")
     snap.add_argument(
+        "--claims-error",
+        default="",
+        help="why the ResourceClaim lookup failed (ignored when no pod uses claims)",
+    )
+    snap.add_argument(
         "--model-filter",
         default=os.environ.get("LLMDBENCH_HARNESS_STACK_NAME", ""),
         help="only sample pods of this llm-d.ai/model",
@@ -453,12 +574,22 @@ def main(argv: list[str] | None = None) -> int:
     pods = _read_json_file(args.pods, {"items": []})
     claims = _read_json_file(args.claims, {"items": []})
     claim_counts = claim_device_counts(claims)
+    claims_error = args.claims_error
+    if claims_error and not any(
+        pod_claim_names(pod) for pod in pods.get("items") or []
+    ):
+        # No pod references a ResourceClaim: the cluster does not use DRA
+        # (the API may not even exist), and pods still count via their
+        # container requests. Only a failed lookup that could hide claimed
+        # accelerators is a collection error.
+        claims_error = ""
+    collection_error = args.collection_error or claims_error
     snapshot = build_snapshot(
         pods,
         claim_counts,
         args.timestamp,
         max(args.default_accelerators, 0),
-        args.collection_error,
+        collection_error,
         args.model_filter,
     )
     kept = append_snapshot(args.out, snapshot)

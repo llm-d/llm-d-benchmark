@@ -45,7 +45,7 @@ def _report(
 
 
 def test_allocated_ready_and_cold_start_accelerator_hours(tmp_path: Path) -> None:
-    # One GPU allocated for 2 hours, serving all but the first 480 s. A real
+    # One accelerator allocated for 2 hours, serving all but the first 480 s. A real
     # collector ticks until the stage ends, so the series reaches window end.
     report = _report(
         tmp_path,
@@ -78,7 +78,7 @@ def test_allocated_ready_and_cold_start_accelerator_hours(tmp_path: Path) -> Non
 
 
 def test_window_clips_the_integral(tmp_path: Path) -> None:
-    # 1 GPU until the scale-up at +600 s, then 4 GPUs; only +300..+900 s counts.
+    # 1 accelerator until the scale-up at +600 s, then 4 accelerators; only +300..+900 s counts.
     report = _report(
         tmp_path,
         [
@@ -100,13 +100,13 @@ def test_window_clips_the_integral(tmp_path: Path) -> None:
     assert accelerator_hours["mean_allocated_accelerators"] == pytest.approx(2.5)
 
     # The series before the scale-up is held across the window start: the first
-    # 300 s are billed at 1 GPU even though no sample falls in that interval.
+    # 300 s are billed at 1 accelerator even though no sample falls in that interval.
     assert accelerator_hours["allocated_accelerator_hours"] == pytest.approx(
         (300 * 1 + 300 * 4) / 3600, abs=1e-4
     )
 
 
-def test_failed_sample_is_a_gap_not_zero_gpus(tmp_path: Path) -> None:
+def test_failed_sample_is_a_gap_not_zero_accelerators(tmp_path: Path) -> None:
     failed = _snapshot(BASE, 0, 0)
     failed["collection_error"] = "kubectl get pods failed"
     report = _report(
@@ -138,6 +138,64 @@ def test_stopped_early_collector_is_flagged_by_coverage(tmp_path: Path) -> None:
     accelerator_hours = report["results"]["observability"]["accelerator_hours"]
     assert accelerator_hours["allocated_accelerator_hours"] == 32.0
     assert accelerator_hours["coverage_fraction"] == pytest.approx(0.2521, abs=1e-4)
+
+
+def test_single_sample_reports_no_coverage(tmp_path: Path) -> None:
+    # A collector that dies after one tick observed a point, not a window:
+    # coverage is ~0, consistent with a collector that died after two ticks.
+    # The integral still holds the sample to window end.
+    report = _report(
+        tmp_path,
+        [_snapshot(BASE, 8, 8)],
+        window=(BASE, BASE + timedelta(seconds=7200)),
+    )
+
+    accelerator_hours = report["results"]["observability"]["accelerator_hours"]
+    assert accelerator_hours["allocated_accelerator_hours"] == 16.0
+    assert accelerator_hours["coverage_fraction"] == 0.0
+
+
+def test_mid_window_outage_lowers_coverage(tmp_path: Path) -> None:
+    # Ticks every 15 s for the whole window, but every tick in [1800, 3600)
+    # failed: the outage removes a quarter of the observed span instead of
+    # silently reporting coverage 1.0.
+    snapshots = []
+    for t in range(0, 7200, 15):
+        snapshot = _snapshot(BASE + timedelta(seconds=t), 16, 16)
+        if 1800 <= t < 3600:
+            snapshot["collection_error"] = "kubectl get pods failed"
+        snapshots.append(snapshot)
+    report = _report(
+        tmp_path,
+        snapshots,
+        window=(BASE, BASE + timedelta(seconds=7200)),
+    )
+
+    accelerator_hours = report["results"]["observability"]["accelerator_hours"]
+    assert accelerator_hours["collection_errors"] == 120
+    assert accelerator_hours["coverage_fraction"] == pytest.approx(0.75, abs=1e-4)
+
+
+def test_collection_errors_are_windowed(tmp_path: Path) -> None:
+    # An error from before the stage window does not count against this stage;
+    # the window itself was fully observed.
+    snapshots = [
+        _snapshot(BASE - timedelta(seconds=1800), 1, 1),
+        _snapshot(BASE - timedelta(seconds=900), 1, 1),
+        _snapshot(BASE, 1, 1),
+        _snapshot(BASE + timedelta(seconds=3600), 1, 1),
+        _snapshot(BASE + timedelta(seconds=7200), 1, 1),
+    ]
+    snapshots[0]["collection_error"] = "kubectl get pods failed"
+    report = _report(
+        tmp_path,
+        snapshots,
+        window=(BASE, BASE + timedelta(seconds=7200)),
+    )
+
+    accelerator_hours = report["results"]["observability"]["accelerator_hours"]
+    assert accelerator_hours["collection_errors"] == 0
+    assert accelerator_hours["coverage_fraction"] == 1.0
 
 
 def test_a_single_sample_has_no_elapsed_time(tmp_path: Path) -> None:

@@ -838,12 +838,9 @@ def _build_accelerator_hours(
     ).get("snapshots", [])
 
     samples: list[tuple[Any, float, float]] = []
-    errors = 0
+    error_times: list[Any] = []
+    all_times: list[Any] = []
     for snapshot in snapshots:
-        if snapshot.get("collection_error"):
-            # A failed lookup is a gap, not zero accelerators.
-            errors += 1
-            continue
         try:
             ts = datetime.fromisoformat(
                 str(snapshot.get("timestamp", "")).replace("Z", "+00:00")
@@ -852,6 +849,11 @@ def _build_accelerator_hours(
             continue
         if ts.tzinfo is None:
             ts = ts.replace(tzinfo=timezone.utc)
+        all_times.append(ts)
+        if snapshot.get("collection_error"):
+            # A failed lookup is a gap, not zero accelerators.
+            error_times.append(ts)
+            continue
         samples.append(
             (
                 ts,
@@ -898,24 +900,39 @@ def _build_accelerator_hours(
         return {}
 
     # Coverage measures what the samples actually observed, not what the
-    # integral extrapolated: the observed span runs from the first sample to
-    # one sampling interval (the median gap) past the last. A lone sample
-    # carries no cadence, so its observation is assumed to hold to window end.
+    # integral extrapolated: the observed span runs from the first valid
+    # sample to one sampling interval (the median gap across all snapshots,
+    # failed ones included) past the last. Each failed snapshot inside the
+    # window removes one sampling interval from that span, so a mid-window
+    # outage lowers coverage even when the collector keeps ticking around it.
+    # A lone sample carries no cadence and observes nothing.
+    ticks = sorted(all_times)
     gaps = sorted(
-        (samples[i + 1][0] - samples[i][0]).total_seconds()
-        for i in range(len(samples) - 1)
+        (ticks[i + 1] - ticks[i]).total_seconds() for i in range(len(ticks) - 1)
     )
-    hold = gaps[len(gaps) // 2] if gaps else None
+    cadence = gaps[len(gaps) // 2] if gaps else 0.0
     observed_low = max(start, samples[0][0])
-    if hold is None:
-        hold = max((end - samples[-1][0]).total_seconds(), 0.0)
-    observed_high = min(end, samples[-1][0] + timedelta(seconds=hold))
-    observed_seconds = (
-        max((observed_high - observed_low).total_seconds(), 0.0)
-        if observed_high > observed_low
-        else 0.0
+    observed_high = min(end, samples[-1][0] + timedelta(seconds=cadence))
+    error_intervals = sorted(
+        (ts, ts + timedelta(seconds=cadence)) for ts in error_times if start <= ts < end
     )
+    merged: list[list[Any]] = []
+    for low, high in error_intervals:
+        if merged and low <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], high)
+        else:
+            merged.append([low, high])
+    observed_seconds = 0.0
+    if observed_high > observed_low:
+        observed_seconds = (observed_high - observed_low).total_seconds()
+        for low, high in merged:
+            overlap_low = max(low, observed_low)
+            overlap_high = min(high, observed_high)
+            if overlap_high > overlap_low:
+                observed_seconds -= (overlap_high - overlap_low).total_seconds()
+        observed_seconds = max(observed_seconds, 0.0)
 
+    errors = sum(1 for ts in error_times if start <= ts < end)
     allocated_hours = allocated_seconds / 3600.0
     ready_hours = ready_seconds / 3600.0
     cold_start_hours = max(allocated_hours - ready_hours, 0.0)

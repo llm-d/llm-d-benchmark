@@ -636,7 +636,7 @@ collect_metrics_snapshot() {
 #
 # Accelerators are requested either as extended resources (nvidia.com/gpu and friends)
 # or, on clusters that use Dynamic Resource Allocation, through a ResourceClaim
-# whose device count never appears in it. Counting only container requests
+# whose device count never appears in the pod spec. Counting only container requests
 # reports zero accelerator-hours on DRA clusters, so both are read here.
 collect_accelerator_allocation() {
     local namespace="${LLMDBENCH_VLLM_COMMON_NAMESPACE:-default}"
@@ -659,11 +659,15 @@ collect_accelerator_allocation() {
     fi
     printf '%s' "$pods_json" > "$pods_raw"
 
-    # ResourceClaims only exist on clusters with DRA. A missing API or RBAC is not
-    # a collection failure: pods using extended resources still count below.
+    # ResourceClaims only exist on clusters with DRA. A missing API or missing
+    # RBAC is passed to accelerator_accounting.py via --claims-error, which
+    # records it as a collection error only when some pod actually references
+    # a claim (pods using extended resources still count below either way).
+    local claims_error=""
     if ! $kubectl_cmd --namespace "$namespace" get resourceclaims -o json \
         > "$claims_raw" 2>>"$debug_log"; then
         echo '{"items":[]}' > "$claims_raw"
+        claims_error="kubectl get resourceclaims failed (see raw/collection_debug.log)"
     fi
 
     local output
@@ -675,7 +679,8 @@ collect_accelerator_allocation() {
         --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         --default-accelerators "${LLMDBENCH_ACCELERATORS_PER_POD:-0}" \
         --model-filter "$model_filter" \
-        --collection-error "$collect_error" 2>>"$debug_log"); then
+        --collection-error "$collect_error" \
+        --claims-error "$claims_error" 2>>"$debug_log"); then
         echo "Warning: Accelerator allocation snapshot failed (see $debug_log)" >&2
         return 0
     fi
