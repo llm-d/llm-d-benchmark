@@ -66,6 +66,7 @@ workload/
     collect_metrics.sh
     dpc_log_parser.py
     fma_functions.py
+    gpu_accounting.py
     guidellm-llm-d-benchmark.sh             # guidellm harness wrapper
     harness_api_key.sh
     inference-perf-lifecycle.sh
