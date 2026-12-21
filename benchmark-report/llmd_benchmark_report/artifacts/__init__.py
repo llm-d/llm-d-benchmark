@@ -15,10 +15,14 @@ from .registry import (
     register,
 )
 
+# Kinds register on import, so load_artifact() reads them.
+from .calibration_report import CalibrationReportV01  # noqa: E402
+
 __all__ = [
     "LEGACY_BENCHMARK_REPORT_VERSIONS",
     "Artifact",
     "ArtifactHeader",
+    "CalibrationReportV01",
     "Producer",
     "Run",
     "RunTime",

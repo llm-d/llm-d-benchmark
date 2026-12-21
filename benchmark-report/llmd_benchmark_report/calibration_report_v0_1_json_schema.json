@@ -1,0 +1,420 @@
+{
+  "$defs": {
+    "CalibrationProbe": {
+      "additionalProperties": false,
+      "description": "One measured stage: a request rate offered to the whole pool.",
+      "properties": {
+        "phase": {
+          "description": "Search phase that ran the probe.",
+          "enum": [
+            "ladder",
+            "bisect",
+            "hold"
+          ],
+          "title": "Phase",
+          "type": "string"
+        },
+        "offered_rate": {
+          "description": "Request rate offered to the whole pool, in requests per second.",
+          "exclusiveMinimum": 0,
+          "title": "Offered Rate",
+          "type": "number"
+        },
+        "seconds": {
+          "description": "Length of the stage, in seconds.",
+          "exclusiveMinimum": 0,
+          "title": "Seconds",
+          "type": "integer"
+        },
+        "ttft_p90": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "P90 time to first token, in seconds. Null when the run reported no stage.",
+          "title": "Ttft P90"
+        },
+        "failures": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Failed requests. Null when the run reported no stage.",
+          "title": "Failures"
+        },
+        "mean_latency": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Mean request latency, in seconds. Null when the run reported no stage.",
+          "title": "Mean Latency"
+        },
+        "meets_slo": {
+          "description": "Whether the stage met ``slo``.",
+          "title": "Meets Slo",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "phase",
+        "offered_rate",
+        "seconds",
+        "meets_slo"
+      ],
+      "title": "CalibrationProbe",
+      "type": "object"
+    },
+    "CalibrationSlo": {
+      "additionalProperties": false,
+      "description": "The SLO a probe had to meet to pass.",
+      "properties": {
+        "ttft_p90_seconds": {
+          "description": "Upper bound on the P90 time to first token, in seconds.",
+          "exclusiveMinimum": 0,
+          "title": "Ttft P90 Seconds",
+          "type": "number"
+        },
+        "failures": {
+          "default": 0,
+          "description": "Failed requests a passing probe may have.",
+          "minimum": 0,
+          "title": "Failures",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ttft_p90_seconds"
+      ],
+      "title": "CalibrationSlo",
+      "type": "object"
+    },
+    "Producer": {
+      "additionalProperties": false,
+      "description": "Tool that wrote the artifact.",
+      "properties": {
+        "name": {
+          "description": "Tool name, e.g. llm-d-benchmark.",
+          "title": "Name",
+          "type": "string"
+        },
+        "version": {
+          "description": "Tool version.",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "title": "Producer",
+      "type": "object"
+    },
+    "Run": {
+      "additionalProperties": false,
+      "description": "Benchmark run details.",
+      "properties": {
+        "uid": {
+          "description": "Unique ID for this specific artifact.",
+          "title": "Uid",
+          "type": "string"
+        },
+        "eid": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Experiment ID, common across artifacts from a particular experiment.",
+          "title": "Eid"
+        },
+        "cid": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Cluster ID, unique to a particular cluster.",
+          "title": "Cid"
+        },
+        "pid": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Pod ID, unique to a workload generating and/or data collecting pod.",
+          "title": "Pid"
+        },
+        "time": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunTime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Time details of experiment."
+        },
+        "user": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Username that executed experiment.",
+          "title": "User"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "User-provided description of the experiment.",
+          "title": "Description"
+        },
+        "keywords": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "User-provided keywords/tags for the experiment.",
+          "title": "Keywords"
+        }
+      },
+      "required": [
+        "uid"
+      ],
+      "title": "Run",
+      "type": "object"
+    },
+    "RunTime": {
+      "additionalProperties": false,
+      "description": "Time details of experiment.",
+      "properties": {
+        "start": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO-8601 timestamp for experiment start.",
+          "title": "Start"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO-8601 timestamp for experiment end.",
+          "title": "End"
+        },
+        "duration": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO-8601 duration for experiment.",
+          "title": "Duration"
+        }
+      },
+      "title": "RunTime",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "A serving-capacity calibration: R, the rate it came from, and every probe.",
+  "properties": {
+    "kind": {
+      "const": "calibration-report",
+      "title": "Kind",
+      "type": "string"
+    },
+    "version": {
+      "description": "Schema version of this kind.",
+      "title": "Version",
+      "type": "string"
+    },
+    "run": {
+      "$ref": "#/$defs/Run",
+      "description": "Run details. ``run.uid`` identifies this artifact."
+    },
+    "producer": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Producer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Tool and version that wrote the artifact."
+    },
+    "derived_from": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "``run.uid`` of each artifact this one was built from.",
+      "title": "Derived From"
+    },
+    "calibration": {
+      "const": "serving-capacity",
+      "description": "What was calibrated.",
+      "title": "Calibration",
+      "type": "string"
+    },
+    "slo": {
+      "$ref": "#/$defs/CalibrationSlo",
+      "description": "The SLO every probe was judged against."
+    },
+    "replicas": {
+      "description": "Replicas the pool was held at while probing.",
+      "exclusiveMinimum": 0,
+      "title": "Replicas",
+      "type": "integer"
+    },
+    "serving_capacity": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "R: ``chosen_rate / replicas``, in requests per second per replica, rounded\nto 3 decimals. Null when no probe met the SLO.",
+      "title": "Serving Capacity"
+    },
+    "chosen_rate": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The highest offered rate that met the SLO. Null when none did.",
+      "title": "Chosen Rate"
+    },
+    "confirmed": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Result of the hold phase. Null when no hold ran; false when the hold\nmissed and ``chosen_rate`` fell back to a lower rate that passed.",
+      "title": "Confirmed"
+    },
+    "may_be_higher": {
+      "default": false,
+      "description": "Every ladder probe passed, so R may lie above the highest rate offered.",
+      "title": "May Be Higher",
+      "type": "boolean"
+    },
+    "probes": {
+      "description": "Every probe, in the order it ran.",
+      "items": {
+        "$ref": "#/$defs/CalibrationProbe"
+      },
+      "minItems": 1,
+      "title": "Probes",
+      "type": "array"
+    }
+  },
+  "required": [
+    "kind",
+    "version",
+    "run",
+    "calibration",
+    "slo",
+    "replicas",
+    "probes"
+  ],
+  "title": "CalibrationReportV01",
+  "type": "object"
+}

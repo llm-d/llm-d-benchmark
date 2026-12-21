@@ -1,0 +1,36 @@
+# Artifact kind
+kind: calibration-report
+# Schema version of this kind
+version: '0.1'
+run:
+  # Unique ID of this calibration report
+  uid: 7c1e0f3a9b2d4e58a6f1c0d2e3b4a596
+  # Experiment ID, shared with the benchmark reports of the probes
+  eid: d9c5a5ddce6c2f885a9f8e6a6a6db0fb
+producer:
+  name: llm-d-benchmark
+  version: 0.6.0
+# What was calibrated
+calibration: serving-capacity
+# The SLO each probe was judged against
+slo:
+  ttft_p90_seconds: 2.0
+  failures: 0
+# Replicas the pool was held at
+replicas: 2
+# R, requests per second per replica: chosen_rate / replicas
+serving_capacity: 6.5
+# Highest offered rate that met the SLO
+chosen_rate: 13.0
+# The hold at chosen_rate passed
+confirmed: true
+# Not every ladder rate passed, so the knee is bracketed
+may_be_higher: false
+probes:
+- {phase: ladder, offered_rate: 4.0, seconds: 120, ttft_p90: 0.41, failures: 0, mean_latency: 3.2, meets_slo: true}
+- {phase: ladder, offered_rate: 8.0, seconds: 120, ttft_p90: 0.62, failures: 0, mean_latency: 3.9, meets_slo: true}
+- {phase: ladder, offered_rate: 16.0, seconds: 120, ttft_p90: 4.8, failures: 0, mean_latency: 9.6, meets_slo: false}
+- {phase: bisect, offered_rate: 12.0, seconds: 120, ttft_p90: 1.1, failures: 0, mean_latency: 4.7, meets_slo: true}
+- {phase: bisect, offered_rate: 14.0, seconds: 120, ttft_p90: 2.6, failures: 0, mean_latency: 6.1, meets_slo: false}
+- {phase: bisect, offered_rate: 13.0, seconds: 120, ttft_p90: 1.7, failures: 0, mean_latency: 5.3, meets_slo: true}
+- {phase: hold, offered_rate: 13.0, seconds: 600, ttft_p90: 1.8, failures: 0, mean_latency: 5.4, meets_slo: true}
