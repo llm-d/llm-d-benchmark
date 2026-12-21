@@ -35,7 +35,7 @@ Harness Pod (in-cluster)
 
 ### Data Flow
 
-1. **Collection** (`collect_metrics.sh`): Discovers vLLM pods via label selectors, scrapes Prometheus `/metrics` endpoints every 15s via direct HTTP to pod IPs. Also collects one-time infrastructure snapshots (replica counts, startup times) and one GPU-allocation sample per interval (see [GPU-Hour Accounting](#gpu-hour-accounting)).
+1. **Collection** (`collect_metrics.sh`): Discovers vLLM pods via label selectors, scrapes Prometheus `/metrics` endpoints every 15s via direct HTTP to pod IPs. Also collects one-time infrastructure snapshots (replica counts, startup times) and one GPU-allocation sample per interval (see [GPU-Hour Accounting](#gpu-hour-accounting-gpu_allocation_timeseriesjson)).
 2. **Processing** (`process_metrics.py`): Parses raw `.log` files, aggregates per-pod statistics (mean, stddev, min, max, p25/p50/p75/p90/p95/p99). Computes ratio metrics (e.g., prefix cache hit rate).
 3. **Report Integration** (`metrics_processor.py`): Loads processed summaries and feeds them into the benchmark report under `results.observability`.
 
