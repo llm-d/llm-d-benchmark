@@ -185,7 +185,8 @@ def pod_gpu_count(
 
     Extended resources and DRA claims are summed; a pod uses one mechanism or
     the other. ``default_gpus`` is the escape hatch for stacks where neither is
-    visible (for example a simulator that models GPUs as pods).
+    visible (for example a simulator that models GPUs as pods); it is only
+    offered to serving pods -- see :func:`pod_is_serving`.
     """
     containers = container_gpu_count(pod)
     dra = sum(claim_counts.get(name, 0) for name in pod_claim_names(pod))
@@ -198,6 +199,22 @@ def pod_gpu_count(
     if default_gpus > 0:
         return default_gpus, "default"
     return 0, "none"
+
+
+def pod_is_serving(pod: dict) -> bool:
+    """True when the pod belongs to a serving stack the harness measures.
+
+    Only serving pods may draw on the ``LLMDBENCH_GPUS_PER_POD`` fallback:
+    applying it to every pod in a shared namespace would also bill routers,
+    EPPs, and unrelated jobs as GPU holders. Serving pods are identified the
+    same way the rest of the collector discovers them: the
+    ``llm-d.ai/inferenceServing=true`` label (modelservice, standalone, sim)
+    or an ``llm-d.ai/model`` label.
+    """
+    labels = (pod.get("metadata") or {}).get("labels") or {}
+    if labels.get("llm-d.ai/inferenceServing") == "true":
+        return True
+    return "llm-d.ai/model" in labels
 
 
 def pod_is_ready(pod: dict) -> bool:
@@ -245,7 +262,10 @@ def build_snapshot(
             continue
         spec = pod.get("spec") or {}
         node = spec.get("nodeName") or ""
-        gpus, source = pod_gpu_count(pod, claim_counts, default_gpus)
+        # The explicit fallback is only offered to serving pods; a namespace
+        # also holds routers, EPPs, and unrelated jobs that model no GPUs.
+        fallback = default_gpus if pod_is_serving(pod) else 0
+        gpus, source = pod_gpu_count(pod, claim_counts, fallback)
         entries.append(
             {
                 "name": name,
@@ -320,6 +340,12 @@ def _startup_entry(pod: dict, snapshot_entry: dict) -> dict:
     startup_seconds = None
     if creation and ready_ts:
         startup_seconds = round((ready_ts - creation).total_seconds(), 1)
+    scheduled_ts = pod_scheduled_timestamp(pod)
+    cold_start = None
+    if scheduled_ts and ready_ts:
+        scheduled = parse_timestamp(scheduled_ts)
+        if scheduled:
+            cold_start = round((ready_ts - scheduled).total_seconds(), 1)
     return {
         "name": metadata.get("name", ""),
         "node": (pod.get("spec") or {}).get("nodeName") or "",
@@ -328,9 +354,10 @@ def _startup_entry(pod: dict, snapshot_entry: dict) -> dict:
         "creation_timestamp": metadata.get("creationTimestamp", ""),
         "ready_timestamp": format_timestamp(ready_ts) if ready_ts else None,
         "startup_seconds": startup_seconds,
-        "scheduled_timestamp": pod_scheduled_timestamp(pod),
+        "scheduled_timestamp": scheduled_ts,
         "gpus": snapshot_entry["gpus"],
         "gpu_source": snapshot_entry["gpu_source"],
+        "cold_start_seconds": cold_start,
     }
 
 
@@ -357,10 +384,9 @@ def enrich_startup_times(path: str, pods: dict, snapshot: dict) -> int:
             continue
         target = by_name.get(name)
         if target is None:
-            target = _startup_entry(pod, entry)
-            data["pods"].append(target)
-            by_name[name] = target
+            data["pods"].append(_startup_entry(pod, entry))
             added += 1
+            continue
         changed = False
         if entry["gpus"] and target.get("gpus") != entry["gpus"]:
             target["gpus"] = entry["gpus"]

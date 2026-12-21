@@ -45,12 +45,14 @@ def _report(
 
 
 def test_allocated_ready_and_cold_start_gpu_hours(tmp_path: Path) -> None:
-    # One GPU allocated for 2 hours, serving all but the first 480 s.
+    # One GPU allocated for 2 hours, serving all but the first 480 s. A real
+    # collector ticks until the stage ends, so the series reaches window end.
     report = _report(
         tmp_path,
         [
             _snapshot(BASE, 1, 0),
             _snapshot(BASE + timedelta(seconds=480), 1, 1),
+            _snapshot(BASE + timedelta(seconds=7200), 1, 1),
         ],
         window=(BASE, BASE + timedelta(seconds=7200)),
     )
@@ -110,6 +112,24 @@ def test_failed_sample_is_a_gap_not_zero_gpus(tmp_path: Path) -> None:
     assert gpu_hours["allocated_gpu_hours"] == 2.0
     # Half the window has no observation at all.
     assert gpu_hours["coverage_fraction"] == 0.5
+
+
+def test_stopped_early_collector_is_flagged_by_coverage(tmp_path: Path) -> None:
+    # The collector dies at +1800 s of a 7200 s stage. The integral still
+    # holds the last sample to window end -- a stopped collector must not make
+    # the run look cheap -- but coverage reports only what was observed.
+    snapshots = [
+        _snapshot(BASE + timedelta(seconds=t), 16, 16) for t in range(0, 1801, 15)
+    ]
+    report = _report(
+        tmp_path,
+        snapshots,
+        window=(BASE, BASE + timedelta(seconds=7200)),
+    )
+
+    gpu_hours = report["results"]["observability"]["gpu_hours"]
+    assert gpu_hours["allocated_gpu_hours"] == 32.0
+    assert gpu_hours["coverage_fraction"] == pytest.approx(0.2521, abs=1e-4)
 
 
 def test_a_single_sample_has_no_elapsed_time(tmp_path: Path) -> None:

@@ -264,7 +264,7 @@ Every collection interval, `collect_gpu_allocation()` records one sample of how 
 | `ready_gpu_hours` | `H_ready = (1/3600) Σ G_ready(t) Δt` - GPUs on pods already Ready and serving |
 | `cold_start_gpu_hours` | `H_alloc - H_ready` - allocated GPU time that served no request |
 | `overhead_gpu_fraction` | `cold_start_gpu_hours / allocated_gpu_hours` |
-| `coverage_fraction` | Share of the stage window the samples actually observe. A collector that stopped early cannot pass as a cheap run. |
+| `coverage_fraction` | Share of the stage window the samples actually observe: from the first sample to one sampling interval (median gap) past the last. The integral still holds the last sample's counts to window end — a collector that stopped early cannot make the run look cheap — so read this field to detect that. |
 | `peak_*_gpus` / `mean_*_gpus` | Peak and time-weighted mean GPU counts |
 | `samples` / `collection_errors` | Snapshots inside the window, and failed lookups excluded as gaps rather than counted as zero GPUs |
 | `units` / `window_start` / `window_end` / `window_seconds` | Scope of the integral |
@@ -273,7 +273,7 @@ Every collection interval, `collect_gpu_allocation()` records one sample of how 
 
 - **Extended resources** - `nvidia.com/gpu`, `amd.com/gpu`, `intel.com/gpu`, `google.com/tpu` in each container's `resources`. Requests and limits are maxed, not summed (Kubernetes requires them equal for extended resources; summing would double-count), and the value may be an integer or a string quantity.
 - **Dynamic Resource Allocation** - on DRA clusters the pod spec requests no `nvidia.com/gpu` (allocatable is often `0`); the GPUs live in a `ResourceClaim`. Claims are resolved from `spec.resourceClaims[].resourceClaimName` and `status.resourceClaimStatuses[].resourceClaimName` (a template-generated claim name is only written to the status), and the count is the number of devices in `status.allocation.devices.results[]`. A claim whose requested `deviceClassName` names a non-accelerator (`example.com/nic`) contributes nothing; with no class information at all the claim is counted, since a single-purpose claim is normally a GPU claim.
-- **Explicit fallback** - `LLMDBENCH_GPUS_PER_POD` applies only when a pod exposes neither, for stacks that model GPUs as pods (for example inference simulators). `gpu_source=default` records that the count was assumed, so a report cannot pass an assumption off as a measurement.
+- **Explicit fallback** - `LLMDBENCH_GPUS_PER_POD` applies only when a serving pod (labelled `llm-d.ai/inferenceServing=true` or carrying `llm-d.ai/model`) exposes neither mechanism, for stacks that model GPUs as pods (for example inference simulators). Routers, EPPs, and unrelated jobs in the namespace are never billed by the fallback. `gpu_source=default` records that the count was assumed, so a report cannot pass an assumption off as a measurement.
 
 Pods are filtered to `LLMDBENCH_HARNESS_STACK_NAME` when that matches at least one pod's `llm-d.ai/model` (or `app`) label, so a shared namespace does not bill another stack's GPUs to this stage. A stack whose pods carry no model label is still accounted. Pending pods that are not yet bound hold no GPUs (`scheduled=false`); Succeeded and Failed pods are dropped.
 

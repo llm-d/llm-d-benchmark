@@ -824,13 +824,14 @@ def _build_gpu_hours(
     ``allocated_gpu_hours`` counts every GPU on a scheduled pod -- the moment
     the scheduler binds the pod is when the accelerator is reserved and billed,
     which is before Ready while the weights load. ``ready_gpu_hours`` counts only
-    pods already serving. The difference is the cold-start overhead, and
-    ``coverage_fraction`` says how much of the window the samples actually
-    observe, so a collector that stopped early cannot pass as a cheap run.
+    pods already serving. The difference is the cold-start overhead. The last
+    sample's counts are held to window end on purpose, so a collector that
+    stopped early cannot make the run look cheap; ``coverage_fraction`` says how
+    much of the window the samples actually observed and exposes exactly that.
 
     Returns an empty dict when there is nothing to integrate.
     """
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
 
     snapshots = _load_json(
         os.path.join(metrics_dir, "processed", "gpu_allocation_timeseries.json")
@@ -877,6 +878,10 @@ def _build_gpu_hours(
     for index, (ts, allocated, ready) in enumerate(samples):
         if ts > end:
             break
+        # Zero-order hold: each sample holds until the next; the last one holds
+        # to window end. That is deliberate -- a collector that stopped early
+        # must not make the run look cheap -- and coverage_fraction below is
+        # what exposes the extrapolated tail.
         next_ts = samples[index + 1][0] if index + 1 < len(samples) else end
         low = max(ts, start)
         high = min(next_ts, end)
@@ -892,6 +897,25 @@ def _build_gpu_hours(
     if covered_seconds <= 0:
         return {}
 
+    # Coverage measures what the samples actually observed, not what the
+    # integral extrapolated: the observed span runs from the first sample to
+    # one sampling interval (the median gap) past the last. A lone sample
+    # carries no cadence, so its observation is assumed to hold to window end.
+    gaps = sorted(
+        (samples[i + 1][0] - samples[i][0]).total_seconds()
+        for i in range(len(samples) - 1)
+    )
+    hold = gaps[len(gaps) // 2] if gaps else None
+    observed_low = max(start, samples[0][0])
+    if hold is None:
+        hold = max((end - samples[-1][0]).total_seconds(), 0.0)
+    observed_high = min(end, samples[-1][0] + timedelta(seconds=hold))
+    observed_seconds = (
+        max((observed_high - observed_low).total_seconds(), 0.0)
+        if observed_high > observed_low
+        else 0.0
+    )
+
     allocated_hours = allocated_seconds / 3600.0
     ready_hours = ready_seconds / 3600.0
     cold_start_hours = max(allocated_hours - ready_hours, 0.0)
@@ -903,7 +927,7 @@ def _build_gpu_hours(
         "samples": sum(1 for ts, _, _ in samples if start <= ts < end),
         "collection_errors": errors,
         "coverage_fraction": round(
-            covered_seconds / window_seconds if window_seconds > 0 else 0.0, 4
+            observed_seconds / window_seconds if window_seconds > 0 else 0.0, 4
         ),
         "allocated_gpu_hours": round(allocated_hours, 4),
         "ready_gpu_hours": round(ready_hours, 4),

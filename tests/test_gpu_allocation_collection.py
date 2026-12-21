@@ -215,6 +215,41 @@ def test_default_gpus_per_pod_is_the_last_resort(tmp_path: Path) -> None:
     assert snapshot["pods"][0]["gpu_source"] == "default"
 
 
+def test_default_gpus_skip_non_serving_pods(tmp_path: Path) -> None:
+    # The fallback exists for serving stacks that model GPUs as pods; routers
+    # and other infrastructure in the same namespace must not be billed.
+    router = {
+        "metadata": {
+            "name": "router-7d4f9b8c5-podx",
+            "creationTimestamp": "2026-10-01T00:00:00Z",
+            "labels": {"app.kubernetes.io/name": "llm-d-router"},
+        },
+        "spec": {"nodeName": "node-1", "containers": [{"name": "router"}]},
+        "status": {
+            "phase": "Running",
+            "conditions": [
+                {
+                    "type": "Ready",
+                    "status": "True",
+                    "lastTransitionTime": "2026-10-01T00:01:00Z",
+                }
+            ],
+        },
+    }
+    snapshot, _ = _run(
+        tmp_path,
+        [_pod("m-decode-a"), router],
+        env={"LLMDBENCH_GPUS_PER_POD": "4"},
+    )
+
+    by_name = {p["name"]: p for p in snapshot["pods"]}
+    assert by_name["m-decode-a"]["gpus"] == 4
+    assert by_name["m-decode-a"]["gpu_source"] == "default"
+    assert by_name["router-7d4f9b8c5-podx"]["gpus"] == 0
+    assert by_name["router-7d4f9b8c5-podx"]["gpu_source"] == "none"
+    assert snapshot["scheduled_gpus"] == 4
+
+
 def test_model_filter_excludes_other_stacks(tmp_path: Path) -> None:
     snapshot, _ = _run(
         tmp_path,
