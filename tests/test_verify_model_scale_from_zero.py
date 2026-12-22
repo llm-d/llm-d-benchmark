@@ -30,7 +30,9 @@ def _target(replicas, min_replicas=0):
 
 
 def _wake(monkeypatch, replicas, min_replicas=0, response=("", None)):
+    """*response*: one curl result, or one per attempt."""
     calls = []
+    responses = response if isinstance(response, list) else [response] * 2
     monkeypatch.setattr(
         base,
         "discover_scale_targets",
@@ -39,7 +41,7 @@ def _wake(monkeypatch, replicas, min_replicas=0, response=("", None)):
     monkeypatch.setattr(
         BaseSmoketest,
         "_curl_post",
-        staticmethod(lambda *a: calls.append(a) or response),
+        staticmethod(lambda *a: calls.append(a) or responses[len(calls) - 1]),
     )
     context = MagicMock(deployed_methods=["kustomize"], namespace="ns")
     verified = step.VerifyModelStep._wake_from_zero(
@@ -80,6 +82,19 @@ def test_completion_naming_the_model_verifies_it(monkeypatch):
 def test_unverified_wake_falls_back_to_probe(monkeypatch, response):
     _, verified = _wake(monkeypatch, 1, response=response)
     assert verified is False
+
+
+FAILED = ("", "Curl POST returned HTTP 503")
+
+
+@pytest.mark.parametrize(
+    "replicas, calls_made, verified", [(1, 2, True), (0, 1, False)]
+)
+def test_failed_wake_is_retried_only_when_stack_was_up(
+    monkeypatch, replicas, calls_made, verified
+):
+    calls, ok = _wake(monkeypatch, replicas, response=[FAILED, (_completion(), None)])
+    assert (len(calls), ok) == (calls_made, verified)
 
 
 @pytest.mark.parametrize("verified", [True, False])

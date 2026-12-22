@@ -27,6 +27,7 @@ from llmdbenchmark.experiment.bands import (
     pair_bands_with_objectives,
 )
 from llmdbenchmark.run.run_budget import hook_for
+from llmdbenchmark.smoketests.base import BaseSmoketest
 from llmdbenchmark.parser.cli_overrides import (
     coerce_value,
     split_override_pairs,
@@ -251,6 +252,7 @@ class RenderProfilesStep(Step):
         # One entry per profile rendered below: whether --run-budget's profile
         # hook bounded it (see _apply_run_budget).
         budget_bounded: list[bool] = []
+        wake_on_load = self._can_scale_to_zero(context, harness_name, plan_config)
 
         # Determine treatments. Band discovery fails as a step error (not
         # an exception) so the message reaches the run report.
@@ -290,6 +292,8 @@ class RenderProfilesStep(Step):
                     s3_error = self._apply_s3_dataset(dest_file, harness_name, context)
                     if s3_error:
                         errors.append(s3_error)
+                    if wake_on_load:
+                        self._wait_for_reachable(dest_file, context)
                     budget_bounded.append(
                         self._apply_run_budget(dest_file, harness_name, context)
                     )
@@ -338,6 +342,8 @@ class RenderProfilesStep(Step):
                 if s3_error:
                     errors.append(s3_error)
                     continue
+                if wake_on_load:
+                    self._wait_for_reachable(dest_file, context)
 
                 # Apply treatment-specific overrides. Band-generated
                 # treatments may grow the profile (a base profile without
@@ -404,6 +410,38 @@ class RenderProfilesStep(Step):
             message=f"Profiles rendered for {stack_name}",
             stack_name=stack_name,
         )
+
+    @staticmethod
+    def _can_scale_to_zero(
+        context: ExecutionContext, harness_name: str, plan_config: dict
+    ) -> bool:
+        """True for inference-perf against a stack that can scale to zero."""
+        cmd = getattr(context, "cmd", None)
+        return (
+            harness_name == "inference-perf"
+            and cmd is not None
+            and "nok8s" not in (context.deployed_methods or [])
+            and bool(
+                BaseSmoketest()._can_scale_to_zero_targets(
+                    cmd, context, context.namespace, plan_config
+                )
+            )
+        )
+
+    @staticmethod
+    def _wait_for_reachable(dest_file: Path, context: ExecutionContext) -> None:
+        """Set ``server.wait_for: reachable``: the default GET /health is not
+        queued by the EPP, so it cannot wake a stack scaled to zero."""
+        profile = yaml.safe_load(dest_file.read_text(encoding="utf-8"))
+        server = profile.get("server") if isinstance(profile, dict) else None
+        # inference-perf requires model_name for reachable.
+        if not isinstance(server, dict) or not server.get("model_name"):
+            return
+        if "wait_for" in server:
+            return
+        server["wait_for"] = "reachable"
+        dest_file.write_text(yaml.safe_dump(profile, sort_keys=False), encoding="utf-8")
+        context.logger.log_info(f"{dest_file.name}: server.wait_for=reachable")
 
     @staticmethod
     def _apply_s3_dataset(
