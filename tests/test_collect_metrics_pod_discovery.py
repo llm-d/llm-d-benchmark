@@ -504,6 +504,22 @@ def test_accelerator_snapshot_respects_explicit_selector(tmp_path: Path) -> None
     assert names == {"ms-decode-abc", "ms-prefill-abc"}
 
 
+def test_accelerator_snapshot_selector_wins_over_model_filter(
+    tmp_path: Path,
+) -> None:
+    # LLMDBENCH_HARNESS_STACK_NAME is always populated in a real harness pod.
+    # An explicit selector is authoritative, so a stack name that does not
+    # match the pods' llm-d.ai/model labels must not empty the snapshot.
+    ts = _accelerator_snapshot(
+        tmp_path,
+        MODELSERVICE,
+        LLMDBENCH_METRICS_POD_SELECTOR="llm-d.ai/role=decode",
+        LLMDBENCH_HARNESS_STACK_NAME="some-other-stack",
+    )
+    names = [p["name"] for p in ts["snapshots"][-1]["pods"]]
+    assert names == ["ms-decode-abc"]
+
+
 def test_accelerator_snapshot_keeps_pending_pods_with_selector(
     tmp_path: Path,
 ) -> None:

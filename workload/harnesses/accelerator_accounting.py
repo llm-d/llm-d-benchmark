@@ -105,7 +105,11 @@ def _request_class_map(claim: dict) -> dict[str, set[str]]:
             for index, option in enumerate(first):
                 if isinstance(option, dict) and option.get("deviceClassName"):
                     class_name = str(option["deviceClassName"])
-                    out.setdefault(f"{name}/{index}", set()).add(class_name)
+                    # v1/v1beta2 subrequests carry their own name; allocation
+                    # results reference "<request>/<subrequest.name>", not the
+                    # index. Shapes without one fall back to the index.
+                    subrequest = option.get("name", index)
+                    out.setdefault(f"{name}/{subrequest}", set()).add(class_name)
                     out.setdefault(str(name), set()).add(class_name)
         if request.get("deviceClassName"):  # v1beta1 spelling
             out.setdefault(str(name), set()).add(str(request["deviceClassName"]))
@@ -454,7 +458,9 @@ def _startup_entry(pod: dict, snapshot_entry: dict) -> dict:
     if scheduled_ts and ready_ts:
         scheduled = parse_timestamp(scheduled_ts)
         if scheduled:
-            cold_start = round((ready_ts - scheduled).total_seconds(), 1)
+            # Clamped: minor control-plane/kubelet clock skew must not
+            # produce a negative value the schema (ge=0) rejects.
+            cold_start = round(max((ready_ts - scheduled).total_seconds(), 0.0), 1)
     return {
         "name": metadata.get("name", ""),
         "node": (pod.get("spec") or {}).get("nodeName") or "",
@@ -522,7 +528,9 @@ def enrich_startup_times(path: str, pods: dict, snapshot: dict) -> int:
         scheduled_dt = parse_timestamp(target.get("scheduled_timestamp"))
         ready_dt = parse_timestamp(target.get("ready_timestamp"))
         if scheduled_dt and ready_dt:
-            cold_start = round((ready_dt - scheduled_dt).total_seconds(), 1)
+            # Clamped like _startup_entry(): clock skew must not produce a
+            # negative value the schema (ge=0) rejects.
+            cold_start = round(max((ready_dt - scheduled_dt).total_seconds(), 0.0), 1)
             if target.get("cold_start_seconds") != cold_start:
                 target["cold_start_seconds"] = cold_start
                 changed = True

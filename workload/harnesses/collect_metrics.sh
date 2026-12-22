@@ -654,6 +654,13 @@ collect_accelerator_allocation() {
     # get_pod_info(). Unlike pod discovery, all phases are kept: Pending and
     # terminating pods carry the scheduled/ready billing information.
     local pod_selector="${LLMDBENCH_METRICS_POD_SELECTOR:-}"
+    # The selector is authoritative: pods whose llm-d.ai/model labels do not
+    # match the harness stack name must still be billed, so the model filter
+    # is dropped rather than emptying the snapshot (LLMDBENCH_HARNESS_STACK_NAME
+    # is always populated in a real harness pod).
+    if [[ -n "$pod_selector" ]]; then
+        model_filter=""
+    fi
     local pods_json collect_error=""
     if [[ -n "$pod_selector" ]]; then
         pods_json=$($kubectl_cmd --namespace "$namespace" get pods -l "$pod_selector" \

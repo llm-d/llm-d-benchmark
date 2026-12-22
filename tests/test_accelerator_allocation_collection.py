@@ -253,6 +253,75 @@ def test_dra_claim_devices_are_counted(tmp_path: Path) -> None:
     PodStartupTimes(**startup)
 
 
+def test_clock_skew_clamps_cold_start_to_zero(tmp_path: Path) -> None:
+    # A kubelet clock ahead of the control plane can stamp Ready before the
+    # scheduler's PodScheduled transition. cold_start_seconds is ge=0 in the
+    # schema, so the delta is clamped -- never negative.
+    pod = _pod("m-decode-a")
+    for condition in pod["status"]["conditions"]:
+        if condition["type"] == "Ready":
+            condition["lastTransitionTime"] = "2026-10-01T00:00:20Z"  # 10s "early"
+    _, startup = _run(tmp_path, [pod])
+    entry = {p["name"]: p for p in startup["pods"]}["m-decode-a"]
+    assert entry["cold_start_seconds"] == 0.0
+    PodStartupTimes(**startup)
+
+
+def test_enrich_update_clamps_clock_skewed_cold_start(tmp_path: Path) -> None:
+    # Same guard on the enrich path, which recomputes cold_start_seconds from
+    # an entry the collector's earlier pass wrote.
+    import importlib.util
+
+    module_path = (
+        Path(__file__).resolve().parent.parent
+        / "workload"
+        / "harnesses"
+        / "accelerator_accounting.py"
+    )
+    spec = importlib.util.spec_from_file_location("accelerator_accounting", module_path)
+    accounting = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(accounting)
+
+    startup_path = tmp_path / "pod_startup_times.json"
+    startup_path.write_text(
+        json.dumps(
+            {
+                "collected_at": "",
+                "pods": [
+                    {
+                        "name": "m-decode-a",
+                        "node": "node-1",
+                        "model": "m",
+                        "creation_timestamp": "2026-10-01T00:00:00Z",
+                        "ready_timestamp": "2026-10-01T00:00:20Z",
+                        "startup_seconds": 20.0,
+                        "cold_start_seconds": None,
+                    }
+                ],
+            }
+        )
+    )
+    snapshot = {
+        "timestamp": "2026-10-01T00:06:00Z",
+        "pods": [
+            {
+                "name": "m-decode-a",
+                "accelerators": 0,
+                "accelerator_source": "none",
+                "scheduled": True,
+                "ready": True,
+            }
+        ],
+    }
+    accounting.enrich_startup_times(
+        str(startup_path), {"items": [_pod("m-decode-a")]}, snapshot
+    )
+    entry = json.loads(startup_path.read_text())["pods"][0]
+    # scheduled_timestamp (00:00:30, from the pod) lands after ready_timestamp
+    # (00:00:20, written by the earlier pass): clamped, not -10.0.
+    assert entry["cold_start_seconds"] == 0.0
+
+
 def test_extended_resource_requests_are_counted_once(tmp_path: Path) -> None:
     snapshot, _ = _run(tmp_path, [_pod("m-decode-a", accelerators="8")])
 
@@ -359,25 +428,28 @@ def test_first_available_subrequests_are_classified_per_candidate(
         {
             "name": "accelerators",
             "firstAvailable": [
-                {"deviceClassName": "example.com/nic"},
-                {"deviceClassName": "gpu.nvidia.com"},
+                {"name": "nic-opt", "deviceClassName": "example.com/nic"},
+                {"name": "gpu-opt", "deviceClassName": "gpu.nvidia.com"},
             ],
         }
     ]
     settled_on_gpu = _claim(
         "m-decode-a-fa",
         requests=first_available,
-        results=[_result("accelerators/1", "gpu.nvidia.com", "gpu-0")],
+        results=[_result("accelerators/gpu-opt", "gpu.nvidia.com", "gpu-0")],
     )
     snapshot, _ = _run(
         tmp_path, [_pod("m-decode-a", claims=["m-decode-a-fa"])], [settled_on_gpu]
     )
     assert snapshot["pods"][0]["accelerators"] == 1
 
+    # The scheduler settled on the non-accelerator candidate: its subrequest
+    # name (<request>/<subrequest.name>, per resource.k8s.io/v1) must resolve
+    # to the NIC class, not fall back to the union of all candidates.
     settled_on_nic = _claim(
         "m-decode-a-fa-nic",
         requests=first_available,
-        results=[_result("accelerators/0", "nic.example.com", "nic-0")],
+        results=[_result("accelerators/nic-opt", "nic.example.com", "nic-0")],
     )
     snapshot, _ = _run(
         tmp_path, [_pod("m-decode-a", claims=["m-decode-a-fa-nic"])], [settled_on_nic]
