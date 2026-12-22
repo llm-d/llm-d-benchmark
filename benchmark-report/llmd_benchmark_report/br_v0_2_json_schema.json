@@ -1471,6 +1471,61 @@
           "default": null,
           "description": "Time in seconds from creation to ready.",
           "title": "Startup Seconds"
+        },
+        "scheduled_timestamp": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Timestamp when the scheduler bound the pod to a node; accelerator billing starts here.",
+          "title": "Scheduled Timestamp"
+        },
+        "accelerators": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Accelerators held by the pod (container requests, DRA ResourceClaims, or fallback).",
+          "title": "Accelerators"
+        },
+        "accelerator_source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the accelerator count came from (container, dra, container+dra, default, none).",
+          "title": "Accelerator Source"
+        },
+        "cold_start_seconds": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Time in seconds from scheduled to ready -- accelerator time that served no request.",
+          "title": "Cold Start Seconds"
         }
       },
       "required": [

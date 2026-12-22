@@ -19,6 +19,7 @@ METRICS_CURL_TIMEOUT="${METRICS_CURL_TIMEOUT:-30}"  # max-time for curl in secon
 EPP_METRICS_PORT="${LLMDBENCH_EPP_METRICS_PORT:-9090}"  # EPP Prometheus metrics port
 EPP_METRICS_SECRET="${LLMDBENCH_EPP_METRICS_SECRET:-inference-gateway-sa-metrics-reader-secret}"  # pragma: allowlist secret
 _EPP_AUTH_HEADER=""  # cached bearer token header for EPP scrapes
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Function to initialize metrics directory
 init_metrics_dir() {
@@ -631,6 +632,79 @@ collect_metrics_snapshot() {
     wait
 }
 
+# Record per-pod accelerator allocation for accelerator-hour accounting.
+#
+# Accelerators are requested either as extended resources (nvidia.com/gpu and friends)
+# or, on clusters that use Dynamic Resource Allocation, through a ResourceClaim
+# whose device count never appears in the pod spec. Counting only container requests
+# reports zero accelerator-hours on DRA clusters, so both are read here.
+collect_accelerator_allocation() {
+    local namespace="${LLMDBENCH_VLLM_COMMON_NAMESPACE:-default}"
+    local kubectl_cmd="${KUBECTL_CMD:-kubectl}"
+    local model_filter="${LLMDBENCH_HARNESS_STACK_NAME:-}"
+    local output_file="$METRICS_DIR/processed/accelerator_allocation_timeseries.json"
+    local startup_file="$METRICS_DIR/processed/pod_startup_times.json"
+    local debug_log="$METRICS_DIR/raw/collection_debug.log"
+    local pods_raw="$METRICS_DIR/raw/pods_for_accelerator_allocation.json"
+    local claims_raw="$METRICS_DIR/raw/resourceclaims.json"
+
+    mkdir -p "$METRICS_DIR/processed" "$METRICS_DIR/raw"
+
+    # An explicit pod selector scopes the snapshot, consistent with
+    # get_pod_info(). Unlike pod discovery, all phases are kept: Pending and
+    # terminating pods carry the scheduled/ready billing information.
+    local pod_selector="${LLMDBENCH_METRICS_POD_SELECTOR:-}"
+    # The selector is authoritative: pods whose llm-d.ai/model labels do not
+    # match the harness stack name must still be billed, so the model filter
+    # is dropped rather than emptying the snapshot (LLMDBENCH_HARNESS_STACK_NAME
+    # is always populated in a real harness pod).
+    if [[ -n "$pod_selector" ]]; then
+        model_filter=""
+    fi
+    local pods_json collect_error=""
+    if [[ -n "$pod_selector" ]]; then
+        pods_json=$($kubectl_cmd --namespace "$namespace" get pods -l "$pod_selector" \
+            -o json 2>>"$debug_log") || pods_json=""
+    else
+        pods_json=$($kubectl_cmd --namespace "$namespace" get pods -o json \
+            2>>"$debug_log") || pods_json=""
+    fi
+    # A failed call must not read as "no accelerators allocated": keep the error with the
+    # sample so the gap is visible instead of silently dropping accelerator-hours.
+    if [[ -z "$pods_json" ]]; then
+        pods_json='{"items":[]}'
+        collect_error="kubectl get pods failed (see raw/collection_debug.log)"
+    fi
+    printf '%s' "$pods_json" > "$pods_raw"
+
+    # ResourceClaims only exist on clusters with DRA. A missing API or missing
+    # RBAC is passed to accelerator_accounting.py via --claims-error, which
+    # records it as a collection error only when some pod actually references
+    # a claim (pods using extended resources still count below either way).
+    local claims_error=""
+    if ! $kubectl_cmd --namespace "$namespace" get resourceclaims -o json \
+        > "$claims_raw" 2>>"$debug_log"; then
+        echo '{"items":[]}' > "$claims_raw"
+        claims_error="kubectl get resourceclaims failed (see raw/collection_debug.log)"
+    fi
+
+    local output
+    if ! output=$(python3 "$SCRIPT_DIR/accelerator_accounting.py" snapshot \
+        --pods "$pods_raw" \
+        --claims "$claims_raw" \
+        --out "$output_file" \
+        --startup "$startup_file" \
+        --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        --default-accelerators "${LLMDBENCH_ACCELERATORS_PER_POD:-0}" \
+        --model-filter "$model_filter" \
+        --collection-error "$collect_error" \
+        --claims-error "$claims_error" 2>>"$debug_log"); then
+        echo "Warning: Accelerator allocation snapshot failed (see $debug_log)" >&2
+        return 0
+    fi
+    echo "$output"
+}
+
 # ---------------------------------------------------------------------------
 # Collection lifecycle
 # ---------------------------------------------------------------------------
@@ -652,6 +726,7 @@ start_continuous_collection() {
         collect_replica_status
         collect_autoscaler_state
         collect_pod_startup_times
+        collect_accelerator_allocation
 
         # Collect Prometheus metrics from all pods
         collect_metrics_snapshot
@@ -689,7 +764,6 @@ stop_continuous_collection() {
 # Parse and aggregate collected logs
 process_collected_metrics() {
     echo "Processing collected logs..."
-    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     METRICS_DIR="$METRICS_DIR" python3 "${SCRIPT_DIR}/process_metrics.py"
 }
 
@@ -707,6 +781,7 @@ case "${1:-}" in
         collect_replica_status
         collect_autoscaler_state
         collect_pod_startup_times
+        collect_accelerator_allocation
         ;;
     process)
         process_collected_metrics

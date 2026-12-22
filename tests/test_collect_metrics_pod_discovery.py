@@ -105,6 +105,46 @@ if positional[:2] == ["get", "pod"]:
     sys.exit(0)
 
 selector = opt("-l")
+if opt("-o") == "json":
+    if positional[1:2] == ["resourceclaims"]:
+        print('{"items": []}')
+        sys.exit(0)
+    items = (
+        pods
+        if selector is None
+        else [p for p in pods if matches(p["labels"], selector)]
+    )
+    print(
+        json.dumps(
+            {
+                "apiVersion": "v1",
+                "kind": "PodList",
+                "items": [
+                    {
+                        "metadata": {"name": p["name"], "labels": p["labels"]},
+                        "spec": (
+                            {"nodeName": "node-1"}
+                            if p["phase"] == "Running"
+                            else {}
+                        ),
+                        "status": {
+                            "phase": p["phase"],
+                            "conditions": [
+                                {
+                                    "type": "Ready",
+                                    "status": (
+                                        "True" if p["phase"] == "Running" else "False"
+                                    ),
+                                }
+                            ],
+                        },
+                    }
+                    for p in items
+                ],
+            }
+        )
+    )
+    sys.exit(0)
 if selector is None:
     print("NAME READY STATUS RESTARTS AGE")
     for p in pods:
@@ -397,6 +437,120 @@ def test_epp_explicit_selector(tmp_path: Path) -> None:
         "get_epp_pod_info",
         LLMDBENCH_METRICS_EPP_POD_SELECTOR="llm-d-router-gateway=glm-g1-decode-epp",
     ) == ["glm-g1-decode-epp-6f8f-m7hmz"]
+
+
+# --- Accelerator allocation: explicit selector scopes the snapshot ------------
+
+
+def _accelerator_snapshot(tmp_path: Path, pods: list[dict], **env: str) -> dict:
+    """Run collect_accelerator_allocation; return the parsed timeseries."""
+    pods_file = tmp_path / "pods.json"
+    pods_file.write_text(json.dumps(pods))
+    fake = tmp_path / "kubectl"
+    fake.write_text(f"#!{sys.executable}\n{_FAKE_KUBECTL}")
+    fake.chmod(0o755)
+    functions = tmp_path / "collect_metrics_functions.sh"
+    functions.write_text(
+        COLLECT_METRICS.read_text().split("# Main command dispatcher")[0]
+    )
+    base_env = {
+        k: v for k, v in os.environ.items() if not k.startswith("LLMDBENCH_METRICS_")
+    }
+    harnesses = COLLECT_METRICS.parent
+    run_script = f"source {functions}; SCRIPT_DIR={harnesses}; "
+    run_script += "collect_accelerator_allocation"
+    subprocess.run(
+        # collect_accelerator_allocation runs accelerator_accounting.py from
+        # SCRIPT_DIR, which the test points back at the real harnesses dir.
+        ["bash", "-c", run_script],
+        env={
+            **base_env,
+            "KUBECTL_CMD": str(fake),
+            "FAKE_PODS": str(pods_file),
+            "FAKE_CALLS": str(tmp_path / "calls.log"),
+            "LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR": str(tmp_path),
+            "LLMDBENCH_VLLM_COMMON_NAMESPACE": "ns",
+            **env,
+        },
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    timeseries = tmp_path / "metrics" / "processed"
+    timeseries = timeseries / "accelerator_allocation_timeseries.json"
+    return json.loads(timeseries.read_text())
+
+
+def test_accelerator_snapshot_lists_every_pod_without_selector(
+    tmp_path: Path,
+) -> None:
+    pods = MODELSERVICE + STANDALONE
+    ts = _accelerator_snapshot(tmp_path, pods)
+    names = {p["name"] for p in ts["snapshots"][-1]["pods"]}
+    # Terminal-phase pods (ms-decode-old, Failed) are excluded by design;
+    # everything else in the namespace is in the snapshot.
+    assert names == {p["name"] for p in pods if p["phase"] != "Failed"}
+
+
+def test_accelerator_snapshot_respects_explicit_selector(tmp_path: Path) -> None:
+    ts = _accelerator_snapshot(
+        tmp_path,
+        MODELSERVICE + STANDALONE,
+        LLMDBENCH_METRICS_POD_SELECTOR="llm-d.ai/model=m",
+    )
+    names = {p["name"] for p in ts["snapshots"][-1]["pods"]}
+    # Only the pods the selector matches -- the standalone and EPP pods in
+    # the shared namespace are not billed to this run.
+    assert names == {"ms-decode-abc", "ms-prefill-abc"}
+
+
+def test_accelerator_snapshot_selector_wins_over_model_filter(
+    tmp_path: Path,
+) -> None:
+    # LLMDBENCH_HARNESS_STACK_NAME is always populated in a real harness pod.
+    # An explicit selector is authoritative, so a stack name that does not
+    # match the pods' llm-d.ai/model labels must not empty the snapshot.
+    ts = _accelerator_snapshot(
+        tmp_path,
+        MODELSERVICE,
+        LLMDBENCH_METRICS_POD_SELECTOR="llm-d.ai/role=decode",
+        LLMDBENCH_HARNESS_STACK_NAME="some-other-stack",
+    )
+    names = [p["name"] for p in ts["snapshots"][-1]["pods"]]
+    assert names == ["ms-decode-abc"]
+
+
+def test_accelerator_snapshot_keeps_pending_pods_with_selector(
+    tmp_path: Path,
+) -> None:
+    # Unlike pod discovery (status.phase=Running), the snapshot keeps Pending
+    # pods: they carry the scheduled/ready billing information.
+    pods = [
+        _pod("m-decode-0", {"llm-d.ai/model": "m"}, phase="Running"),
+        _pod("m-decode-1", {"llm-d.ai/model": "m"}, phase="Pending"),
+    ]
+    ts = _accelerator_snapshot(
+        tmp_path, pods, LLMDBENCH_METRICS_POD_SELECTOR="llm-d.ai/model=m"
+    )
+    entries = {p["name"]: p for p in ts["snapshots"][-1]["pods"]}
+    assert set(entries) == {"m-decode-0", "m-decode-1"}
+    assert entries["m-decode-1"]["scheduled"] is False
+    assert entries["m-decode-1"]["ready"] is False
+
+
+def test_accelerator_snapshot_passes_selector_to_kubectl(tmp_path: Path) -> None:
+    _accelerator_snapshot(
+        tmp_path,
+        MODELSERVICE,
+        LLMDBENCH_METRICS_POD_SELECTOR="llm-d.ai/model=m",
+    )
+    calls = [
+        json.loads(line) for line in (tmp_path / "calls.log").read_text().splitlines()
+    ]
+    pods_calls = [args for args in calls if "pods" in args]
+    assert any("-l" in args and "llm-d.ai/model=m" in args for args in pods_calls), (
+        pods_calls
+    )
 
 
 @pytest.mark.parametrize(

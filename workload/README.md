@@ -61,6 +61,7 @@ experiments/                                # DoE experiment definitions (repo r
 
 workload/
   harnesses/                                # Benchmark entry-point scripts
+    accelerator_accounting.py
     aiperf-llm-d-benchmark.sh
     aiperf_api_key.py
     collect_metrics.sh

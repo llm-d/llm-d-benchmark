@@ -1118,6 +1118,14 @@ class PodStartupInfo(BaseModel):
     """Timestamp when the pod became ready."""
     startup_seconds: float | None = Field(None, ge=0)
     """Time in seconds from creation to ready."""
+    scheduled_timestamp: datetime.datetime | None = None
+    """Timestamp when the scheduler bound the pod to a node; accelerator billing starts here."""
+    accelerators: int | None = Field(None, ge=0)
+    """Accelerators held by the pod (container requests, DRA ResourceClaims, or fallback)."""
+    accelerator_source: str | None = None
+    """Where the accelerator count came from (container, dra, container+dra, default, none)."""
+    cold_start_seconds: float | None = Field(None, ge=0)
+    """Time in seconds from scheduled to ready -- accelerator time that served no request."""
 
 
 class PodStartupTimes(BaseModel):

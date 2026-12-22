@@ -809,6 +809,157 @@ def _build_replica_time_series(
     return available
 
 
+def _build_accelerator_hours(
+    metrics_dir: str,
+    window: tuple[Any, Any] | None = None,
+) -> dict[str, Any]:
+    """Integrate allocated and ready accelerators over the stage window.
+
+    The collector samples every pod's accelerator count into
+    ``accelerator_allocation_timeseries.json``; the report otherwise keeps no record of
+    how much accelerator time a stage consumed. Each sample's counts are held until the
+    next sample (zero-order hold), so a step signal integrates exactly without
+    interpolation.
+
+    ``allocated_accelerator_hours`` counts every accelerator on a scheduled pod -- the moment
+    the scheduler binds the pod is when the accelerator is reserved and billed,
+    which is before Ready while the weights load. ``ready_accelerator_hours`` counts only
+    pods already serving. The difference is the cold-start overhead. The last
+    sample's counts are held to window end on purpose, so a collector that
+    stopped early cannot make the run look cheap; ``coverage_fraction`` says how
+    much of the window the samples actually observed and exposes exactly that.
+
+    Returns an empty dict when there is nothing to integrate.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    snapshots = _load_json(
+        os.path.join(metrics_dir, "processed", "accelerator_allocation_timeseries.json")
+    ).get("snapshots", [])
+
+    samples: list[tuple[Any, float, float]] = []
+    error_times: list[Any] = []
+    all_times: list[Any] = []
+    for snapshot in snapshots:
+        try:
+            ts = datetime.fromisoformat(
+                str(snapshot.get("timestamp", "")).replace("Z", "+00:00")
+            )
+        except ValueError:
+            continue
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        all_times.append(ts)
+        if snapshot.get("collection_error"):
+            # A failed lookup is a gap, not zero accelerators.
+            error_times.append(ts)
+            continue
+        samples.append(
+            (
+                ts,
+                float(snapshot.get("scheduled_accelerators") or 0),
+                float(snapshot.get("ready_accelerators") or 0),
+            )
+        )
+    if not samples:
+        return {}
+
+    samples.sort(key=lambda item: item[0])
+    if window:
+        start, end = (
+            t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t for t in window
+        )
+    else:
+        start, end = samples[0][0], samples[-1][0]
+    if end < start:
+        return {}
+
+    window_seconds = (end - start).total_seconds()
+    allocated_seconds = ready_seconds = covered_seconds = 0.0
+    peak_allocated = peak_ready = 0.0
+    for index, (ts, allocated, ready) in enumerate(samples):
+        if ts > end:
+            break
+        # Zero-order hold: each sample holds until the next; the last one holds
+        # to window end. That is deliberate -- a collector that stopped early
+        # must not make the run look cheap -- and coverage_fraction below is
+        # what exposes the extrapolated tail.
+        next_ts = samples[index + 1][0] if index + 1 < len(samples) else end
+        low = max(ts, start)
+        high = min(next_ts, end)
+        if high <= low:
+            continue
+        duration = (high - low).total_seconds()
+        allocated_seconds += allocated * duration
+        ready_seconds += ready * duration
+        covered_seconds += duration
+        peak_allocated = max(peak_allocated, allocated)
+        peak_ready = max(peak_ready, ready)
+
+    if covered_seconds <= 0:
+        return {}
+
+    # Coverage measures what the samples actually observed, not what the
+    # integral extrapolated: the observed span runs from the first valid
+    # sample to one sampling interval (the median gap across all snapshots,
+    # failed ones included) past the last. Each failed snapshot inside the
+    # window removes one sampling interval from that span, so a mid-window
+    # outage lowers coverage even when the collector keeps ticking around it.
+    # A lone sample carries no cadence and observes nothing.
+    ticks = sorted(all_times)
+    gaps = sorted(
+        (ticks[i + 1] - ticks[i]).total_seconds() for i in range(len(ticks) - 1)
+    )
+    cadence = gaps[len(gaps) // 2] if gaps else 0.0
+    observed_low = max(start, samples[0][0])
+    observed_high = min(end, samples[-1][0] + timedelta(seconds=cadence))
+    error_intervals = sorted(
+        (ts, ts + timedelta(seconds=cadence)) for ts in error_times if start <= ts < end
+    )
+    merged: list[list[Any]] = []
+    for low, high in error_intervals:
+        if merged and low <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], high)
+        else:
+            merged.append([low, high])
+    observed_seconds = 0.0
+    if observed_high > observed_low:
+        observed_seconds = (observed_high - observed_low).total_seconds()
+        for low, high in merged:
+            overlap_low = max(low, observed_low)
+            overlap_high = min(high, observed_high)
+            if overlap_high > overlap_low:
+                observed_seconds -= (overlap_high - overlap_low).total_seconds()
+        observed_seconds = max(observed_seconds, 0.0)
+
+    errors = sum(1 for ts in error_times if start <= ts < end)
+    allocated_hours = allocated_seconds / 3600.0
+    ready_hours = ready_seconds / 3600.0
+    cold_start_hours = max(allocated_hours - ready_hours, 0.0)
+    result = {
+        "units": "accelerator-hours",
+        "window_start": start.isoformat(),
+        "window_end": end.isoformat(),
+        "window_seconds": round(window_seconds, 3),
+        "samples": sum(1 for ts, _, _ in samples if start <= ts < end),
+        "collection_errors": errors,
+        "coverage_fraction": round(
+            observed_seconds / window_seconds if window_seconds > 0 else 0.0, 4
+        ),
+        "allocated_accelerator_hours": round(allocated_hours, 4),
+        "ready_accelerator_hours": round(ready_hours, 4),
+        "cold_start_accelerator_hours": round(cold_start_hours, 4),
+        "overhead_accelerator_fraction": (
+            round(cold_start_hours / allocated_hours, 4) if allocated_hours > 0 else 0.0
+        ),
+        "peak_allocated_accelerators": round(peak_allocated, 3),
+        "mean_allocated_accelerators": round(allocated_seconds / covered_seconds, 3),
+        "peak_ready_accelerators": round(peak_ready, 3),
+        "mean_ready_accelerators": round(ready_seconds / covered_seconds, 3),
+    }
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Build observability entries
 # ---------------------------------------------------------------------------
@@ -1050,5 +1201,11 @@ def add_metrics_to_benchmark_report(
     )
     if startup_times.get("pods"):
         obs["pod_startup_times"] = startup_times
+
+    # Accelerator-hours come from the Kubernetes API too. Embedded in every stage report
+    # so each arm has the same denominator for goodput per accelerator-hour.
+    accelerator_hours = _build_accelerator_hours(metrics_dir, time_series_window)
+    if accelerator_hours:
+        obs["accelerator_hours"] = accelerator_hours
 
     return br_dict
