@@ -650,10 +650,21 @@ collect_accelerator_allocation() {
 
     mkdir -p "$METRICS_DIR/processed" "$METRICS_DIR/raw"
 
+    # An explicit pod selector scopes the snapshot, consistent with
+    # get_pod_info(). Unlike pod discovery, all phases are kept: Pending and
+    # terminating pods carry the scheduled/ready billing information.
+    local pod_selector="${LLMDBENCH_METRICS_POD_SELECTOR:-}"
+    local pods_json collect_error=""
+    if [[ -n "$pod_selector" ]]; then
+        pods_json=$($kubectl_cmd --namespace "$namespace" get pods -l "$pod_selector" \
+            -o json 2>>"$debug_log") || pods_json=""
+    else
+        pods_json=$($kubectl_cmd --namespace "$namespace" get pods -o json \
+            2>>"$debug_log") || pods_json=""
+    fi
     # A failed call must not read as "no accelerators allocated": keep the error with the
     # sample so the gap is visible instead of silently dropping accelerator-hours.
-    local pods_json collect_error=""
-    if ! pods_json=$($kubectl_cmd --namespace "$namespace" get pods -o json 2>>"$debug_log"); then
+    if [[ -z "$pods_json" ]]; then
         pods_json='{"items":[]}'
         collect_error="kubectl get pods failed (see raw/collection_debug.log)"
     fi
