@@ -26,10 +26,20 @@ from llmd_benchmark_report.artifacts.stack_record import (
     capture,
     evaluate_publication,
 )
-from llmd_benchmark_report.artifacts.stack_record.collector.k8s_client import non_resource_read, resource_read, status_failure, status_success
+from llmd_benchmark_report.artifacts.stack_record.collector.k8s_client import (
+    non_resource_read,
+    resource_read,
+    status_failure,
+    status_success,
+)
 from .k8s_fixtures import SequenceReader, h100_node, llmd_pd_objects
 
-SERVER_VERSION = {"major": "1", "minor": "32", "gitVersion": "v1.32.2-gke.1297000", "platform": "linux/amd64"}
+SERVER_VERSION = {
+    "major": "1",
+    "minor": "32",
+    "gitVersion": "v1.32.2-gke.1297000",
+    "platform": "linux/amd64",
+}
 TARGET = "InferencePool/llm-d-prod/qwen3-pool"
 
 
@@ -107,22 +117,37 @@ def test_unrelated_forbidden_read_does_not_mask_nonexistent_target():
         server_version=SERVER_VERSION,
         objects=llmd_pd_objects(),
         reads=[
-            resource_read("list", "services", namespace="llm-d-prod", status=status_success()),
+            resource_read(
+                "list", "services", namespace="llm-d-prod", status=status_success()
+            ),
             resource_read("list", "nodes", status=status_failure("Forbidden")),
         ],
     )
     with pytest.raises(TargetUnresolvedError):
-        build_k8s_stack_record(snap, target_ref="Service/llm-d-prod/does-not-exist", scrub=True)
+        build_k8s_stack_record(
+            snap, target_ref="Service/llm-d-prod/does-not-exist", scrub=True
+        )
 
     # Localhost URL can never resolve to a Kubernetes object even if services was 403.
     snap_svc_denied = RawClusterSnapshot(
         cluster_id="cid-partial",
         server_version=SERVER_VERSION,
         objects=[],
-        reads=[resource_read("list", "services", namespace="llm-d-prod", status=status_failure("Forbidden"))],
+        reads=[
+            resource_read(
+                "list",
+                "services",
+                namespace="llm-d-prod",
+                status=status_failure("Forbidden"),
+            )
+        ],
     )
     with pytest.raises(TargetUnresolvedError):
-        build_k8s_stack_record(snap_svc_denied, target_url="http://localhost:8000/v1/completions", scrub=True)
+        build_k8s_stack_record(
+            snap_svc_denied,
+            target_url="http://localhost:8000/v1/completions",
+            scrub=True,
+        )
 
 
 def test_validate_distinguishes_configmap_rbac_denial_from_malformed_capture():
@@ -139,8 +164,15 @@ def test_validate_distinguishes_configmap_rbac_denial_from_malformed_capture():
         nodes=[h100_node()],
         objects=objs_without_cm,
         reads=[
-            resource_read("list", "pods", namespace="llm-d-prod", status=status_success()),
-            resource_read("list", "configmaps", namespace="llm-d-prod", status=status_failure("Forbidden")),
+            resource_read(
+                "list", "pods", namespace="llm-d-prod", status=status_success()
+            ),
+            resource_read(
+                "list",
+                "configmaps",
+                namespace="llm-d-prod",
+                status=status_failure("Forbidden"),
+            ),
         ],
     )
     raw_rec = build_k8s_stack_record(denied_cm_snap, target_ref=TARGET, scrub=False)
@@ -156,8 +188,12 @@ def test_validate_distinguishes_configmap_rbac_denial_from_malformed_capture():
         nodes=[h100_node()],
         objects=objs_without_cm,
         reads=[
-            resource_read("list", "pods", namespace="llm-d-prod", status=status_success()),
-            resource_read("list", "configmaps", namespace="llm-d-prod", status=status_success()),
+            resource_read(
+                "list", "pods", namespace="llm-d-prod", status=status_success()
+            ),
+            resource_read(
+                "list", "configmaps", namespace="llm-d-prod", status=status_success()
+            ),
         ],
     )
     bad_rec = build_k8s_stack_record(ok_cm_snap, target_ref=TARGET, scrub=True)
@@ -174,7 +210,9 @@ def test_publication_policy_required_reads_tolerates_non_required_crd_forbidden_
         nodes=[h100_node()],
         objects=llmd_pd_objects(),
         reads=[
-            resource_read("list", "pods", namespace="llm-d-prod", status=status_success()),
+            resource_read(
+                "list", "pods", namespace="llm-d-prod", status=status_success()
+            ),
             resource_read("list", "nodes", status=status_success()),
             resource_read(
                 "list",
@@ -192,7 +230,11 @@ def test_publication_policy_required_reads_tolerates_non_required_crd_forbidden_
 
     # Narrow-RBAC policy naming required resources accepts the unrelated CRD 403.
     narrow_policy = PublicationPolicy.load().with_overrides(
-        required_reads=({"resource": "pods"}, {"resource": "nodes"}, {"resource": "configmaps"})
+        required_reads=(
+            {"resource": "pods"},
+            {"resource": "nodes"},
+            {"resource": "configmaps"},
+        )
     )
     assert evaluate_publication(rec, pub_policy=narrow_policy) == []
 
@@ -203,12 +245,18 @@ def test_publication_policy_required_reads_tolerates_non_required_crd_forbidden_
         nodes=[h100_node()],
         objects=llmd_pd_objects(),
         reads=[
-            resource_read("list", "pods", namespace="llm-d-prod", status=status_success()),
+            resource_read(
+                "list", "pods", namespace="llm-d-prod", status=status_success()
+            ),
             resource_read("list", "nodes", status=status_failure("Forbidden")),
         ],
     )
-    rec_nodes_denied = build_k8s_stack_record(snap_nodes_denied, target_ref=TARGET, scrub=True)
-    assert "publication-read-failed" in _rules(evaluate_publication(rec_nodes_denied, pub_policy=narrow_policy))
+    rec_nodes_denied = build_k8s_stack_record(
+        snap_nodes_denied, target_ref=TARGET, scrub=True
+    )
+    assert "publication-read-failed" in _rules(
+        evaluate_publication(rec_nodes_denied, pub_policy=narrow_policy)
+    )
 
     # A connection timeout (status=None, not Forbidden) on a non-required CRD still blocks.
     snap_timeout = RawClusterSnapshot(
@@ -217,7 +265,9 @@ def test_publication_policy_required_reads_tolerates_non_required_crd_forbidden_
         nodes=[h100_node()],
         objects=llmd_pd_objects(),
         reads=[
-            resource_read("list", "pods", namespace="llm-d-prod", status=status_success()),
+            resource_read(
+                "list", "pods", namespace="llm-d-prod", status=status_success()
+            ),
             resource_read("list", "nodes", status=status_success()),
             resource_read(
                 "list",
@@ -229,4 +279,6 @@ def test_publication_policy_required_reads_tolerates_non_required_crd_forbidden_
         ],
     )
     rec_timeout = build_k8s_stack_record(snap_timeout, target_ref=TARGET, scrub=True)
-    assert "publication-read-failed" in _rules(evaluate_publication(rec_timeout, pub_policy=narrow_policy))
+    assert "publication-read-failed" in _rules(
+        evaluate_publication(rec_timeout, pub_policy=narrow_policy)
+    )

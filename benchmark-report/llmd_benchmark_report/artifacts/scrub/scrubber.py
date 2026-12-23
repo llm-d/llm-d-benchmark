@@ -156,9 +156,7 @@ class ScrubPolicy:
     allowed_storageclass_parameter_keys: frozenset[str] = field(
         default_factory=frozenset
     )
-    allowed_pv_volume_attribute_keys: frozenset[str] = field(
-        default_factory=frozenset
-    )
+    allowed_pv_volume_attribute_keys: frozenset[str] = field(default_factory=frozenset)
     public_metadata_key_prefixes: tuple[str, ...] = field(default_factory=tuple)
     redacted_identity_keys: frozenset[str] = field(default_factory=frozenset)
     allowed_status_fields: tuple[str, ...] = field(default_factory=tuple)
@@ -3300,31 +3298,48 @@ class PolicyScrubber:
                 safe_spec[key] = spec[key]
 
         if isinstance(spec.get("csi"), dict):
-            raw_csi = raw_spec.get("csi") if isinstance(raw_spec.get("csi"), dict) else {}
+            raw_csi = (
+                raw_spec.get("csi") if isinstance(raw_spec.get("csi"), dict) else {}
+            )
             csi_out: dict[str, Any] = {}
             for ck, cv in spec["csi"].items():
-                if ck in ("driver", "fsType", "readOnly", "volumeHandle") or "secretref" in ck.lower():
+                if (
+                    ck in ("driver", "fsType", "readOnly", "volumeHandle")
+                    or "secretref" in ck.lower()
+                ):
                     csi_out[ck] = cv
-                elif ck == "volumeAttributes" and isinstance(raw_csi.get("volumeAttributes"), dict):
+                elif ck == "volumeAttributes" and isinstance(
+                    raw_csi.get("volumeAttributes"), dict
+                ):
                     csi_out["volumeAttributes"] = {
                         str(ak): (
-                            self.scrub_string(str(av), identity_map=identity_map, stats=stats)
+                            self.scrub_string(
+                                str(av), identity_map=identity_map, stats=stats
+                            )
                             if str(ak) in self.policy.allowed_pv_volume_attribute_keys
-                            else withheld_token(str(av), salt, scope=("pv_volume_attribute", str(ak)))
+                            else withheld_token(
+                                str(av), salt, scope=("pv_volume_attribute", str(ak))
+                            )
                         )
                         for ak, av in raw_csi["volumeAttributes"].items()
                     }
             safe_spec["csi"] = csi_out
 
         if isinstance(spec.get("nfs"), dict):
-            raw_nfs = raw_spec.get("nfs") if isinstance(raw_spec.get("nfs"), dict) else {}
+            raw_nfs = (
+                raw_spec.get("nfs") if isinstance(raw_spec.get("nfs"), dict) else {}
+            )
             nfs_out: dict[str, Any] = {}
             if "readOnly" in spec["nfs"]:
                 nfs_out["readOnly"] = spec["nfs"]["readOnly"]
             if raw_nfs.get("server"):
-                nfs_out["server"] = alias_marker("REDACTED_IDENTITY", str(raw_nfs["server"]), salt)
+                nfs_out["server"] = alias_marker(
+                    "REDACTED_IDENTITY", str(raw_nfs["server"]), salt
+                )
             if raw_nfs.get("path"):
-                nfs_out["path"] = alias_marker("REDACTED_MOUNT_PATH", str(raw_nfs["path"]), salt)
+                nfs_out["path"] = alias_marker(
+                    "REDACTED_MOUNT_PATH", str(raw_nfs["path"]), salt
+                )
             safe_spec["nfs"] = nfs_out
 
         for src_key, id_field, keep_fields in (
@@ -3332,13 +3347,26 @@ class PolicyScrubber:
             ("awsElasticBlockStore", "volumeID", ("fsType", "partition", "readOnly")),
         ):
             if isinstance(spec.get(src_key), dict):
-                raw_src = raw_spec.get(src_key) if isinstance(raw_spec.get(src_key), dict) else {}
-                src_out = {fk: spec[src_key][fk] for fk in keep_fields if fk in spec[src_key]}
+                raw_src = (
+                    raw_spec.get(src_key)
+                    if isinstance(raw_spec.get(src_key), dict)
+                    else {}
+                )
+                src_out = {
+                    fk: spec[src_key][fk] for fk in keep_fields if fk in spec[src_key]
+                }
                 if raw_src.get(id_field):
-                    src_out[id_field] = alias_marker("REDACTED_IDENTITY", str(raw_src[id_field]), salt)
+                    src_out[id_field] = alias_marker(
+                        "REDACTED_IDENTITY", str(raw_src[id_field]), salt
+                    )
                 safe_spec[src_key] = src_out
 
-        handled = passthrough_keys | {"csi", "nfs", "gcePersistentDisk", "awsElasticBlockStore"}
+        handled = passthrough_keys | {
+            "csi",
+            "nfs",
+            "gcePersistentDisk",
+            "awsElasticBlockStore",
+        }
         for key, val in spec.items():
             if key not in handled:
                 raw_val = raw_spec.get(key, val)

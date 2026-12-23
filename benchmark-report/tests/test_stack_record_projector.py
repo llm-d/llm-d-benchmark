@@ -78,9 +78,7 @@ def test_project_rl_grpo_includes_rollout_engine_and_sandbox_crds() -> None:
     assert engines[0].standardized.accelerator.parallelism.tp == 4
 
     generic_tools = {
-        c.standardized.tool
-        for c in components
-        if isinstance(c.standardized, Generic)
+        c.standardized.tool for c in components if isinstance(c.standardized, Generic)
     }
     assert {"sandboxtemplate", "sandboxwarmpool", "jobset", "rayjob"} <= generic_tools
 
@@ -109,7 +107,9 @@ def test_project_docker_vllm_golden() -> None:
         "05_docker_vllm",
     ],
 )
-def test_all_goldens_project_without_error_and_are_deterministic(case_name: str) -> None:
+def test_all_goldens_project_without_error_and_are_deterministic(
+    case_name: str,
+) -> None:
     record = _load_golden(case_name)
     first = project_stack_record_to_br0_2(record)
     second = project_stack_record_to_br0_2(record)

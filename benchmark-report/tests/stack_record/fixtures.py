@@ -62,10 +62,14 @@ IMG_RAY = "docker.io/rayproject/ray-llm:2.46.0@sha256:4444dddd4444dddd4444dddd44
 IMG_EPP = "ghcr.io/llm-d/llm-d-inference-scheduler:0.3.0@sha256:5555eeee5555eeee5555eeee5555eeee"
 
 
-def make_node(name: str, sku: str = "nvidia-h100-80gb", acc_count: int = 8, is_tpu: bool = False) -> dict[str, Any]:
+def make_node(
+    name: str, sku: str = "nvidia-h100-80gb", acc_count: int = 8, is_tpu: bool = False
+) -> dict[str, Any]:
     labels = {
         "kubernetes.io/hostname": name,
-        "cloud.google.com/gke-tpu-accelerator" if is_tpu else "cloud.google.com/gke-accelerator": sku,
+        "cloud.google.com/gke-tpu-accelerator"
+        if is_tpu
+        else "cloud.google.com/gke-accelerator": sku,
     }
     if is_tpu:
         labels["cloud.google.com/gke-tpu-topology"] = "2x4"
@@ -95,7 +99,11 @@ def make_pod(
     extra_containers: list[dict[str, Any]] | None = None,
     managed_fields: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    res_limits = {"google.com/tpu": str(tpu_count)} if tpu_count else ({"nvidia.com/gpu": str(gpu_count)} if gpu_count else {})
+    res_limits = (
+        {"google.com/tpu": str(tpu_count)}
+        if tpu_count
+        else ({"nvidia.com/gpu": str(gpu_count)} if gpu_count else {})
+    )
     main_c = {
         "name": "server",
         "image": image.split("@")[0],
@@ -117,7 +125,14 @@ def make_pod(
         "labels": labels or {},
     }
     if owner:
-        meta["ownerReferences"] = [{"apiVersion": owner[0], "kind": owner[1], "name": "parent", "uid": owner[2]}]
+        meta["ownerReferences"] = [
+            {
+                "apiVersion": owner[0],
+                "kind": owner[1],
+                "name": "parent",
+                "uid": owner[2],
+            }
+        ]
     if managed_fields:
         meta["managedFields"] = managed_fields
     return {
@@ -146,7 +161,12 @@ def build_single_node(
     dep_uid = f"dep-{release}"
     rs_uid = f"rs-{release}"
     pod_uid = f"pod-{release}"
-    base_args = [f"--model={BASE_MODEL}", f"--revision={model_rev}", "--tensor-parallel-size=8", "--max-model-len=8192"]
+    base_args = [
+        f"--model={BASE_MODEL}",
+        f"--revision={model_rev}",
+        "--tensor-parallel-size=8",
+        "--max-model-len=8192",
+    ]
     lbls = {"app.kubernetes.io/name": "vllm"}
     if extra_labels:
         lbls.update(extra_labels)
@@ -169,14 +189,21 @@ def build_single_node(
         live_pod["metadata"]["managedFields"] = [
             {
                 "manager": "kubectl-client-side-apply",
-                "fieldsV1": {"f:spec": {"f:containers": {'k:{"name":"server"}': {"f:env": {}}}}},
+                "fieldsV1": {
+                    "f:spec": {"f:containers": {'k:{"name":"server"}': {"f:env": {}}}}
+                },
             }
         ]
 
     dep = {
         "apiVersion": "apps/v1",
         "kind": "Deployment",
-        "metadata": {"name": release, "namespace": namespace, "uid": dep_uid, "labels": lbls},
+        "metadata": {
+            "name": release,
+            "namespace": namespace,
+            "uid": dep_uid,
+            "labels": lbls,
+        },
         "spec": {"replicas": 1},
     }
     rs = {
@@ -186,11 +213,22 @@ def build_single_node(
             "name": f"{release}-rs",
             "namespace": namespace,
             "uid": rs_uid,
-            "ownerReferences": [{"apiVersion": "apps/v1", "kind": "Deployment", "name": release, "uid": dep_uid}],
+            "ownerReferences": [
+                {
+                    "apiVersion": "apps/v1",
+                    "kind": "Deployment",
+                    "name": release,
+                    "uid": dep_uid,
+                }
+            ],
         },
         "spec": {"replicas": 1},
     }
-    nodes = None if rbac_denied_nodes else [make_node(f"{cluster_id}-n0", sku=sku, acc_count=8, is_tpu=is_tpu)]
+    nodes = (
+        None
+        if rbac_denied_nodes
+        else [make_node(f"{cluster_id}-n0", sku=sku, acc_count=8, is_tpu=is_tpu)]
+    )
     return [
         ClusterSnapshotInput(
             cluster_id=cluster_id,
@@ -226,25 +264,45 @@ def build_llmd(
             {
                 "apiVersion": "gateway.networking.k8s.io/v1",
                 "kind": "Gateway",
-                "metadata": {"name": f"{release}-gw", "namespace": namespace, "uid": f"gw-{release}"},
+                "metadata": {
+                    "name": f"{release}-gw",
+                    "namespace": namespace,
+                    "uid": f"gw-{release}",
+                },
                 "spec": {"gatewayClassName": "gke-l7-rilb"},
             },
             {
                 "apiVersion": "inference.networking.x-k8s.io/v1alpha2",
                 "kind": "InferencePool",
-                "metadata": {"name": f"{release}-pool", "namespace": namespace, "uid": f"pool-{release}"},
+                "metadata": {
+                    "name": f"{release}-pool",
+                    "namespace": namespace,
+                    "uid": f"pool-{release}",
+                },
                 "spec": {"targetPortNumber": 8000},
             },
             {
                 "apiVersion": "keda.sh/v1alpha1",
                 "kind": "ScaledObject",
-                "metadata": {"name": f"{release}-keda", "namespace": namespace, "uid": f"keda-{release}"},
-                "spec": {"dryRun": dry_run_keda, "minReplicaCount": 2, "maxReplicaCount": 8},
+                "metadata": {
+                    "name": f"{release}-keda",
+                    "namespace": namespace,
+                    "uid": f"keda-{release}",
+                },
+                "spec": {
+                    "dryRun": dry_run_keda,
+                    "minReplicaCount": 2,
+                    "maxReplicaCount": 8,
+                },
             },
             {
                 "apiVersion": "v1",
                 "kind": "ConfigMap",
-                "metadata": {"name": f"{release}-epp-config", "namespace": namespace, "uid": f"cm-{release}"},
+                "metadata": {
+                    "name": f"{release}-epp-config",
+                    "namespace": namespace,
+                    "uid": f"cm-{release}",
+                },
                 "data": {"epp_scorer_weights": epp_scorer_weight},
             },
             {
@@ -267,7 +325,13 @@ def build_llmd(
                     "uid": lws_d_uid,
                     "labels": {"llm-d.ai/role": "decode", **(extra_labels or {})},
                     "managedFields": (
-                        [{"manager": "keda-operator", "subresource": "scale", "fieldsV1": {"f:spec": {"f:replicas": {}}}}]
+                        [
+                            {
+                                "manager": "keda-operator",
+                                "subresource": "scale",
+                                "fieldsV1": {"f:spec": {"f:replicas": {}}},
+                            }
+                        ]
                         if scaled
                         else []
                     ),
@@ -304,7 +368,11 @@ def build_llmd(
                     image,
                     owner=("leaderworkerset.x-k8s.io/v1", "LeaderWorkerSet", lws_p_uid),
                     labels={"llm-d.ai/role": "prefill", **(extra_labels or {})},
-                    args=[f"--model={BASE_MODEL}", f"--revision={BASE_REV}", "--tensor-parallel-size=4"],
+                    args=[
+                        f"--model={BASE_MODEL}",
+                        f"--revision={BASE_REV}",
+                        "--tensor-parallel-size=4",
+                    ],
                     gpu_count=4,
                 )
             )
@@ -317,7 +385,11 @@ def build_llmd(
                     image,
                     owner=("leaderworkerset.x-k8s.io/v1", "LeaderWorkerSet", lws_d_uid),
                     labels={"llm-d.ai/role": "decode", **(extra_labels or {})},
-                    args=[f"--model={BASE_MODEL}", f"--revision={BASE_REV}", "--tensor-parallel-size=2"],
+                    args=[
+                        f"--model={BASE_MODEL}",
+                        f"--revision={BASE_REV}",
+                        "--tensor-parallel-size=2",
+                    ],
                     gpu_count=2,
                 )
             )
@@ -326,9 +398,14 @@ def build_llmd(
     return [
         ClusterSnapshotInput(
             cluster_id=cluster_id,
-            nodes=[make_node(f"{cluster_id}-n0", acc_count=8), make_node(f"{cluster_id}-n1", acc_count=8)],
+            nodes=[
+                make_node(f"{cluster_id}-n0", acc_count=8),
+                make_node(f"{cluster_id}-n1", acc_count=8),
+            ],
             live_objects_start=_build_objs(decode_start, scaled=False),
-            live_objects_end=_build_objs(decode_end, scaled=(decode_end != decode_start)),
+            live_objects_end=_build_objs(
+                decode_end, scaled=(decode_end != decode_start)
+            ),
         )
     ]
 
@@ -348,7 +425,9 @@ def build_dynamo(
 ) -> list[ClusterSnapshotInput]:
     dgd_uid = f"dgd-{release}"
 
-    def _build_objs(p_rep: int, d_rep: int, mutated: bool = False) -> list[dict[str, Any]]:
+    def _build_objs(
+        p_rep: int, d_rep: int, mutated: bool = False
+    ) -> list[dict[str, Any]]:
         dgd = {
             "apiVersion": "nvidia.com/v1beta1",
             "kind": "DynamoGraphDeployment",
@@ -383,7 +462,11 @@ def build_dynamo(
         dgdsa = {
             "apiVersion": "nvidia.com/v1beta1",
             "kind": "DynamoGraphDeploymentScalingAdapter",
-            "metadata": {"name": f"{release}-dgdsa", "namespace": namespace, "uid": f"dgdsa-{release}"},
+            "metadata": {
+                "name": f"{release}-dgdsa",
+                "namespace": namespace,
+                "uid": f"dgdsa-{release}",
+            },
             "spec": {"targetRef": {"name": release}},
         }
 
@@ -394,8 +477,16 @@ def build_dynamo(
                 {
                     "apiVersion": "nvidia.com/v1beta1",
                     "kind": "DynamoModel",
-                    "metadata": {"name": f"{release}-lora", "namespace": namespace, "uid": f"dm-{release}"},
-                    "spec": {"modelType": "lora", "baseModelName": BASE_MODEL, "loraAdapterName": lora_name},
+                    "metadata": {
+                        "name": f"{release}-lora",
+                        "namespace": namespace,
+                        "uid": f"dm-{release}",
+                    },
+                    "spec": {
+                        "modelType": "lora",
+                        "baseModelName": BASE_MODEL,
+                        "loraAdapterName": lora_name,
+                    },
                 }
             )
 
@@ -443,7 +534,11 @@ def build_dynamo(
             p_owner = ("nvidia.com/v1beta1", "DynamoComponentDeployment", p_mid_uid)
             d_owner = ("nvidia.com/v1beta1", "DynamoComponentDeployment", d_mid_uid)
         elif workload_provider == "grove":
-            pcs_uid, pc_p_uid, pc_d_uid = f"pcs-{release}", f"pc-p-{release}", f"pc-d-{release}"
+            pcs_uid, pc_p_uid, pc_d_uid = (
+                f"pcs-{release}",
+                f"pc-p-{release}",
+                f"pc-d-{release}",
+            )
             objs.extend(
                 [
                     {
@@ -533,8 +628,15 @@ def build_dynamo(
                     namespace,
                     IMG_DYNAMO,
                     owner=p_owner,
-                    labels={"nvidia.com/dynamo-component-type": "prefill", **(extra_labels or {})},
-                    args=[f"--model={BASE_MODEL}", f"--revision={BASE_REV}", "--tensor-parallel-size=2"],
+                    labels={
+                        "nvidia.com/dynamo-component-type": "prefill",
+                        **(extra_labels or {}),
+                    },
+                    args=[
+                        f"--model={BASE_MODEL}",
+                        f"--revision={BASE_REV}",
+                        "--tensor-parallel-size=2",
+                    ],
                     gpu_count=2,
                 )
             )
@@ -546,8 +648,15 @@ def build_dynamo(
                     namespace,
                     IMG_DYNAMO,
                     owner=d_owner,
-                    labels={"nvidia.com/dynamo-component-type": "decode", **(extra_labels or {})},
-                    args=[f"--model={BASE_MODEL}", f"--revision={BASE_REV}", "--tensor-parallel-size=2"],
+                    labels={
+                        "nvidia.com/dynamo-component-type": "decode",
+                        **(extra_labels or {}),
+                    },
+                    args=[
+                        f"--model={BASE_MODEL}",
+                        f"--revision={BASE_REV}",
+                        "--tensor-parallel-size=2",
+                    ],
                     gpu_count=2,
                 )
             )
@@ -556,10 +665,15 @@ def build_dynamo(
     return [
         ClusterSnapshotInput(
             cluster_id=cluster_id,
-            nodes=[make_node(f"{cluster_id}-n0", acc_count=8), make_node(f"{cluster_id}-n1", acc_count=8)],
+            nodes=[
+                make_node(f"{cluster_id}-n0", acc_count=8),
+                make_node(f"{cluster_id}-n1", acc_count=8),
+            ],
             live_objects_start=_build_objs(prefill_start, decode_start, mutated=False),
             live_objects_end=_build_objs(
-                prefill_end, decode_end, mutated=(prefill_end != prefill_start or decode_end != decode_start)
+                prefill_end,
+                decode_end,
+                mutated=(prefill_end != prefill_start or decode_end != decode_start),
             ),
         )
     ]
@@ -601,17 +715,39 @@ applications:
             {
                 "apiVersion": "ray.io/v1",
                 "kind": "RayService",
-                "metadata": {"name": release, "namespace": namespace, "uid": rs_uid, "labels": extra_labels or {}},
+                "metadata": {
+                    "name": release,
+                    "namespace": namespace,
+                    "uid": rs_uid,
+                    "labels": extra_labels or {},
+                },
                 "spec": {"serveConfigV2": serve_cfg_yaml},
             }
         )
-        rc_owner = [{"apiVersion": "ray.io/v1", "kind": "RayService", "name": release, "uid": rs_uid}]
+        rc_owner = [
+            {
+                "apiVersion": "ray.io/v1",
+                "kind": "RayService",
+                "name": release,
+                "uid": rs_uid,
+            }
+        ]
 
-    rc_meta: dict[str, Any] = {"name": f"{release}-rc", "namespace": namespace, "uid": rc_uid, "labels": extra_labels or {}}
+    rc_meta: dict[str, Any] = {
+        "name": f"{release}-rc",
+        "namespace": namespace,
+        "uid": rc_uid,
+        "labels": extra_labels or {},
+    }
     if rc_owner:
         rc_meta["ownerReferences"] = rc_owner
     objs.append(
-        {"apiVersion": "ray.io/v1", "kind": "RayCluster", "metadata": rc_meta, "spec": {"workerGroupSpecs": [{"replicas": 2}]}}
+        {
+            "apiVersion": "ray.io/v1",
+            "kind": "RayCluster",
+            "metadata": rc_meta,
+            "spec": {"workerGroupSpecs": [{"replicas": 2}]},
+        }
     )
 
     # Raw Pods owned directly by RayCluster (NO Deployment/ReplicaSet!).
@@ -641,11 +777,15 @@ applications:
 
     dashboard = None
     if dashboard_reachable:
-        live_max = out_of_band_max_ongoing if out_of_band_max_ongoing is not None else 64
+        live_max = (
+            out_of_band_max_ongoing if out_of_band_max_ongoing is not None else 64
+        )
         app_entry: dict[str, Any] = {
             "model_id": BASE_MODEL,
             "tensor_parallel_size": 4,
-            "deployments": {"LLMServer": {"num_replicas": 2, "max_ongoing_requests": live_max}},
+            "deployments": {
+                "LLMServer": {"num_replicas": 2, "max_ongoing_requests": live_max}
+            },
         }
         if runtime_env_pip:
             app_entry["runtime_env"] = {"pip": runtime_env_pip}
@@ -679,14 +819,27 @@ def build_multi_cluster_llmd(
         "metadata": {"name": "override-w2", "namespace": "mc-ns", "uid": "op-1"},
         "spec": {
             "overrideRules": [
-                {"overriders": {"imageOverrider": [{"predicate": "worker2", "newImage": karmada_override_image}]}}
+                {
+                    "overriders": {
+                        "imageOverrider": [
+                            {"predicate": "worker2", "newImage": karmada_override_image}
+                        ]
+                    }
+                }
             ]
         },
     }
-    w1 = build_llmd(cluster_id=worker1_id, namespace="mc-ns", release="mc-llmd", image=IMG_VLLM_A)[0]
+    w1 = build_llmd(
+        cluster_id=worker1_id, namespace="mc-ns", release="mc-llmd", image=IMG_VLLM_A
+    )[0]
     w1.role = ClusterRole.EXECUTION
     w1.traffic_weight_pct = 50.0
-    w2 = build_llmd(cluster_id=worker2_id, namespace="mc-ns", release="mc-llmd", image=karmada_override_image)[0]
+    w2 = build_llmd(
+        cluster_id=worker2_id,
+        namespace="mc-ns",
+        release="mc-llmd",
+        image=karmada_override_image,
+    )[0]
     w2.role = ClusterRole.EXECUTION
     w2.traffic_weight_pct = 50.0
     w2.reachable = worker2_reachable
@@ -715,7 +868,11 @@ def build_kserve(
         IMG_VLLM_A,
         owner=("serving.kserve.io/v1alpha1", "LLMInferenceService", isvc_uid),
         labels={"serving.kserve.io/inferenceservice": release, **(extra_labels or {})},
-        args=[f"--model={BASE_MODEL}", f"--revision={BASE_REV}", "--tensor-parallel-size=8"],
+        args=[
+            f"--model={BASE_MODEL}",
+            f"--revision={BASE_REV}",
+            "--tensor-parallel-size=8",
+        ],
         gpu_count=8,
     )
     isvc = {
@@ -724,7 +881,13 @@ def build_kserve(
         "metadata": {"name": release, "namespace": namespace, "uid": isvc_uid},
         "spec": {"model": {"uri": f"hf://{BASE_MODEL}"}},
     }
-    return [ClusterSnapshotInput(cluster_id=cluster_id, nodes=[make_node(f"{cluster_id}-n0")], live_objects_start=[isvc, pod])]
+    return [
+        ClusterSnapshotInput(
+            cluster_id=cluster_id,
+            nodes=[make_node(f"{cluster_id}-n0")],
+            live_objects_start=[isvc, pod],
+        )
+    ]
 
 
 def build_aibrix(
@@ -742,7 +905,11 @@ def build_aibrix(
         IMG_VLLM_A,
         owner=("orchestration.aibrix.ai/v1alpha1", "RoleSet", rs_uid),
         labels={"model.aibrix.ai/name": BASE_MODEL},
-        args=[f"--model={BASE_MODEL}", f"--revision={BASE_REV}", "--tensor-parallel-size=8"],
+        args=[
+            f"--model={BASE_MODEL}",
+            f"--revision={BASE_REV}",
+            "--tensor-parallel-size=8",
+        ],
         gpu_count=8,
     )
     roleset = {
@@ -753,7 +920,12 @@ def build_aibrix(
             "namespace": namespace,
             "uid": rs_uid,
             "ownerReferences": [
-                {"apiVersion": "orchestration.aibrix.ai/v1alpha1", "kind": "StormService", "name": release, "uid": ss_uid}
+                {
+                    "apiVersion": "orchestration.aibrix.ai/v1alpha1",
+                    "kind": "StormService",
+                    "name": release,
+                    "uid": ss_uid,
+                }
             ],
         },
     }
@@ -764,7 +936,9 @@ def build_aibrix(
     }
     return [
         ClusterSnapshotInput(
-            cluster_id=cluster_id, nodes=[make_node(f"{cluster_id}-n0")], live_objects_start=[storm, roleset, pod]
+            cluster_id=cluster_id,
+            nodes=[make_node(f"{cluster_id}-n0")],
+            live_objects_start=[storm, roleset, pod],
         )
     ]
 
@@ -812,7 +986,9 @@ def clone_into_different_cluster(
     """Clone any stack into a totally different cluster UID, namespace, names, UIDs, IPs, and private registry!"""
     cloned: list[ClusterSnapshotInput] = []
 
-    def _rewrite_objs(objs: list[dict[str, Any]], ns_suffix: str) -> list[dict[str, Any]]:
+    def _rewrite_objs(
+        objs: list[dict[str, Any]], ns_suffix: str
+    ) -> list[dict[str, Any]]:
         out = copy.deepcopy(objs)
         for o in out:
             m = o.get("metadata") or {}
@@ -834,7 +1010,9 @@ def clone_into_different_cluster(
                 img_id = str(st.get("imageID", ""))
                 if "@sha256:" in img_id:
                     digest = img_id.split("@sha256:", 1)[1]
-                    st["imageID"] = f"{private_registry_prefix}mirror-img@sha256:{digest}"
+                    st["imageID"] = (
+                        f"{private_registry_prefix}mirror-img@sha256:{digest}"
+                    )
         return out
 
     for idx, cin in enumerate(inputs):
@@ -849,6 +1027,8 @@ def clone_into_different_cluster(
         if c2.nodes:
             for n in c2.nodes:
                 n["metadata"]["name"] = f"{n['metadata']['name']}-{suffix}"
-                n["metadata"]["labels"]["kubernetes.io/hostname"] = n["metadata"]["name"]
+                n["metadata"]["labels"]["kubernetes.io/hostname"] = n["metadata"][
+                    "name"
+                ]
         cloned.append(c2)
     return cloned

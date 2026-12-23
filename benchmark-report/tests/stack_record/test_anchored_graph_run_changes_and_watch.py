@@ -38,7 +38,11 @@ from llmd_benchmark_report.artifacts.stack_record import (
     object_reference,
 )
 from llmd_benchmark_report.artifacts.scrub import is_withheld_token
-from llmd_benchmark_report.artifacts.stack_record.collector.watch import PodWatchController, WatchForbiddenError, WatchFrame
+from llmd_benchmark_report.artifacts.stack_record.collector.watch import (
+    PodWatchController,
+    WatchForbiddenError,
+    WatchFrame,
+)
 from .k8s_fixtures import (
     FakeKubectlReader,
     SequenceReader,
@@ -49,7 +53,12 @@ from .k8s_fixtures import (
     objects_of,
 )
 
-SERVER_VERSION = {"major": "1", "minor": "32", "gitVersion": "v1.32.2-gke.1297000", "platform": "linux/amd64"}
+SERVER_VERSION = {
+    "major": "1",
+    "minor": "32",
+    "gitVersion": "v1.32.2-gke.1297000",
+    "platform": "linux/amd64",
+}
 TARGET = "InferencePool/llm-d-prod/qwen3-pool"
 
 
@@ -77,7 +86,9 @@ def test_anchored_graph_walk_gateway_inferencepool_pd_siblings_and_endpointslice
     ConfigMaps, and resolves selectorless Services via EndpointSlice.
     """
     objs = llmd_pd_objects()
-    res = discover_anchored_graph(objs, target_url="https://qwen3.bench.internal/v1/chat/completions")
+    res = discover_anchored_graph(
+        objs, target_url="https://qwen3.bench.internal/v1/chat/completions"
+    )
     assert res.anchor_resolved is True
     assert res.owner_cycles_detected >= 1
 
@@ -86,7 +97,10 @@ def test_anchored_graph_walk_gateway_inferencepool_pd_siblings_and_endpointslice
     assert ("HTTPRoute", "qwen3-route") in names
     assert ("InferencePool", "qwen3-pool") in names
     assert ("Pod", "qwen3-decode-0") in names
-    assert ("Pod", "qwen3-prefill-0") in names  # sibling found UP to the DisaggregatedSet and DOWN again
+    assert (
+        "Pod",
+        "qwen3-prefill-0",
+    ) in names  # sibling found UP to the DisaggregatedSet and DOWN again
     assert ("Pod", "qwen3-epp-0") in names
     assert ("ConfigMap", "vllm-serve-cfg") in names
     assert ("ConfigMap", "qwen3-epp-cfg") in names
@@ -104,7 +118,11 @@ def test_anchored_graph_walk_gateway_inferencepool_pd_siblings_and_endpointslice
         {
             "apiVersion": "v1",
             "kind": "Service",
-            "metadata": {"name": "ext-vllm-svc", "namespace": "serving", "uid": "uid-s-1"},
+            "metadata": {
+                "name": "ext-vllm-svc",
+                "namespace": "serving",
+                "uid": "uid-s-1",
+            },
             "spec": {"ports": [{"port": 8000}]},  # No spec.selector
         },
         {
@@ -116,17 +134,34 @@ def test_anchored_graph_walk_gateway_inferencepool_pd_siblings_and_endpointslice
                 "uid": "uid-es-1",
                 "labels": {"kubernetes.io/service-name": "ext-vllm-svc"},
             },
-            "endpoints": [{"targetRef": {"kind": "Pod", "name": "vllm-manual-0", "namespace": "serving"}}],
+            "endpoints": [
+                {
+                    "targetRef": {
+                        "kind": "Pod",
+                        "name": "vllm-manual-0",
+                        "namespace": "serving",
+                    }
+                }
+            ],
         },
         {
             "apiVersion": "v1",
             "kind": "Pod",
-            "metadata": {"name": "vllm-manual-0", "namespace": "serving", "uid": "uid-mpod-1"},
-            "spec": {"containers": [{"name": "vllm", "image": "vllm/vllm-openai:v0.26.0"}]},
+            "metadata": {
+                "name": "vllm-manual-0",
+                "namespace": "serving",
+                "uid": "uid-mpod-1",
+            },
+            "spec": {
+                "containers": [{"name": "vllm", "image": "vllm/vllm-openai:v0.26.0"}]
+            },
             "status": {"phase": "Running"},
         },
     ]
-    es_res = discover_anchored_graph(selectorless_objs, target_url="http://ext-vllm-svc.serving.svc.cluster.local:8000")
+    es_res = discover_anchored_graph(
+        selectorless_objs,
+        target_url="http://ext-vllm-svc.serving.svc.cluster.local:8000",
+    )
     assert es_res.anchor_resolved is True
     es_names = {(o["kind"], o["metadata"]["name"]) for o in es_res.objects}
     assert ("EndpointSlice", "ext-vllm-svc-abc") in es_names
@@ -135,12 +170,18 @@ def test_anchored_graph_walk_gateway_inferencepool_pd_siblings_and_endpointslice
     # A target that matches nothing raises before a record exists. A record of unrelated
     # objects would look like a description of the benchmarked stack.
     with pytest.raises(TargetUnresolvedError):
-        build_k8s_stack_record(_snap(objs), target_url="http://localhost:8000/v1/completions", scrub=True)
+        build_k8s_stack_record(
+            _snap(objs), target_url="http://localhost:8000/v1/completions", scrub=True
+        )
     with pytest.raises(TargetUnresolvedError):
         with capture(
-            namespaces=["llm-d-prod"], target_ref="Service/llm-d-prod/does-not-exist", reader=SequenceReader([_snap(objs)])
+            namespaces=["llm-d-prod"],
+            target_ref="Service/llm-d-prod/does-not-exist",
+            reader=SequenceReader([_snap(objs)]),
         ):
-            raise AssertionError("the benchmark body must not run when the target cannot be resolved")
+            raise AssertionError(
+                "the benchmark body must not run when the target cannot be resolved"
+            )
     with pytest.raises(ValueError):
         discover_anchored_graph(objs)
 
@@ -152,15 +193,25 @@ def test_graph_follows_native_references_to_storage_claims_and_controller_genera
     """
     objs = llmd_pd_objects()
     decode = _by_name(objs, "qwen3-decode-0")
-    decode["spec"]["volumes"].append({"name": "cache", "persistentVolumeClaim": {"claimName": "model-cache"}})
-    decode["spec"]["resourceClaims"] = [{"name": "gpus", "resourceClaimTemplateName": "four-gpus"}]
-    decode["status"]["resourceClaimStatuses"] = [{"name": "gpus", "resourceClaimName": "qwen3-decode-0-gpus-x7k2p"}]
+    decode["spec"]["volumes"].append(
+        {"name": "cache", "persistentVolumeClaim": {"claimName": "model-cache"}}
+    )
+    decode["spec"]["resourceClaims"] = [
+        {"name": "gpus", "resourceClaimTemplateName": "four-gpus"}
+    ]
+    decode["status"]["resourceClaimStatuses"] = [
+        {"name": "gpus", "resourceClaimName": "qwen3-decode-0-gpus-x7k2p"}
+    ]
     objs.extend(
         [
             {
                 "apiVersion": "v1",
                 "kind": "PersistentVolumeClaim",
-                "metadata": {"name": "model-cache", "namespace": "llm-d-prod", "uid": "uid-pvc-1"},
+                "metadata": {
+                    "name": "model-cache",
+                    "namespace": "llm-d-prod",
+                    "uid": "uid-pvc-1",
+                },
                 "spec": {
                     "storageClassName": "hyperdisk-ml",
                     "accessModes": ["ReadOnlyMany"],
@@ -172,17 +223,33 @@ def test_graph_follows_native_references_to_storage_claims_and_controller_genera
             {
                 "apiVersion": "v1",
                 "kind": "PersistentVolumeClaim",
-                "metadata": {"name": "someone-elses-claim", "namespace": "llm-d-prod", "uid": "uid-pvc-2"},
+                "metadata": {
+                    "name": "someone-elses-claim",
+                    "namespace": "llm-d-prod",
+                    "uid": "uid-pvc-2",
+                },
                 "spec": {"storageClassName": "standard-rwo"},
             },
             {
                 "apiVersion": "resource.k8s.io/v1",
                 "kind": "ResourceClaimTemplate",
-                "metadata": {"name": "four-gpus", "namespace": "llm-d-prod", "uid": "uid-rct-1"},
+                "metadata": {
+                    "name": "four-gpus",
+                    "namespace": "llm-d-prod",
+                    "uid": "uid-rct-1",
+                },
                 "spec": {
                     "spec": {
                         "devices": {
-                            "requests": [{"name": "gpu", "exactly": {"deviceClassName": "gpu.nvidia.com", "count": 4}}]
+                            "requests": [
+                                {
+                                    "name": "gpu",
+                                    "exactly": {
+                                        "deviceClassName": "gpu.nvidia.com",
+                                        "count": 4,
+                                    },
+                                }
+                            ]
                         }
                     }
                 },
@@ -205,7 +272,17 @@ def test_graph_follows_native_references_to_storage_claims_and_controller_genera
                     ],
                 },
                 "spec": {
-                    "devices": {"requests": [{"name": "gpu", "exactly": {"deviceClassName": "gpu.nvidia.com", "count": 4}}]}
+                    "devices": {
+                        "requests": [
+                            {
+                                "name": "gpu",
+                                "exactly": {
+                                    "deviceClassName": "gpu.nvidia.com",
+                                    "count": 4,
+                                },
+                            }
+                        ]
+                    }
                 },
             },
             # Data plane generated by a Gateway controller, owned by the Gateway. Its kind
@@ -229,7 +306,16 @@ def test_graph_follows_native_references_to_storage_claims_and_controller_genera
                 },
                 "spec": {
                     "replicas": 2,
-                    "template": {"spec": {"containers": [{"name": "envoy", "image": "docker.io/envoyproxy/envoy:v1.34.1"}]}},
+                    "template": {
+                        "spec": {
+                            "containers": [
+                                {
+                                    "name": "envoy",
+                                    "image": "docker.io/envoyproxy/envoy:v1.34.1",
+                                }
+                            ]
+                        }
+                    },
                 },
             },
         ]
@@ -245,13 +331,19 @@ def test_graph_follows_native_references_to_storage_claims_and_controller_genera
     rec = build_k8s_stack_record(_snap(objs), target_ref=TARGET, scrub=True)
     assert rec.validate() == []
     pvc = objects_of(rec, "PersistentVolumeClaim")[0]
-    pod = next(p for p in objects_of(rec, "Pod") if any(v.get("persistentVolumeClaim") for v in p["spec"].get("volumes", [])))
+    pod = next(
+        p
+        for p in objects_of(rec, "Pod")
+        if any(v.get("persistentVolumeClaim") for v in p["spec"].get("volumes", []))
+    )
     # The claim is published natively and the Pod's reference to it uses the same pseudonym.
     assert pvc["spec"]["storageClassName"] == "hyperdisk-ml"
     assert pvc["spec"]["resources"] == {"requests": {"storage": "500Gi"}}
     assert pvc["status"] == {"phase": "Bound", "capacity": {"storage": "500Gi"}}
     assert pvc["spec"]["volumeName"].startswith("persistentvolume-")
-    claim_volume = next(v for v in pod["spec"]["volumes"] if v.get("persistentVolumeClaim"))
+    claim_volume = next(
+        v for v in pod["spec"]["volumes"] if v.get("persistentVolumeClaim")
+    )
     assert claim_volume["persistentVolumeClaim"]["claimName"] == pvc["metadata"]["name"]
     resource_claim = objects_of(rec, "ResourceClaim")[0]
     assert pod["status"]["resourceClaimStatuses"] == [
@@ -262,7 +354,10 @@ def test_graph_follows_native_references_to_storage_claims_and_controller_genera
         == objects_of(rec, "ResourceClaimTemplate")[0]["metadata"]["name"]
     )
     proxy = next(d for d in objects_of(rec, "Deployment"))
-    assert proxy["spec"]["template"]["spec"]["containers"][0]["image"] == "docker.io/envoyproxy/envoy:v1.34.1"
+    assert (
+        proxy["spec"]["template"]["spec"]["containers"][0]["image"]
+        == "docker.io/envoyproxy/envoy:v1.34.1"
+    )
     for raw_name in ("model-cache", "pvc-0f3a", "four-gpus", "llm-d-gw-proxy"):
         assert raw_name not in rec.model_dump_json()
 
@@ -273,7 +368,9 @@ def test_config_flag_configmap_prefix_envs_init_containers_and_publication_gate(
     consumer gate requires image digests and inspectable private images.
     """
     snap = _snap(llmd_pd_objects())
-    rec = build_k8s_stack_record(snap, target_ref=TARGET, run_eid="blis-validation-qwen3-pd", scrub=True)
+    rec = build_k8s_stack_record(
+        snap, target_ref=TARGET, run_eid="blis-validation-qwen3-pd", scrub=True
+    )
 
     assert rec.validate() == []
     assert evaluate_publication(rec) == []
@@ -282,7 +379,10 @@ def test_config_flag_configmap_prefix_envs_init_containers_and_publication_gate(
     assert {ev["type"] for ev in rec.kubernetes.observations[0].events} == {"ADDED"}
     assert rec.kubernetes.observations[0].server_version == SERVER_VERSION
     assert [t["kind"] for t in rec.kubernetes.targets] == ["InferencePool"]
-    assert rec.kubernetes.targets[0]["uid"] == objects_of(rec, "InferencePool")[0]["metadata"]["uid"]
+    assert (
+        rec.kubernetes.targets[0]["uid"]
+        == objects_of(rec, "InferencePool")[0]["metadata"]["uid"]
+    )
 
     # Pod-to-Node placement stays readable through one consistent Node pseudonym.
     node_pseudonym = objects_of(rec, "Node")[0]["metadata"]["name"]
@@ -295,11 +395,27 @@ def test_config_flag_configmap_prefix_envs_init_containers_and_publication_gate(
 
     # Custom resources are identified by their own native apiVersion and kind, and versions
     # by the image the Pod resolved. Nothing is restated in a summary.
-    assert objects_of(rec, "InferencePool")[0]["apiVersion"] == "inference.networking.k8s.io/v1"
-    assert objects_of(rec, "DisaggregatedSet")[0]["apiVersion"] == "disaggregatedset.x-k8s.io/v1"
-    epp_pod = next(p for p in pods if p["metadata"]["labels"].get("app.kubernetes.io/component") == "epp")
-    assert epp_pod["status"]["containerStatuses"][0]["imageID"] == "ghcr.io/llm-d/llm-d-inference-scheduler@sha256:" + "e" * 64
-    assert not (all_keys(rec.model_dump(mode="json")) & {"summary", "tool", "tool_version", "planes"})
+    assert (
+        objects_of(rec, "InferencePool")[0]["apiVersion"]
+        == "inference.networking.k8s.io/v1"
+    )
+    assert (
+        objects_of(rec, "DisaggregatedSet")[0]["apiVersion"]
+        == "disaggregatedset.x-k8s.io/v1"
+    )
+    epp_pod = next(
+        p
+        for p in pods
+        if p["metadata"]["labels"].get("app.kubernetes.io/component") == "epp"
+    )
+    assert (
+        epp_pod["status"]["containerStatuses"][0]["imageID"]
+        == "ghcr.io/llm-d/llm-d-inference-scheduler@sha256:" + "e" * 64
+    )
+    assert not (
+        all_keys(rec.model_dump(mode="json"))
+        & {"summary", "tool", "tool_version", "planes"}
+    )
 
     # Unrelated objects excluded; the --config file kept as text; a script withheld.
     cms = objects_of(rec, "ConfigMap")
@@ -316,7 +432,9 @@ def test_config_flag_configmap_prefix_envs_init_containers_and_publication_gate(
     }
     assert is_withheld_token(vllm_cm["data"]["apply_patch.sh"])
 
-    decode_pod = next(p for p in pods if p["metadata"]["labels"].get("llm-d.ai/role") == "decode")
+    decode_pod = next(
+        p for p in pods if p["metadata"]["labels"].get("llm-d.ai/role") == "decode"
+    )
     decode_container = decode_pod["spec"]["containers"][0]
     assert decode_container["command"] == ["vllm", "serve", "Qwen/Qwen3-32B"]
     assert decode_container["args"] == [
@@ -332,8 +450,15 @@ def test_config_flag_configmap_prefix_envs_init_containers_and_publication_gate(
     assert env_map["VLLM_API_KEY"] == "<REDACTED_ENV>"
     assert is_withheld_token(env_map["INTERNAL_BENCH_TAG"])
     init_statuses = decode_pod["status"]["initContainerStatuses"]
-    assert any(s["name"] == "sysctl-tuning" and "@sha256:" in s["imageID"] for s in init_statuses)
-    assert decode_pod["spec"]["initContainers"][0]["command"] == ["sh", "-c", "sysctl -w vm.max_map_count=262144"]
+    assert any(
+        s["name"] == "sysctl-tuning" and "@sha256:" in s["imageID"]
+        for s in init_statuses
+    )
+    assert decode_pod["spec"]["initContainers"][0]["command"] == [
+        "sh",
+        "-c",
+        "sysctl -w vm.max_map_count=262144",
+    ]
 
     dumped = rec.model_dump_json()
     for leaked in (
@@ -368,14 +493,18 @@ def test_config_flag_configmap_prefix_envs_init_containers_and_publication_gate(
     # The gate blocks a private registry image unless the engine's own report is attached.
     priv_objs = llmd_pd_objects()
     priv_decode = _by_name(priv_objs, "qwen3-decode-0")
-    priv_decode["spec"]["containers"][0]["image"] = "us-central1-docker.pkg.dev/my-secret-proj/vllm/server:v1"
+    priv_decode["spec"]["containers"][0]["image"] = (
+        "us-central1-docker.pkg.dev/my-secret-proj/vllm/server:v1"
+    )
     priv_decode["status"]["containerStatuses"][0]["imageID"] = (
         "us-central1-docker.pkg.dev/my-secret-proj/vllm/server@sha256:" + "d" * 64
     )
     priv_snap = _snap(priv_objs, cluster_id="cid-2")
     priv_rec = build_k8s_stack_record(priv_snap, target_ref=TARGET, scrub=True)
     assert "my-secret-proj" not in priv_rec.model_dump_json()
-    assert "publication-private-image-without-runtime-config" in _rules(evaluate_publication(priv_rec))
+    assert "publication-private-image-without-runtime-config" in _rules(
+        evaluate_publication(priv_rec)
+    )
 
     # A verbatim engine info response addressed to that Pod satisfies the check.
     priv_rec_with_info = build_k8s_stack_record(
@@ -385,28 +514,44 @@ def test_config_flag_configmap_prefix_envs_init_containers_and_publication_gate(
             {
                 "target": object_reference(priv_decode),
                 "request": {"method": "GET", "path": "/get_server_info"},
-                "response": {"tp_size": 4, "chunked_prefill_size": 8192, "max_total_tokens": 131072},
+                "response": {
+                    "tp_size": 4,
+                    "chunked_prefill_size": 8192,
+                    "max_total_tokens": 131072,
+                },
             }
         ],
         scrub=True,
     )
     assert evaluate_publication(priv_rec_with_info) == []
     info = priv_rec_with_info.out_of_band[0]
-    assert info.response == {"tp_size": 4, "chunked_prefill_size": 8192, "max_total_tokens": 131072}
+    assert info.response == {
+        "tp_size": 4,
+        "chunked_prefill_size": 8192,
+        "max_total_tokens": 131072,
+    }
     assert (
         info.target["uid"]
-        == next(p for p in objects_of(priv_rec_with_info, "Pod") if p["metadata"]["labels"].get("llm-d.ai/role") == "decode")[
-            "metadata"
-        ]["uid"]
+        == next(
+            p
+            for p in objects_of(priv_rec_with_info, "Pod")
+            if p["metadata"]["labels"].get("llm-d.ai/role") == "decode"
+        )["metadata"]["uid"]
     )
 
     # A --config flag whose ConfigMap was not captured fails producer validation.
-    dangling_objs = [o for o in llmd_pd_objects() if o["metadata"]["name"] != "vllm-serve-cfg"]
-    dangling_rec = build_k8s_stack_record(_snap(dangling_objs, cluster_id="cid-3"), target_ref=TARGET, scrub=True)
+    dangling_objs = [
+        o for o in llmd_pd_objects() if o["metadata"]["name"] != "vllm-serve-cfg"
+    ]
+    dangling_rec = build_k8s_stack_record(
+        _snap(dangling_objs, cluster_id="cid-3"), target_ref=TARGET, scrub=True
+    )
     assert "dangling-config-file" in _rules(dangling_rec.validate())
 
 
-def _event(name: str, reason: str, regarding: dict[str, Any], **fields: Any) -> dict[str, Any]:
+def _event(
+    name: str, reason: str, regarding: dict[str, Any], **fields: Any
+) -> dict[str, Any]:
     return {
         "apiVersion": "events.k8s.io/v1",
         "kind": "Event",
@@ -433,13 +578,21 @@ def test_run_changes_are_native_watch_events_and_verdicts_belong_to_the_consumer
         {
             "apiVersion": "batch/v1",
             "kind": "Job",
-            "metadata": {"name": "bench-runner", "namespace": "llm-d-prod", "uid": "uid-job-1", "generation": 1},
+            "metadata": {
+                "name": "bench-runner",
+                "namespace": "llm-d-prod",
+                "uid": "uid-job-1",
+                "generation": 1,
+            },
             # A Job carries a Pod template, so it is a workload of its own and not part of
             # the stack behind the target.
             "spec": {
                 "suspend": False,
                 "template": {
-                    "spec": {"restartPolicy": "Never", "containers": [{"name": "runner", "image": "bench-runner:1"}]}
+                    "spec": {
+                        "restartPolicy": "Never",
+                        "containers": [{"name": "runner", "image": "bench-runner:1"}],
+                    }
                 },
             },
             "status": {"active": 1},
@@ -448,7 +601,12 @@ def test_run_changes_are_native_watch_events_and_verdicts_belong_to_the_consumer
     pre_run_event = _event(
         "decode-pulled",
         "Pulled",
-        {"kind": "Pod", "namespace": "llm-d-prod", "name": "qwen3-decode-0", "uid": "uid-decode-pod-1"},
+        {
+            "kind": "Pod",
+            "namespace": "llm-d-prod",
+            "name": "qwen3-decode-0",
+            "uid": "uid-decode-pod-1",
+        },
         note="Successfully pulled image vllm/vllm-openai:v0.26.0 in 41s on gke-prod-h100-pool-01",
         eventTime="2026-12-04T08:59:10Z",
         type="Normal",
@@ -462,7 +620,11 @@ def test_run_changes_are_native_watch_events_and_verdicts_belong_to_the_consumer
             o["metadata"]["resourceVersion"] = "302"
             o["status"]["containerStatuses"][0]["restartCount"] = 1
             o["status"]["containerStatuses"][0]["lastState"] = {
-                "terminated": {"reason": "OOMKilled", "exitCode": 137, "finishedAt": "2026-12-04T09:12:34Z"}
+                "terminated": {
+                    "reason": "OOMKilled",
+                    "exitCode": 137,
+                    "finishedAt": "2026-12-04T09:12:34Z",
+                }
             }
             # A harness helper initContainer that restarts by design.
             o["status"]["initContainerStatuses"][1]["restartCount"] = 2
@@ -484,7 +646,12 @@ def test_run_changes_are_native_watch_events_and_verdicts_belong_to_the_consumer
             o["metadata"]["generation"] = 2
             o["spec"]["suspend"] = True
             o["status"]["conditions"] = [
-                {"type": "Suspended", "status": "True", "reason": "KueueEvicted", "lastTransitionTime": "2026-12-04T09:15:00Z"}
+                {
+                    "type": "Suspended",
+                    "status": "True",
+                    "reason": "KueueEvicted",
+                    "lastTransitionTime": "2026-12-04T09:15:00Z",
+                }
             ]
 
     repl_prefill = copy.deepcopy(_by_name(start_objs, "qwen3-prefill-0"))
@@ -495,7 +662,12 @@ def test_run_changes_are_native_watch_events_and_verdicts_belong_to_the_consumer
     oom_event = _event(
         "decode-oom",
         "OOMKilling",
-        {"kind": "Pod", "namespace": "llm-d-prod", "name": "qwen3-decode-0", "uid": "uid-decode-pod-1"},
+        {
+            "kind": "Pod",
+            "namespace": "llm-d-prod",
+            "name": "qwen3-decode-0",
+            "uid": "uid-decode-pod-1",
+        },
         note="Memory cgroup out of memory on node gke-prod-h100-pool-01 IP 10.128.0.42 owner alice@example.com",
         series={"count": 3, "lastObservedTime": "2026-12-04T09:12:35Z"},
         type="Warning",
@@ -507,26 +679,45 @@ def test_run_changes_are_native_watch_events_and_verdicts_belong_to_the_consumer
     custom_event = _event(
         "decode-custom",
         "ContosoRebalanced",
-        {"kind": "Pod", "namespace": "llm-d-prod", "name": "qwen3-decode-0", "uid": "uid-decode-pod-1"},
+        {
+            "kind": "Pod",
+            "namespace": "llm-d-prod",
+            "name": "qwen3-decode-0",
+            "uid": "uid-decode-pod-1",
+        },
         note="rebalanced by contoso-internal-controller",
         type="Normal",
     )
     unrelated_event = _event(
         "jupyter-evicted",
         "Evicted",
-        {"kind": "Pod", "namespace": "llm-d-prod", "name": "unrelated-jupyter-0", "uid": "uid-unrelated-1"},
+        {
+            "kind": "Pod",
+            "namespace": "llm-d-prod",
+            "name": "unrelated-jupyter-0",
+            "uid": "uid-unrelated-1",
+        },
         note="unrelated pod evicted",
     )
 
     reader = SequenceReader(
         [
             _snap(start_objs, events=[pre_run_event]),
-            _snap(stage1_objs, events=[pre_run_event, oom_event, custom_event, unrelated_event]),
-            _snap(stage1_objs, events=[pre_run_event, oom_event_later, custom_event, unrelated_event]),
+            _snap(
+                stage1_objs,
+                events=[pre_run_event, oom_event, custom_event, unrelated_event],
+            ),
+            _snap(
+                stage1_objs,
+                events=[pre_run_event, oom_event_later, custom_event, unrelated_event],
+            ),
         ]
     )
     with capture(
-        namespaces=["llm-d-prod", "gateway-system"], target_ref=TARGET, reader=reader, run_eid="disrupted-run-demo"
+        namespaces=["llm-d-prod", "gateway-system"],
+        target_ref=TARGET,
+        reader=reader,
+        run_eid="disrupted-run-demo",
     ) as session:
         session.checkpoint()
 
@@ -535,12 +726,15 @@ def test_run_changes_are_native_watch_events_and_verdicts_belong_to_the_consumer
     assert rec.validate() == []
     assert len(rec.kubernetes.observations) == 3
     assert (
-        rec.run.time.start == rec.kubernetes.observations[0].time and rec.run.time.end == rec.kubernetes.observations[2].time
+        rec.run.time.start == rec.kubernetes.observations[0].time
+        and rec.run.time.end == rec.kubernetes.observations[2].time
     )
 
     # The Event that predates the run is part of the first observation, not of the run.
     assert [
-        (ev["type"], ev["object"]["reason"]) for ev in rec.kubernetes.observations[0].events if ev["object"]["kind"] == "Event"
+        (ev["type"], ev["object"]["reason"])
+        for ev in rec.kubernetes.observations[0].events
+        if ev["object"]["kind"] == "Event"
     ] == [("ADDED", "Pulled")]
 
     changes = rec.kubernetes.observations[1].events
@@ -557,7 +751,9 @@ def test_run_changes_are_native_watch_events_and_verdicts_belong_to_the_consumer
     ]
     modified_pods = {
         p["object"]["metadata"]["labels"].get("llm-d.ai/role")
-        or p["object"]["metadata"]["labels"].get("app.kubernetes.io/component"): p["object"]
+        or p["object"]["metadata"]["labels"].get("app.kubernetes.io/component"): p[
+            "object"
+        ]
         for p in changes
         if p["object"]["kind"] == "Pod" and p["type"] == "MODIFIED"
     }
@@ -565,22 +761,38 @@ def test_run_changes_are_native_watch_events_and_verdicts_belong_to_the_consumer
     decode_status = modified_pods["decode"]["status"]["containerStatuses"][0]
     assert decode_status["restartCount"] == 1
     assert decode_status["lastState"] == {
-        "terminated": {"reason": "OOMKilled", "exitCode": 137, "finishedAt": "2026-12-04T09:12:34Z"}
+        "terminated": {
+            "reason": "OOMKilled",
+            "exitCode": 137,
+            "finishedAt": "2026-12-04T09:12:34Z",
+        }
     }
     assert modified_pods["epp"]["status"]["conditions"][0] == {
         "type": "Ready",
         "status": "True",
         "lastTransitionTime": "2026-12-04T09:14:00Z",
     }
-    assert modified_pods["prefill"]["metadata"]["deletionTimestamp"] == "2026-12-04T09:13:00Z"
+    assert (
+        modified_pods["prefill"]["metadata"]["deletionTimestamp"]
+        == "2026-12-04T09:13:00Z"
+    )
     assert modified_pods["prefill"]["status"]["reason"] == "Evicted"
-    dset_after = next(ev["object"] for ev in changes if ev["object"]["kind"] == "DisaggregatedSet")
+    dset_after = next(
+        ev["object"] for ev in changes if ev["object"]["kind"] == "DisaggregatedSet"
+    )
     assert dset_after["metadata"]["generation"] == 4
     assert dset_after["spec"] == objects_of(rec, "DisaggregatedSet", 0)[0]["spec"]
-    cm_before = next(c for c in objects_of(rec, "ConfigMap", 0) if "serve.yaml" in c["data"])
-    cm_after = next(ev["object"] for ev in changes if ev["object"]["kind"] == "ConfigMap")
+    cm_before = next(
+        c for c in objects_of(rec, "ConfigMap", 0) if "serve.yaml" in c["data"]
+    )
+    cm_after = next(
+        ev["object"] for ev in changes if ev["object"]["kind"] == "ConfigMap"
+    )
     assert cm_after["data"] == cm_before["data"]
-    assert cm_after["metadata"]["resourceVersion"] != cm_before["metadata"]["resourceVersion"]
+    assert (
+        cm_after["metadata"]["resourceVersion"]
+        != cm_before["metadata"]["resourceVersion"]
+    )
 
     # Kubernetes Events arrive as native Event objects: reason, regarding, counts and times,
     # never the free-text note. One whose reason is not on the publish list keeps its slot.
@@ -591,12 +803,18 @@ def test_run_changes_are_native_watch_events_and_verdicts_belong_to_the_consumer
     assert oom["regarding"]["uid"] == modified_pods["decode"]["metadata"]["uid"]
     assert "note" not in oom and "message" not in oom
     withheld = next(e for e in k8s_events if e is not oom)
-    assert is_withheld_token(withheld["reason"]) and withheld["regarding"] == oom["regarding"]
+    assert (
+        is_withheld_token(withheld["reason"])
+        and withheld["regarding"] == oom["regarding"]
+    )
     # The Event about a Pod outside the graph is not part of the record.
     assert len([o for o in rec.objects_at(-1) if o["kind"] == "Event"]) == 3
 
     # The same Event object updated later is one MODIFIED event with the new count.
-    assert [(ev["type"], ev["object"]["kind"]) for ev in rec.kubernetes.observations[2].events] == [("MODIFIED", "Event")]
+    assert [
+        (ev["type"], ev["object"]["kind"])
+        for ev in rec.kubernetes.observations[2].events
+    ] == [("MODIFIED", "Event")]
     assert rec.kubernetes.observations[2].events[0]["object"]["series"]["count"] == 5
 
     dumped = rec.model_dump_json()
@@ -612,7 +830,14 @@ def test_run_changes_are_native_watch_events_and_verdicts_belong_to_the_consumer
     # No verdict vocabulary anywhere in the record.
     assert not (
         all_keys(rec.model_dump(mode="json"))
-        & {"severity", "taints", "run_health", "lifecycle_observations", "runtime_stability", "observation_mode"}
+        & {
+            "severity",
+            "taints",
+            "run_health",
+            "lifecycle_observations",
+            "runtime_stability",
+            "observation_mode",
+        }
     )
 
     # The consumer gate, strict by default, names each fact it objects to.
@@ -627,10 +852,14 @@ def test_run_changes_are_native_watch_events_and_verdicts_belong_to_the_consumer
         "publication-disqualifying-event",
         "publication-withheld-event-reason",
     }
-    restarted = [i.message for i in issues if i.rule == "publication-container-restarted"]
+    restarted = [
+        i.message for i in issues if i.rule == "publication-container-restarted"
+    ]
     assert any("'vllm'" in m and "OOMKilled" in m for m in restarted)
     assert any("'disruptor-exec'" in m for m in restarted)
-    assert len([i for i in issues if i.rule == "publication-config-edited"]) == 2  # DisaggregatedSet and ConfigMap
+    assert (
+        len([i for i in issues if i.rule == "publication-config-edited"]) == 2
+    )  # DisaggregatedSet and ConfigMap
 
     # A consumer that knows its harness restarts a helper container says so in its policy.
     lenient = PublicationPolicy.load().with_overrides(
@@ -651,14 +880,28 @@ def test_run_changes_are_native_watch_events_and_verdicts_belong_to_the_consumer
     # Without a target every object in the namespaces is recorded, including the harness Job
     # that Kueue suspended.
     whole_ns = build_k8s_stack_record(
-        [_snap(start_objs, cluster_id="cid-k"), _snap(stage1_objs, cluster_id="cid-k")], scrub=True
+        [_snap(start_objs, cluster_id="cid-k"), _snap(stage1_objs, cluster_id="cid-k")],
+        scrub=True,
     )
-    job_after = next(ev["object"] for ev in whole_ns.kubernetes.observations[1].events if ev["object"]["kind"] == "Job")
+    job_after = next(
+        ev["object"]
+        for ev in whole_ns.kubernetes.observations[1].events
+        if ev["object"]["kind"] == "Job"
+    )
     assert job_after["spec"]["suspend"] is True
     assert job_after["status"]["conditions"] == [
-        {"type": "Suspended", "status": "True", "reason": "KueueEvicted", "lastTransitionTime": "2026-12-04T09:15:00Z"}
+        {
+            "type": "Suspended",
+            "status": "True",
+            "reason": "KueueEvicted",
+            "lastTransitionTime": "2026-12-04T09:15:00Z",
+        }
     ]
-    job_issues = [i for i in evaluate_publication(whole_ns) if i.rule == "publication-job-suspended-or-failed"]
+    job_issues = [
+        i
+        for i in evaluate_publication(whole_ns)
+        if i.rule == "publication-job-suspended-or-failed"
+    ]
     assert len(job_issues) == 1 and "KueueEvicted" in job_issues[0].message
 
 
@@ -669,13 +912,20 @@ def test_failed_read_during_a_run_is_logged_and_never_reported_as_deletions():
     """
     nodes, objs, infra = infra_baseline()
     reader = FakeKubectlReader(nodes + objs + infra)
-    with capture(namespaces=["llm-d-prod", "gateway-system"], target_ref=TARGET, reader=reader, scrub=False) as session:
+    with capture(
+        namespaces=["llm-d-prod", "gateway-system"],
+        target_ref=TARGET,
+        reader=reader,
+        scrub=False,
+    ) as session:
         # 1. The Pod list in the serving namespace times out once.
         reader.timeouts.add("llm-d-prod/pods")
         session.checkpoint()
         reader.timeouts.clear()
         # 2. Then a Pod really is deleted.
-        reader.objects[:] = [o for o in reader.objects if o["metadata"]["name"] != "qwen3-prefill-0"]
+        reader.objects[:] = [
+            o for o in reader.objects if o["metadata"]["name"] != "qwen3-prefill-0"
+        ]
         session.checkpoint()
 
     rec = session.record
@@ -690,11 +940,15 @@ def test_failed_read_during_a_run_is_logged_and_never_reported_as_deletions():
     assert [r.resourceAttributes for r in failed] == [
         {"verb": "list", "group": "", "resource": "pods", "namespace": "llm-d-prod"}
     ]
-    assert sorted(o["metadata"]["name"] for o in objects_of(rec, "Pod", 1)) == pod_names_start
+    assert (
+        sorted(o["metadata"]["name"] for o in objects_of(rec, "Pod", 1))
+        == pod_names_start
+    )
 
     # Observation 2: exactly one deletion, carrying the last state seen.
     assert [
-        (ev["type"], ev["object"]["kind"], ev["object"]["metadata"]["name"]) for ev in rec.kubernetes.observations[2].events
+        (ev["type"], ev["object"]["kind"], ev["object"]["metadata"]["name"])
+        for ev in rec.kubernetes.observations[2].events
     ] == [("DELETED", "Pod", "qwen3-prefill-0")]
     assert rec.kubernetes.observations[3].events == []
 
@@ -713,7 +967,11 @@ def test_kubectl_reader_end_to_end_read_log_system_workloads_and_events():
     extra_system = {
         "apiVersion": "apps/v1",
         "kind": "Deployment",
-        "metadata": {"name": "metrics-server-v1.32.2", "namespace": "kube-system", "uid": "uid-sys-metrics"},
+        "metadata": {
+            "name": "metrics-server-v1.32.2",
+            "namespace": "kube-system",
+            "uid": "uid-sys-metrics",
+        },
         "spec": {
             "template": {
                 "spec": {
@@ -731,11 +989,21 @@ def test_kubectl_reader_end_to_end_read_log_system_workloads_and_events():
     oom = _event(
         "decode-oom",
         "OOMKilling",
-        {"kind": "Pod", "namespace": "llm-d-prod", "name": "qwen3-decode-0", "uid": "uid-decode-pod-1"},
+        {
+            "kind": "Pod",
+            "namespace": "llm-d-prod",
+            "name": "qwen3-decode-0",
+            "uid": "uid-decode-pod-1",
+        },
         note="Memory cgroup out of memory",
     )
     reader = FakeKubectlReader(nodes + objs + infra + [extra_system, oom])
-    rec = capture_once(namespaces=["llm-d-prod", "gateway-system"], target_ref=TARGET, reader=reader, scrub=True)
+    rec = capture_once(
+        namespaces=["llm-d-prod", "gateway-system"],
+        target_ref=TARGET,
+        reader=reader,
+        scrub=True,
+    )
     assert rec.validate() == []
     assert evaluate_publication(rec) == []
 
@@ -745,9 +1013,16 @@ def test_kubectl_reader_end_to_end_read_log_system_workloads_and_events():
 
     # Every read is logged with the Status the server returned.
     assert obs.reads[0].nonResourceAttributes == {"path": "/version", "verb": "get"}
-    assert all(r.status == {"kind": "Status", "apiVersion": "v1", "status": "Success"} for r in obs.reads)
+    assert all(
+        r.status == {"kind": "Status", "apiVersion": "v1", "status": "Success"}
+        for r in obs.reads
+    )
     listed = {
-        (r.resourceAttributes.get("group"), r.resourceAttributes["resource"], r.resourceAttributes.get("namespace"))
+        (
+            r.resourceAttributes.get("group"),
+            r.resourceAttributes["resource"],
+            r.resourceAttributes.get("namespace"),
+        )
         for r in obs.reads
         if r.resourceAttributes and r.resourceAttributes["verb"] == "list"
     }
@@ -755,7 +1030,11 @@ def test_kubectl_reader_end_to_end_read_log_system_workloads_and_events():
     assert ("storage.k8s.io", "storageclasses", None) in listed
     assert ("apps", "daemonsets", "kube-system") in listed
     assert ("apps", "deployments", "lws-system") in listed
-    assert ("events.k8s.io", "events", next(ns for g, res, ns in listed if res == "pods")) in listed
+    assert (
+        "events.k8s.io",
+        "events",
+        next(ns for g, res, ns in listed if res == "pods"),
+    ) in listed
     # A type the cluster does not serve was never requested, so it has no entry.
     assert not any(res == "rayservices" for _, res, _ in listed)
     # Workload namespaces are pseudonymized in the read log; public system namespaces are not.
@@ -766,23 +1045,38 @@ def test_kubectl_reader_end_to_end_read_log_system_workloads_and_events():
     system = {
         o["metadata"]["name"]: o
         for o in rec.objects_at(0)
-        if o["kind"] in ("Deployment", "DaemonSet") and o["metadata"].get("namespace") in ("kube-system", "lws-system")
+        if o["kind"] in ("Deployment", "DaemonSet")
+        and o["metadata"].get("namespace") in ("kube-system", "lws-system")
     }
-    assert set(system) == {"lws-controller-manager", "gke-gcsfuse-csi-driver", "anetd", "metrics-server-v1.32.2"}
+    assert set(system) == {
+        "lws-controller-manager",
+        "gke-gcsfuse-csi-driver",
+        "anetd",
+        "metrics-server-v1.32.2",
+    }
     lws = system["lws-controller-manager"]
     assert lws["metadata"]["namespace"] == "lws-system"
     lws_container = lws["spec"]["template"]["spec"]["containers"][0]
-    assert lws_container["name"] == "manager" and lws_container["image"] == "registry.k8s.io/lws/lws:v0.6.0"
-    assert len(lws_container["args"]) == 1 and is_withheld_token(lws_container["args"][0])
+    assert (
+        lws_container["name"] == "manager"
+        and lws_container["image"] == "registry.k8s.io/lws/lws:v0.6.0"
+    )
+    assert len(lws_container["args"]) == 1 and is_withheld_token(
+        lws_container["args"][0]
+    )
 
     # Cluster classes keep their native top-level fields; the KMS key path is withheld.
     storage_class = objects_of(rec, "StorageClass")[0]
     assert storage_class["provisioner"] == "pd.csi.storage.gke.io"
     assert storage_class["parameters"]["type"] == "pd-balanced"
     assert is_withheld_token(storage_class["parameters"]["disk-encryption-kms-key"])
-    assert storage_class["metadata"]["annotations"] == {"storageclass.kubernetes.io/is-default-class": "true"}
+    assert storage_class["metadata"]["annotations"] == {
+        "storageclass.kubernetes.io/is-default-class": "true"
+    }
     assert objects_of(rec, "RuntimeClass")[0]["handler"] == "runc"
-    assert objects_of(rec, "GatewayClass")[0]["spec"] == {"controllerName": "networking.gke.io/gateway"}
+    assert objects_of(rec, "GatewayClass")[0]["spec"] == {
+        "controllerName": "networking.gke.io/gateway"
+    }
     assert "corp-kms-proj" not in rec.model_dump_json()
 
     # The Kubernetes Event that regards a recorded Pod is part of the first observation.
@@ -815,13 +1109,19 @@ def test_stateless_single_flight_pod_watch_coalescing_410_resync_and_403_logged_
             self.opens = 0
             self.closed = threading.Event()
 
-        def iter_frames(self, *, namespace: str, resource_version: str | None = None) -> Iterator[WatchFrame]:
+        def iter_frames(
+            self, *, namespace: str, resource_version: str | None = None
+        ) -> Iterator[WatchFrame]:
             self.opens += 1
             if self.opens == 1:
                 # 1. BOOKMARK frame (updates the resourceVersion, triggers nothing).
                 yield WatchFrame(event_type="BOOKMARK", obj={}, resource_version="300")
                 # 2. Routine MODIFIED on an existing Pod with no structural change (triggers nothing).
-                yield WatchFrame(event_type="MODIFIED", obj=copy.deepcopy(base_pod), resource_version="301")
+                yield WatchFrame(
+                    event_type="MODIFIED",
+                    obj=copy.deepcopy(base_pod),
+                    resource_version="301",
+                )
                 # 3. First Pod added (starts a read).
                 p1 = copy.deepcopy(base_pod)
                 p1["metadata"]["uid"] = "uid-burst-0"
@@ -831,11 +1131,17 @@ def test_stateless_single_flight_pod_watch_coalescing_410_resync_and_403_logged_
                 for idx in range(1, 11):
                     pb = copy.deepcopy(base_pod)
                     pb["metadata"]["uid"] = f"uid-burst-{idx}"
-                    yield WatchFrame(event_type="ADDED", obj=pb, resource_version=str(302 + idx))
+                    yield WatchFrame(
+                        event_type="ADDED", obj=pb, resource_version=str(302 + idx)
+                    )
                 burst_sent.set()
                 release_first.set()
                 time.sleep(0.05)
-                yield WatchFrame(event_type="ERROR", obj={"code": 410, "reason": "Expired"}, status_code=410)
+                yield WatchFrame(
+                    event_type="ERROR",
+                    obj={"code": 410, "reason": "Expired"},
+                    status_code=410,
+                )
             else:
                 # Reopened after 410 Gone with a cleared resourceVersion.
                 self.closed.wait(timeout=2.0)
@@ -865,14 +1171,20 @@ def test_stateless_single_flight_pod_watch_coalescing_410_resync_and_403_logged_
     assert "watch_410_gone" in reasons_seen
 
     class _ForbiddenWatchStream:
-        def iter_frames(self, *, namespace: str, resource_version: str | None = None) -> Iterator[WatchFrame]:
-            raise WatchForbiddenError("pods is forbidden: User cannot watch resource 'pods'")
+        def iter_frames(
+            self, *, namespace: str, resource_version: str | None = None
+        ) -> Iterator[WatchFrame]:
+            raise WatchForbiddenError(
+                "pods is forbidden: User cannot watch resource 'pods'"
+            )
 
         def close(self) -> None:
             pass
 
     class _StaticReader:
-        def snapshot(self, *, namespaces: list[str], label_selector: str | None = None) -> RawClusterSnapshot:
+        def snapshot(
+            self, *, namespaces: list[str], label_selector: str | None = None
+        ) -> RawClusterSnapshot:
             return _snap(llmd_pd_objects(), cluster_id="cid-rbac-watch")
 
     with capture(
@@ -886,26 +1198,43 @@ def test_stateless_single_flight_pod_watch_coalescing_410_resync_and_403_logged_
 
     rec = sess.record
     assert rec is not None
-    assert len(rec.kubernetes.observations) == 2 and rec.kubernetes.observations[1].events == []
+    assert (
+        len(rec.kubernetes.observations) == 2
+        and rec.kubernetes.observations[1].events == []
+    )
     watch_reads = [
-        r for r in rec.kubernetes.observations[-1].reads if r.resourceAttributes and r.resourceAttributes["verb"] == "watch"
+        r
+        for r in rec.kubernetes.observations[-1].reads
+        if r.resourceAttributes and r.resourceAttributes["verb"] == "watch"
     ]
     assert len(watch_reads) == 1
     assert watch_reads[0].resourceAttributes["resource"] == "pods"
-    assert watch_reads[0].resourceAttributes["namespace"] == objects_of(rec, "InferencePool")[0]["metadata"]["namespace"]
-    assert watch_reads[0].status == {"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "Forbidden"}
+    assert (
+        watch_reads[0].resourceAttributes["namespace"]
+        == objects_of(rec, "InferencePool")[0]["metadata"]["namespace"]
+    )
+    assert watch_reads[0].status == {
+        "kind": "Status",
+        "apiVersion": "v1",
+        "status": "Failure",
+        "reason": "Forbidden",
+    }
     assert "observation_mode" not in all_keys(rec.model_dump(mode="json"))
     # The default consumer policy tolerates a failed watch: the full reads still bound the run.
     assert evaluate_publication(rec) == []
     strict = PublicationPolicy.load().with_overrides(tolerated_read_failures=())
-    assert _rules(evaluate_publication(rec, pub_policy=strict)) == ["publication-read-failed"]
+    assert _rules(evaluate_publication(rec, pub_policy=strict)) == [
+        "publication-read-failed"
+    ]
 
     # A watch that worked is logged the same way, with a Success Status.
     class _QuietWatchStream:
         def __init__(self):
             self.closed = threading.Event()
 
-        def iter_frames(self, *, namespace: str, resource_version: str | None = None) -> Iterator[WatchFrame]:
+        def iter_frames(
+            self, *, namespace: str, resource_version: str | None = None
+        ) -> Iterator[WatchFrame]:
             self.closed.wait(timeout=2.0)
             return
             yield  # pragma: no cover
@@ -939,7 +1268,9 @@ def test_broken_watch_stops_after_one_retry_and_is_logged_without_a_status():
         def __init__(self):
             self.opens = 0
 
-        def iter_frames(self, *, namespace: str, resource_version: str | None = None) -> Iterator[WatchFrame]:
+        def iter_frames(
+            self, *, namespace: str, resource_version: str | None = None
+        ) -> Iterator[WatchFrame]:
             self.opens += 1
             raise ConnectionResetError("connection reset by peer")
             yield  # pragma: no cover
@@ -950,7 +1281,9 @@ def test_broken_watch_stops_after_one_retry_and_is_logged_without_a_status():
     reads = {"count": 0}
 
     class _CountingReader:
-        def snapshot(self, *, namespaces: list[str], label_selector: str | None = None) -> RawClusterSnapshot:
+        def snapshot(
+            self, *, namespaces: list[str], label_selector: str | None = None
+        ) -> RawClusterSnapshot:
             reads["count"] += 1
             return _snap(llmd_pd_objects(), cluster_id="cid-broken-watch")
 
@@ -973,7 +1306,9 @@ def test_broken_watch_stops_after_one_retry_and_is_logged_without_a_status():
     rec = sess.record
     assert rec is not None and rec.validate() == []
     watch_reads = [
-        r for r in rec.kubernetes.observations[-1].reads if r.resourceAttributes and r.resourceAttributes["verb"] == "watch"
+        r
+        for r in rec.kubernetes.observations[-1].reads
+        if r.resourceAttributes and r.resourceAttributes["verb"] == "watch"
     ]
     assert len(watch_reads) == 1 and watch_reads[0].status is None
     assert all(obs.events == [] for obs in rec.kubernetes.observations[1:])

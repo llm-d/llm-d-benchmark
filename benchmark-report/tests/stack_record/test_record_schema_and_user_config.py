@@ -59,11 +59,23 @@ from .k8s_fixtures import (
 )
 
 PKG_DIR = Path(stack_record.__file__).parent
-SERVER_VERSION = {"major": "1", "minor": "32", "gitVersion": "v1.32.2-gke.1297000", "platform": "linux/amd64"}
+SERVER_VERSION = {
+    "major": "1",
+    "minor": "32",
+    "gitVersion": "v1.32.2-gke.1297000",
+    "platform": "linux/amd64",
+}
 
 # Every key the record itself defines. Everything below these is an upstream type.
 ENVELOPE_FIELDS = {"kind", "version", "run", "producer", "derived_from"}
-RECORD_FIELDS = {"stack_hash", "anonymized", "scrub_policy", "kubernetes", "docker", "out_of_band"}
+RECORD_FIELDS = {
+    "stack_hash",
+    "anonymized",
+    "scrub_policy",
+    "kubernetes",
+    "docker",
+    "out_of_band",
+}
 
 # Names earlier iterations of the schema invented. None may ever come back as a key.
 BANNED_KEYS = {
@@ -127,18 +139,33 @@ def _engine_pod(
         container["envFrom"] = env_from
     if volume_mounts is not None:
         container["volumeMounts"] = volume_mounts
-    spec: dict[str, Any] = {"nodeName": "gke-prod-h100-pool-01", "containers": [container]}
+    spec: dict[str, Any] = {
+        "nodeName": "gke-prod-h100-pool-01",
+        "containers": [container],
+    }
     if volumes is not None:
         spec["volumes"] = volumes
     return {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {"name": name, "namespace": "bench", "uid": f"uid-{name}", "labels": {"llm-d.ai/role": "decode"}},
+        "metadata": {
+            "name": name,
+            "namespace": "bench",
+            "uid": f"uid-{name}",
+            "labels": {"llm-d.ai/role": "decode"},
+        },
         "spec": spec,
         "status": {
             "phase": "Running",
             "containerStatuses": [
-                {"name": "engine", "imageID": "docker.io/" + image.split(":")[0] + "@sha256:" + "a" * 64, "restartCount": 0}
+                {
+                    "name": "engine",
+                    "imageID": "docker.io/"
+                    + image.split(":")[0]
+                    + "@sha256:"
+                    + "a" * 64,
+                    "restartCount": 0,
+                }
             ],
         },
     }
@@ -149,7 +176,14 @@ def _user_config_snapshot() -> RawClusterSnapshot:
     pods = [
         # 1. vLLM long flag in `args`.
         _engine_pod(
-            "vllm-flag", args=["vllm", "serve", "Qwen/Qwen3-32B", "--tensor-parallel-size=4", "--max-model-len=32768"]
+            "vllm-flag",
+            args=[
+                "vllm",
+                "serve",
+                "Qwen/Qwen3-32B",
+                "--tensor-parallel-size=4",
+                "--max-model-len=32768",
+            ],
         ),
         # 2. SGLang flags as separate argv elements.
         _engine_pod(
@@ -164,7 +198,9 @@ def _user_config_snapshot() -> RawClusterSnapshot:
         _engine_pod(
             "shell-wrapped",
             command=["/bin/sh", "-c"],
-            args=["exec vllm serve Qwen/Qwen3-32B --tensor-parallel-size 8 --data-parallel-size 2"],
+            args=[
+                "exec vllm serve Qwen/Qwen3-32B --tensor-parallel-size 8 --data-parallel-size 2"
+            ],
         ),
         # 5. A mounted config file passed with --config.
         _engine_pod(
@@ -184,8 +220,14 @@ def _user_config_snapshot() -> RawClusterSnapshot:
     config_cm = {
         "apiVersion": "v1",
         "kind": "ConfigMap",
-        "metadata": {"name": "serve-config", "namespace": "bench", "uid": "uid-cm-serve"},
-        "data": {"serve.yaml": "# launch settings\ntensor-parallel-size: 2\nmax-model-len: 16384\n"},
+        "metadata": {
+            "name": "serve-config",
+            "namespace": "bench",
+            "uid": "uid-cm-serve",
+        },
+        "data": {
+            "serve.yaml": "# launch settings\ntensor-parallel-size: 2\nmax-model-len: 16384\n"
+        },
     }
     env_cm = {
         "apiVersion": "v1",
@@ -203,7 +245,11 @@ def _user_config_snapshot() -> RawClusterSnapshot:
 
 
 def _pod(record: K8sStackRecord, raw_name: str, salt: str) -> dict[str, Any]:
-    uid = pseudonymize("uid", f"uid-{raw_name}", salt) if record.anonymized else f"uid-{raw_name}"
+    uid = (
+        pseudonymize("uid", f"uid-{raw_name}", salt)
+        if record.anonymized
+        else f"uid-{raw_name}"
+    )
     return next(o for o in objects_of(record, "Pod") if o["metadata"]["uid"] == uid)
 
 
@@ -213,10 +259,27 @@ def test_record_fields_are_the_envelope_plus_externally_typed_payloads():
     assert set(StackRecord.model_fields) == ENVELOPE_FIELDS | RECORD_FIELDS
     assert set(KubernetesSection.model_fields) == {"targets", "observations"}
     assert set(DockerSection.model_fields) == {"targets", "observations"}
-    assert set(DockerObservation.model_fields) == {"time", "version", "info", "containers", "images", "networks", "reads"}
+    assert set(DockerObservation.model_fields) == {
+        "time",
+        "version",
+        "info",
+        "containers",
+        "images",
+        "networks",
+        "reads",
+    }
     assert set(DockerRead.model_fields) == {"path", "ok", "error"}
-    assert set(Observation.model_fields) == {"time", "server_version", "events", "reads"}
-    assert set(Read.model_fields) == {"resourceAttributes", "nonResourceAttributes", "status"}
+    assert set(Observation.model_fields) == {
+        "time",
+        "server_version",
+        "events",
+        "reads",
+    }
+    assert set(Read.model_fields) == {
+        "resourceAttributes",
+        "nonResourceAttributes",
+        "status",
+    }
     assert set(OutOfBand.model_fields) == {"target", "request", "response"}
     assert set(HttpRequest.model_fields) == {"method", "path"}
     assert set(ScrubPolicyRef.model_fields) == {"version", "digest", "profile"}
@@ -238,23 +301,38 @@ def test_record_fields_are_the_envelope_plus_externally_typed_payloads():
             if name == "kind":
                 continue
             annotation = info.annotation
-            assert get_origin(annotation) is not Literal, f"{model.__name__}.{name} is a closed string set"
-            assert not (isinstance(annotation, type) and issubclass(annotation, enum.Enum)), (
-                f"{model.__name__}.{name} is an enum"
+            assert get_origin(annotation) is not Literal, (
+                f"{model.__name__}.{name} is a closed string set"
             )
+            assert not (
+                isinstance(annotation, type) and issubclass(annotation, enum.Enum)
+            ), f"{model.__name__}.{name} is an enum"
 
     # No Enum class anywhere in the package.
     for path in sorted(PKG_DIR.glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.ClassDef):
-                bases = {b.id if isinstance(b, ast.Name) else getattr(b, "attr", "") for b in node.bases}
-                assert not bases & {"Enum", "StrEnum", "IntEnum"}, f"enum class {node.name} in {path.name}"
+                bases = {
+                    b.id if isinstance(b, ast.Name) else getattr(b, "attr", "")
+                    for b in node.bases
+                }
+                assert not bases & {"Enum", "StrEnum", "IntEnum"}, (
+                    f"enum class {node.name} in {path.name}"
+                )
 
     nodes, objs, infra = infra_baseline()
-    snap = RawClusterSnapshot(cluster_id="c1", server_version=SERVER_VERSION, nodes=nodes, objects=objs, cluster_infra=infra)
+    snap = RawClusterSnapshot(
+        cluster_id="c1",
+        server_version=SERVER_VERSION,
+        nodes=nodes,
+        objects=objs,
+        cluster_infra=infra,
+    )
     for scrub in (False, True):
-        rec = build_k8s_stack_record(snap, target_ref="InferencePool/llm-d-prod/qwen3-pool", scrub=scrub)
+        rec = build_k8s_stack_record(
+            snap, target_ref="InferencePool/llm-d-prod/qwen3-pool", scrub=scrub
+        )
         dumped = rec.model_dump(mode="json")
         assert set(dumped) == ENVELOPE_FIELDS | RECORD_FIELDS
         assert set(dumped["kubernetes"]) == {"targets", "observations"}
@@ -280,7 +358,14 @@ def test_user_configured_values_appear_once_verbatim_where_the_user_set_them():
     dumped = rec.model_dump(mode="json")
 
     # 1. argv arrays are identical element for element, raw versus published.
-    for name in ("vllm-flag", "sglang-flags", "future-flag", "shell-wrapped", "config-file", "env-config"):
+    for name in (
+        "vllm-flag",
+        "sglang-flags",
+        "future-flag",
+        "shell-wrapped",
+        "config-file",
+        "env-config",
+    ):
         raw_c = _pod(raw, name, salt)["spec"]["containers"][0]
         pub_c = _pod(rec, name, salt)["spec"]["containers"][0]
         assert pub_c.get("args") == raw_c.get("args"), name
@@ -294,8 +379,18 @@ def test_user_configured_values_appear_once_verbatim_where_the_user_set_them():
 
     # 3. Flags spelled another way stay spelled that way. Nothing is renamed to a common name.
     sglang_args = _pod(rec, "sglang-flags", salt)["spec"]["containers"][0]["args"]
-    assert sglang_args == ["--model-path", "Qwen/Qwen3-32B", "--tp-size", "4", "--dp-size", "2"]
-    assert _pod(rec, "future-flag", salt)["spec"]["containers"][0]["args"] == ["serve", "--future-parallel-axis=7"]
+    assert sglang_args == [
+        "--model-path",
+        "Qwen/Qwen3-32B",
+        "--tp-size",
+        "4",
+        "--dp-size",
+        "2",
+    ]
+    assert _pod(rec, "future-flag", salt)["spec"]["containers"][0]["args"] == [
+        "serve",
+        "--future-parallel-axis=7",
+    ]
     assert _pod(rec, "shell-wrapped", salt)["spec"]["containers"][0]["args"] == [
         "exec vllm serve Qwen/Qwen3-32B --tensor-parallel-size 8 --data-parallel-size 2"
     ]
@@ -310,14 +405,21 @@ def test_user_configured_values_appear_once_verbatim_where_the_user_set_them():
     # 5. A config file keeps the user's keys and values. Nothing is added to it.
     cm = next(o for o in objects_of(rec, "ConfigMap") if "serve.yaml" in o["data"])
     assert isinstance(cm["data"]["serve.yaml"], str)
-    assert yaml.safe_load(cm["data"]["serve.yaml"]) == {"tensor-parallel-size": 2, "max-model-len": 16384}
+    assert yaml.safe_load(cm["data"]["serve.yaml"]) == {
+        "tensor-parallel-size": 2,
+        "max-model-len": 16384,
+    }
 
     # 6. Environment variables: the inline one stays in `env`; the one injected from a
     #    ConfigMap stays in that ConfigMap, and the Pod keeps the native reference to it.
     env_container = _pod(rec, "env-config", salt)["spec"]["containers"][0]
     assert env_container["env"] == [{"name": "VLLM_KV_CACHE_DTYPE", "value": "fp8"}]
-    env_cm = next(o for o in objects_of(rec, "ConfigMap") if "SGLANG_DP_SIZE" in o["data"])
-    assert env_container["envFrom"] == [{"configMapRef": {"name": env_cm["metadata"]["name"]}}]
+    env_cm = next(
+        o for o in objects_of(rec, "ConfigMap") if "SGLANG_DP_SIZE" in o["data"]
+    )
+    assert env_container["envFrom"] == [
+        {"configMapRef": {"name": env_cm["metadata"]["name"]}}
+    ]
     assert env_cm["data"]["SGLANG_DP_SIZE"] == "2"
     # A variable outside the env allowlist keeps its slot with the value withheld.
     assert is_withheld_token(env_cm["data"]["TEAM_COST_CENTER"])
@@ -328,7 +430,9 @@ def test_user_configured_values_appear_once_verbatim_where_the_user_set_them():
 def _assert_type_preserving(raw: Any, pub: Any, path: str) -> None:
     """`pub` must be a projection of `raw`: same JSON type at every path, no invented field."""
     if isinstance(pub, dict):
-        assert isinstance(raw, dict), f"{path}: object in published form, {type(raw).__name__} in raw"
+        assert isinstance(raw, dict), (
+            f"{path}: object in published form, {type(raw).__name__} in raw"
+        )
         for key, value in pub.items():
             if is_withheld_token(key):
                 assert isinstance(value, str), f"{path}/{key}"
@@ -336,8 +440,12 @@ def _assert_type_preserving(raw: Any, pub: Any, path: str) -> None:
             assert key in raw, f"{path}/{key}: field does not exist in the raw object"
             _assert_type_preserving(raw[key], value, f"{path}/{key}")
     elif isinstance(pub, list):
-        assert isinstance(raw, list), f"{path}: array in published form, {type(raw).__name__} in raw"
-        assert len(pub) <= len(raw), f"{path}: published array is longer than the raw array"
+        assert isinstance(raw, list), (
+            f"{path}: array in published form, {type(raw).__name__} in raw"
+        )
+        assert len(pub) <= len(raw), (
+            f"{path}: published array is longer than the raw array"
+        )
         if len(pub) == len(raw):
             for i, (r, p) in enumerate(zip(raw, pub, strict=True)):
                 _assert_type_preserving(r, p, f"{path}/{i}")
@@ -355,10 +463,14 @@ def _assert_type_preserving(raw: Any, pub: Any, path: str) -> None:
     elif isinstance(pub, bool) or pub is None:
         assert pub is raw or pub == raw, f"{path}: {pub!r} versus raw {raw!r}"
     elif isinstance(pub, (int, float)):
-        assert isinstance(raw, (int, float)) and not isinstance(raw, bool), f"{path}: number versus raw {type(raw).__name__}"
+        assert isinstance(raw, (int, float)) and not isinstance(raw, bool), (
+            f"{path}: number versus raw {type(raw).__name__}"
+        )
         assert pub == raw, f"{path}: number changed from {raw!r} to {pub!r}"
     else:
-        assert isinstance(pub, str) and isinstance(raw, str), f"{path}: string versus raw {type(raw).__name__}"
+        assert isinstance(pub, str) and isinstance(raw, str), (
+            f"{path}: string versus raw {type(raw).__name__}"
+        )
 
 
 def test_published_objects_keep_native_json_types_and_never_gain_a_field():
@@ -372,16 +484,31 @@ def test_published_objects_keep_native_json_types_and_never_gain_a_field():
     decode["spec"]["serviceAccountName"] = "bench-sa"
     decode["spec"]["volumes"].extend(
         [
-            {"name": "hf", "secret": {"secretName": "hf-token", "defaultMode": 420, "optional": True}},
+            {
+                "name": "hf",
+                "secret": {
+                    "secretName": "hf-token",
+                    "defaultMode": 420,
+                    "optional": True,
+                },
+            },
             {"name": "cache", "persistentVolumeClaim": {"claimName": "model-cache"}},
             {"name": "kube-api-access-x7k2p", "projected": {"sources": []}},
         ]
     )
-    decode["spec"]["containers"][0]["envFrom"] = [{"secretRef": {"name": "hf-secret"}, "prefix": "HF_"}]
+    decode["spec"]["containers"][0]["envFrom"] = [
+        {"secretRef": {"name": "hf-secret"}, "prefix": "HF_"}
+    ]
     decode["spec"]["containers"][0]["env"].extend(
         [
-            {"name": "HF_TOKEN", "valueFrom": {"secretKeyRef": {"name": "hf-secret", "key": "token"}}},
-            {"name": "POD_IP", "valueFrom": {"fieldRef": {"fieldPath": "status.podIP"}}},
+            {
+                "name": "HF_TOKEN",
+                "valueFrom": {"secretKeyRef": {"name": "hf-secret", "key": "token"}},
+            },
+            {
+                "name": "POD_IP",
+                "valueFrom": {"fieldRef": {"fieldPath": "status.podIP"}},
+            },
             {"name": "EMPTY_VAR"},
         ]
     )
@@ -389,13 +516,27 @@ def test_published_objects_keep_native_json_types_and_never_gain_a_field():
         {
             "apiVersion": "v1",
             "kind": "Service",
-            "metadata": {"name": "decode-headless", "namespace": "llm-d-prod", "uid": "uid-svc-headless"},
-            "spec": {"clusterIP": "None", "clusterIPs": ["None"], "selector": {"llm-d.ai/role": "decode", "app": "qwen3"}},
+            "metadata": {
+                "name": "decode-headless",
+                "namespace": "llm-d-prod",
+                "uid": "uid-svc-headless",
+            },
+            "spec": {
+                "clusterIP": "None",
+                "clusterIPs": ["None"],
+                "selector": {"llm-d.ai/role": "decode", "app": "qwen3"},
+            },
         }
     )
     tpu = tpu_v6e_snapshot()
     snaps = [
-        RawClusterSnapshot(cluster_id="c1", server_version=SERVER_VERSION, nodes=nodes, objects=objs, cluster_infra=infra),
+        RawClusterSnapshot(
+            cluster_id="c1",
+            server_version=SERVER_VERSION,
+            nodes=nodes,
+            objects=objs,
+            cluster_infra=infra,
+        ),
         tpu,
     ]
     checked = 0
@@ -403,7 +544,9 @@ def test_published_objects_keep_native_json_types_and_never_gain_a_field():
         raw = build_k8s_stack_record(snap, scrub=False)
         pub = raw.anonymize(salt=salt)
         raw_by_uid = {
-            pseudonymize("uid", str(o["metadata"]["uid"]), salt): o for o in raw.objects_at(0) if o["metadata"].get("uid")
+            pseudonymize("uid", str(o["metadata"]["uid"]), salt): o
+            for o in raw.objects_at(0)
+            if o["metadata"].get("uid")
         }
         for obj in pub.objects_at(0):
             raw_obj = raw_by_uid[obj["metadata"]["uid"]]
@@ -421,12 +564,21 @@ def test_published_objects_keep_native_json_types_and_never_gain_a_field():
     assert spec["imagePullSecrets"] == [{"name": spec["imagePullSecrets"][0]["name"]}]
     assert spec["imagePullSecrets"][0]["name"].startswith("secret-")
     hf_volume = next(v for v in spec["volumes"] if v["name"] == "hf")
-    assert hf_volume["secret"] == {"secretName": hf_volume["secret"]["secretName"], "optional": True}
+    assert hf_volume["secret"] == {
+        "secretName": hf_volume["secret"]["secretName"],
+        "optional": True,
+    }
     env = {e["name"]: e for e in spec["containers"][0]["env"]}
     assert env["HF_TOKEN"]["valueFrom"]["secretKeyRef"]["key"] == "<REDACTED_SECRET>"
     # Both references to the same Secret carry the same pseudonym.
-    assert env["HF_TOKEN"]["valueFrom"]["secretKeyRef"]["name"] == spec["containers"][0]["envFrom"][0]["secretRef"]["name"]
-    assert env["POD_IP"] == {"name": "POD_IP", "valueFrom": {"fieldRef": {"fieldPath": "status.podIP"}}}
+    assert (
+        env["HF_TOKEN"]["valueFrom"]["secretKeyRef"]["name"]
+        == spec["containers"][0]["envFrom"][0]["secretRef"]["name"]
+    )
+    assert env["POD_IP"] == {
+        "name": "POD_IP",
+        "valueFrom": {"fieldRef": {"fieldPath": "status.podIP"}},
+    }
     assert env["EMPTY_VAR"] == {"name": "EMPTY_VAR"}
     assert all(not v["name"].startswith("kube-api-access-") for v in spec["volumes"])
 
@@ -436,11 +588,21 @@ def test_secret_flag_values_are_redacted_in_every_spelling_with_arity_preserved(
     config file, and inside a shell string."""
     secret = "hunter2-live-key"
     pods = [
-        _engine_pod("eq-form", args=["vllm", "serve", "--api-key=" + secret, "--tensor-parallel-size=4"]),
-        _engine_pod("two-token", args=["vllm", "serve", "--api-key", secret, "--tensor-parallel-size", "4"]),
+        _engine_pod(
+            "eq-form",
+            args=["vllm", "serve", "--api-key=" + secret, "--tensor-parallel-size=4"],
+        ),
+        _engine_pod(
+            "two-token",
+            args=["vllm", "serve", "--api-key", secret, "--tensor-parallel-size", "4"],
+        ),
         _engine_pod(
             "shell",
-            command=["sh", "-c", f"exec vllm serve Qwen/Qwen3-32B --api-key {secret} --tensor-parallel-size 4"],
+            command=[
+                "sh",
+                "-c",
+                f"exec vllm serve Qwen/Qwen3-32B --api-key {secret} --tensor-parallel-size 4",
+            ],
         ),
         _engine_pod(
             "config",
@@ -448,23 +610,50 @@ def test_secret_flag_values_are_redacted_in_every_spelling_with_arity_preserved(
             volumes=[{"name": "cfg", "configMap": {"name": "serve-config"}}],
             volume_mounts=[{"name": "cfg", "mountPath": "/etc/vllm"}],
         ),
-        _engine_pod("env", env=[{"name": "VLLM_API_KEY", "value": secret}, {"name": "VLLM_USE_V1", "value": "1"}]),
+        _engine_pod(
+            "env",
+            env=[
+                {"name": "VLLM_API_KEY", "value": secret},
+                {"name": "VLLM_USE_V1", "value": "1"},
+            ],
+        ),
     ]
     cm = {
         "apiVersion": "v1",
         "kind": "ConfigMap",
-        "metadata": {"name": "serve-config", "namespace": "bench", "uid": "uid-cm-serve"},
-        "data": {"serve.yaml": f"api-key: {secret}\ntensor-parallel-size: 4\nhf_token: {secret}\n"},
+        "metadata": {
+            "name": "serve-config",
+            "namespace": "bench",
+            "uid": "uid-cm-serve",
+        },
+        "data": {
+            "serve.yaml": f"api-key: {secret}\ntensor-parallel-size: 4\nhf_token: {secret}\n"
+        },
     }
-    snap = RawClusterSnapshot(cluster_id="c1", server_version=SERVER_VERSION, nodes=[h100_node()], objects=pods + [cm])
+    snap = RawClusterSnapshot(
+        cluster_id="c1",
+        server_version=SERVER_VERSION,
+        nodes=[h100_node()],
+        objects=pods + [cm],
+    )
     salt = "s"
     rec = build_k8s_stack_record(
         snap,
         out_of_band=[
             {
-                "target": {"apiVersion": "v1", "kind": "Pod", "namespace": "bench", "name": "eq-form", "uid": "uid-eq-form"},
+                "target": {
+                    "apiVersion": "v1",
+                    "kind": "Pod",
+                    "namespace": "bench",
+                    "name": "eq-form",
+                    "uid": "uid-eq-form",
+                },
                 "request": {"method": "GET", "path": "/get_server_info"},
-                "response": {"api_key": secret, "tp_size": 4, "nested": {"hf_token": secret}},
+                "response": {
+                    "api_key": secret,
+                    "tp_size": 4,
+                    "nested": {"hf_token": secret},
+                },
             }
         ],
         scrub=True,
@@ -492,14 +681,24 @@ def test_secret_flag_values_are_redacted_in_every_spelling_with_arity_preserved(
         "-c",
         "exec vllm serve Qwen/Qwen3-32B --api-key <REDACTED_ARG> --tensor-parallel-size 4",
     ]
-    cfg = yaml.safe_load(next(o for o in objects_of(rec, "ConfigMap"))["data"]["serve.yaml"])
-    assert cfg == {"api-key": "<REDACTED_SECRET>", "tensor-parallel-size": 4, "hf_token": "<REDACTED_SECRET>"}
+    cfg = yaml.safe_load(
+        next(o for o in objects_of(rec, "ConfigMap"))["data"]["serve.yaml"]
+    )
+    assert cfg == {
+        "api-key": "<REDACTED_SECRET>",
+        "tensor-parallel-size": 4,
+        "hf_token": "<REDACTED_SECRET>",
+    }
     assert _pod(rec, "env", salt)["spec"]["containers"][0]["env"] == [
         {"name": "VLLM_API_KEY", "value": "<REDACTED_ENV>"},
         {"name": "VLLM_USE_V1", "value": "1"},
     ]
     oob = rec.out_of_band[0]
-    assert oob.response == {"api_key": "<REDACTED_SECRET>", "tp_size": 4, "nested": {"hf_token": "<REDACTED_SECRET>"}}
+    assert oob.response == {
+        "api_key": "<REDACTED_SECRET>",
+        "tp_size": 4,
+        "nested": {"hf_token": "<REDACTED_SECRET>"},
+    }
     assert oob.target["uid"] == _pod(rec, "eq-form", salt)["metadata"]["uid"]
 
 
@@ -520,7 +719,11 @@ def test_stack_hash_is_the_same_for_raw_and_published_and_does_not_depend_on_the
 
     # A different control plane version is a different stack.
     other = copy.deepcopy(snap)
-    other.server_version = {**SERVER_VERSION, "minor": "33", "gitVersion": "v1.33.1-gke.100"}
+    other.server_version = {
+        **SERVER_VERSION,
+        "minor": "33",
+        "gitVersion": "v1.33.1-gke.100",
+    }
     assert build_k8s_stack_record(other, scrub=True).stack_hash != a.stack_hash
     # One changed flag is a different stack.
     flagged = copy.deepcopy(snap)
@@ -537,7 +740,12 @@ def test_withheld_values_cannot_be_confirmed_by_guessing_but_a_change_is_visible
         return {
             "apiVersion": "apps/v1",
             "kind": "Deployment",
-            "metadata": {"name": "vllm", "namespace": "bench", "uid": "uid-dep", "generation": 1 if window == "50" else 2},
+            "metadata": {
+                "name": "vllm",
+                "namespace": "bench",
+                "uid": "uid-dep",
+                "generation": 1 if window == "50" else 2,
+            },
             "spec": {
                 "replicas": 1,
                 "template": {
@@ -546,7 +754,9 @@ def test_withheld_values_cannot_be_confirmed_by_guessing_but_a_change_is_visible
                             {
                                 "name": "engine",
                                 "image": "vllm/vllm-openai:v0.9.1",
-                                "env": [{"name": "CUSTOM_SCHED_WINDOW", "value": window}],
+                                "env": [
+                                    {"name": "CUSTOM_SCHED_WINDOW", "value": window}
+                                ],
                             }
                         ]
                     }
@@ -555,7 +765,12 @@ def test_withheld_values_cannot_be_confirmed_by_guessing_but_a_change_is_visible
         }
 
     def _snap(window: str) -> RawClusterSnapshot:
-        return RawClusterSnapshot(cluster_id="c1", server_version=SERVER_VERSION, nodes=[], objects=[_deployment(window)])
+        return RawClusterSnapshot(
+            cluster_id="c1",
+            server_version=SERVER_VERSION,
+            nodes=[],
+            objects=[_deployment(window)],
+        )
 
     def _token(rec: K8sStackRecord, index: int) -> str:
         dep = next(o for o in rec.objects_at(index) if o["kind"] == "Deployment")
@@ -566,7 +781,9 @@ def test_withheld_values_cannot_be_confirmed_by_guessing_but_a_change_is_visible
 
     before, after = _token(rec1, 0), _token(rec1, 1)
     assert is_withheld_token(before) and is_withheld_token(after)
-    assert before != after, "a change of a withheld value must be visible inside one record"
+    assert before != after, (
+        "a change of a withheld value must be visible inside one record"
+    )
     assert [ev["type"] for ev in rec1.kubernetes.observations[1].events] == ["MODIFIED"]
     assert _token(rec2, 0) != before, "markers must not be comparable across records"
 

@@ -39,17 +39,30 @@ from llmd_benchmark_report.artifacts.stack_record import (
 from llmd_benchmark_report.artifacts.scrub import is_withheld_token
 from .k8s_fixtures import h100_node, llmd_pd_objects, objects_of
 
-SERVER_VERSION = {"major": "1", "minor": "32", "gitVersion": "v1.32.2-gke.1297000", "platform": "linux/amd64"}
+SERVER_VERSION = {
+    "major": "1",
+    "minor": "32",
+    "gitVersion": "v1.32.2-gke.1297000",
+    "platform": "linux/amd64",
+}
 
 
-def _disaggregated_blis_snapshot(*, private_decode_image: bool = False) -> tuple[RawClusterSnapshot, dict[str, Any]]:
+def _disaggregated_blis_snapshot(
+    *, private_decode_image: bool = False
+) -> tuple[RawClusterSnapshot, dict[str, Any]]:
     """Build a disaggregated llm-d snapshot with distinct prefill, decode, and EPP settings."""
     objs = copy.deepcopy(llmd_pd_objects())
     decode_pod = next(
-        o for o in objs if o["kind"] == "Pod" and (o["metadata"].get("labels") or {}).get("llm-d.ai/role") == "decode"
+        o
+        for o in objs
+        if o["kind"] == "Pod"
+        and (o["metadata"].get("labels") or {}).get("llm-d.ai/role") == "decode"
     )
     prefill_pod = next(
-        o for o in objs if o["kind"] == "Pod" and (o["metadata"].get("labels") or {}).get("llm-d.ai/role") == "prefill"
+        o
+        for o in objs
+        if o["kind"] == "Pod"
+        and (o["metadata"].get("labels") or {}).get("llm-d.ai/role") == "prefill"
     )
 
     decode_c = decode_pod["spec"]["containers"][0]
@@ -75,18 +88,29 @@ def _disaggregated_blis_snapshot(*, private_decode_image: bool = False) -> tuple
         {"name": "TPU_WORKER_HOSTNAMES", "value": "10.128.0.4,10.128.0.5"},
         {"name": "DYN_NAMESPACE", "value": "benchmark-bench-user-private"},
         {"name": "VLLM_HOST_IP", "value": "10.200.1.99"},
-        {"name": "VLLM_NIXL_SIDE_CHANNEL_HOST", "value": "decode-0.llm-d-prod.pod.cluster.local"},
+        {
+            "name": "VLLM_NIXL_SIDE_CHANNEL_HOST",
+            "value": "decode-0.llm-d-prod.pod.cluster.local",
+        },
         # Cluster DNS inside an allowlisted runtime env var:
-        {"name": "DYN_NATS_SERVER", "value": "nats://nats-headless.benchmark-secret.svc.cluster.local:4222"},
+        {
+            "name": "DYN_NATS_SERVER",
+            "value": "nats://nats-headless.benchmark-secret.svc.cluster.local:4222",
+        },
     ]
     if private_decode_image:
-        decode_c["image"] = "us-central1-docker.pkg.dev/secret-internal-proj/vllm/vllm-openai:v0.11.0"
+        decode_c["image"] = (
+            "us-central1-docker.pkg.dev/secret-internal-proj/vllm/vllm-openai:v0.11.0"
+        )
         decode_pod["status"]["containerStatuses"][0]["imageID"] = (
-            "us-central1-docker.pkg.dev/secret-internal-proj/vllm/vllm-openai@sha256:" + "d" * 64
+            "us-central1-docker.pkg.dev/secret-internal-proj/vllm/vllm-openai@sha256:"
+            + "d" * 64
         )
     else:
         decode_c["image"] = "docker.io/vllm/vllm-openai:v0.11.0"
-        decode_pod["status"]["containerStatuses"][0]["imageID"] = "docker.io/vllm/vllm-openai@sha256:" + "d" * 64
+        decode_pod["status"]["containerStatuses"][0]["imageID"] = (
+            "docker.io/vllm/vllm-openai@sha256:" + "d" * 64
+        )
 
     prefill_c = prefill_pod["spec"]["containers"][0]
     prefill_c["args"] = [
@@ -107,7 +131,9 @@ def _disaggregated_blis_snapshot(*, private_decode_image: bool = False) -> tuple
         {"name": "VLLM_HOST_IP", "value": "10.200.1.88"},
     ]
     prefill_c["image"] = "docker.io/vllm/vllm-openai:v0.11.0-prefill"
-    prefill_pod["status"]["containerStatuses"][0]["imageID"] = "docker.io/vllm/vllm-openai@sha256:" + "e" * 64
+    prefill_pod["status"]["containerStatuses"][0]["imageID"] = (
+        "docker.io/vllm/vllm-openai@sha256:" + "e" * 64
+    )
 
     snap = RawClusterSnapshot(
         cluster_id="gke-prod-us-central1-blis",
@@ -132,8 +158,16 @@ def test_disaggregated_pd_and_epp_capture_satisfies_blis_asks_without_identity_l
     assert evaluate_publication(rec) == []
 
     pods = objects_of(rec, "Pod")
-    decode = next(p for p in pods if (p["metadata"].get("labels") or {}).get("llm-d.ai/role") == "decode")
-    prefill = next(p for p in pods if (p["metadata"].get("labels") or {}).get("llm-d.ai/role") == "prefill")
+    decode = next(
+        p
+        for p in pods
+        if (p["metadata"].get("labels") or {}).get("llm-d.ai/role") == "decode"
+    )
+    prefill = next(
+        p
+        for p in pods
+        if (p["metadata"].get("labels") or {}).get("llm-d.ai/role") == "prefill"
+    )
 
     # 1. Distinct real vLLM CLI flags for prefill vs decode survive verbatim.
     decode_args = decode["spec"]["containers"][0]["args"]
@@ -147,12 +181,18 @@ def test_disaggregated_pd_and_epp_capture_satisfies_blis_asks_without_identity_l
     assert decode_args != prefill_args
 
     # 2. Distinct resolved @sha256 image digests survive.
-    assert decode["status"]["containerStatuses"][0]["imageID"].endswith("@sha256:" + "d" * 64)
-    assert prefill["status"]["containerStatuses"][0]["imageID"].endswith("@sha256:" + "e" * 64)
+    assert decode["status"]["containerStatuses"][0]["imageID"].endswith(
+        "@sha256:" + "d" * 64
+    )
+    assert prefill["status"]["containerStatuses"][0]["imageID"].endswith(
+        "@sha256:" + "e" * 64
+    )
 
     # 3. Behavior-changing runtime env vars (including TORCH_ and FLASHINFER_) survive.
     decode_env = {e["name"]: e["value"] for e in decode["spec"]["containers"][0]["env"]}
-    prefill_env = {e["name"]: e["value"] for e in prefill["spec"]["containers"][0]["env"]}
+    prefill_env = {
+        e["name"]: e["value"] for e in prefill["spec"]["containers"][0]["env"]
+    }
     assert decode_env["VLLM_USE_V1"] == "1"
     assert decode_env["VLLM_ATTENTION_BACKEND"] == "FLASHINFER"
     assert decode_env["NCCL_DEBUG"] == "WARN"
@@ -169,7 +209,9 @@ def test_disaggregated_pd_and_epp_capture_satisfies_blis_asks_without_identity_l
         "VLLM_HOST_IP",
         "VLLM_NIXL_SIDE_CHANNEL_HOST",
     ):
-        assert is_withheld_token(decode_env[blocked_key]), f"{blocked_key} was not withheld: {decode_env[blocked_key]}"
+        assert is_withheld_token(decode_env[blocked_key]), (
+            f"{blocked_key} was not withheld: {decode_env[blocked_key]}"
+        )
     assert is_withheld_token(prefill_env["VLLM_HOST_IP"])
 
     dumped = rec.model_dump_json()
@@ -189,14 +231,29 @@ def test_disaggregated_pd_and_epp_capture_satisfies_blis_asks_without_identity_l
 
     # 5. Mounted EPP EndpointPickerConfig ConfigMap is captured and readable.
     cms = objects_of(rec, "ConfigMap")
-    assert any("EndpointPickerConfig" in str(v) for cm in cms for v in (cm.get("data") or {}).values())
+    assert any(
+        "EndpointPickerConfig" in str(v)
+        for cm in cms
+        for v in (cm.get("data") or {}).values()
+    )
 
 
 def test_blocked_public_env_keys_override_allowlisted_prefixes():
     scrubber = PolicyScrubber()
-    for key in ("TPU_NAME", "TPU_WORKER_HOSTNAMES", "DYN_NAMESPACE", "VLLM_HOST_IP", "VLLM_NIXL_SIDE_CHANNEL_HOST"):
+    for key in (
+        "TPU_NAME",
+        "TPU_WORKER_HOSTNAMES",
+        "DYN_NAMESPACE",
+        "VLLM_HOST_IP",
+        "VLLM_NIXL_SIDE_CHANNEL_HOST",
+    ):
         assert not scrubber.is_allowed_public_env_key(key)
-    for key in ("VLLM_USE_V1", "TORCH_COMPILE_DISABLE", "FLASHINFER_WORKSPACE_SIZE", "NCCL_DEBUG"):
+    for key in (
+        "VLLM_USE_V1",
+        "TORCH_COMPILE_DISABLE",
+        "FLASHINFER_WORKSPACE_SIZE",
+        "NCCL_DEBUG",
+    ):
         assert scrubber.is_allowed_public_env_key(key)
 
 
@@ -250,10 +307,20 @@ def test_empty_envelope_fails_validation_and_oob_only_envelope_passes():
     oob_only = StackRecord(
         kind="stack-record",
         version=StackRecord.VERSIONS[-1],
-        run=Run(uid="sr-oob-1", time={"start": datetime.datetime(2026, 12, 7, tzinfo=datetime.timezone.utc)}),
+        run=Run(
+            uid="sr-oob-1",
+            time={
+                "start": datetime.datetime(2026, 12, 7, tzinfo=datetime.timezone.utc)
+            },
+        ),
         stack_hash=compute_stack_hash(
             [],
-            [{"request": {"method": "GET", "path": "/server_info"}, "response": {"engine": "vllm", "version": "0.11.0"}}],
+            [
+                {
+                    "request": {"method": "GET", "path": "/server_info"},
+                    "response": {"engine": "vllm", "version": "0.11.0"},
+                }
+            ],
             policy=pol,
         ),
         scrub_policy=ScrubPolicyRef(version=pol.policy_version, digest=pol.digest),
@@ -261,7 +328,11 @@ def test_empty_envelope_fails_validation_and_oob_only_envelope_passes():
             OutOfBand(
                 target={"uri": "http://10.0.0.5:8000"},
                 request=HttpRequest(method="GET", path="/server_info"),
-                response={"engine": "vllm", "version": "0.11.0", "model": "Qwen/Qwen3-32B"},
+                response={
+                    "engine": "vllm",
+                    "version": "0.11.0",
+                    "model": "Qwen/Qwen3-32B",
+                },
             )
         ],
     )
@@ -277,7 +348,10 @@ def test_shell_referenced_env_vars_survive_scrubbing_while_secrets_and_paths_sta
     """
     snap, _ = _disaggregated_blis_snapshot(private_decode_image=False)
     decode_pod = next(
-        o for o in snap.objects if o["kind"] == "Pod" and (o["metadata"].get("labels") or {}).get("llm-d.ai/role") == "decode"
+        o
+        for o in snap.objects
+        if o["kind"] == "Pod"
+        and (o["metadata"].get("labels") or {}).get("llm-d.ai/role") == "decode"
     )
     decode_c = decode_pod["spec"]["containers"][0]
     decode_c["command"] = ["/bin/bash", "-c"]
@@ -302,20 +376,28 @@ def test_shell_referenced_env_vars_survive_scrubbing_while_secrets_and_paths_sta
         {"name": "INTERNAL_OWNER_TAG", "value": "team-secret-bench"},
     ]
 
-    rec = build_k8s_stack_record(snap, target_ref="InferencePool/llm-d-prod/qwen3-pool", scrub=True)
+    rec = build_k8s_stack_record(
+        snap, target_ref="InferencePool/llm-d-prod/qwen3-pool", scrub=True
+    )
     assert rec.validate() == []
 
     decode_out = next(
-        p for p in objects_of(rec, "Pod") if (p["metadata"].get("labels") or {}).get("llm-d.ai/role") == "decode"
+        p
+        for p in objects_of(rec, "Pod")
+        if (p["metadata"].get("labels") or {}).get("llm-d.ai/role") == "decode"
     )
-    env_out = {e["name"]: e["value"] for e in decode_out["spec"]["containers"][0]["env"]}
+    env_out = {
+        e["name"]: e["value"] for e in decode_out["spec"]["containers"][0]["env"]
+    }
     assert env_out["MODEL"] == "Qwen/Qwen3-32B"
     assert env_out["TP"] == "4"
     assert env_out["MAX_MODEL_LEN"] == "16384"
     assert env_out["GPU_MEM_UTIL"] == "0.92"
     assert env_out["BLOCK_SIZE"] == "32"
 
-    assert env_out["CUSTOM_KEY"] == "<REDACTED_ENV>" or is_withheld_token(env_out["CUSTOM_KEY"])
+    assert env_out["CUSTOM_KEY"] == "<REDACTED_ENV>" or is_withheld_token(
+        env_out["CUSTOM_KEY"]
+    )
     assert is_withheld_token(env_out["CACHE_DIR"])
     assert is_withheld_token(env_out["LOCAL_WEIGHTS"])
     assert is_withheld_token(env_out["POD_IP"])

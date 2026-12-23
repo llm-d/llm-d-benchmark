@@ -150,13 +150,18 @@ def resource_read(
     return {"resourceAttributes": attrs, "status": status}
 
 
-def non_resource_read(verb: str, path: str, *, status: dict[str, Any] | None) -> dict[str, Any]:
+def non_resource_read(
+    verb: str, path: str, *, status: dict[str, Any] | None
+) -> dict[str, Any]:
     """One attempted non-resource read: authorization.k8s.io/v1 NonResourceAttributes plus Status."""
     return {"nonResourceAttributes": {"path": path, "verb": verb}, "status": status}
 
 
 def read_succeeded(read: dict[str, Any]) -> bool:
-    return isinstance(read.get("status"), dict) and read["status"].get("status") == "Success"
+    return (
+        isinstance(read.get("status"), dict)
+        and read["status"].get("status") == "Success"
+    )
 
 
 def read_attributes_key(read: dict[str, Any]) -> str:
@@ -213,7 +218,9 @@ class K8sReader(Protocol):
 
 
 _SERVER_ERROR_RE = re.compile(r"Error from server \((?P<reason>[A-Za-z]+)\)")
-_CLUSTER_CLASS_KINDS = frozenset({"GatewayClass", "StorageClass", "RuntimeClass", "DeviceClass"})
+_CLUSTER_CLASS_KINDS = frozenset(
+    {"GatewayClass", "StorageClass", "RuntimeClass", "DeviceClass"}
+)
 
 
 def _referenced_pv_names(objects: Iterable[dict[str, Any]]) -> list[str]:
@@ -252,7 +259,9 @@ class KubectlReader:
         # One source of truth: the namespaces the scrub policy treats as public platform
         # namespaces are the ones whose controller workloads are read.
         self.system_namespaces = tuple(
-            sorted(ScrubPolicy.load().public_system_namespaces) if system_namespaces is None else system_namespaces
+            sorted(ScrubPolicy.load().public_system_namespaces)
+            if system_namespaces is None
+            else system_namespaces
         )
         self.collect_events = collect_events
 
@@ -295,7 +304,9 @@ class KubectlReader:
 
     def _discover_api_resources(self) -> tuple[set[str], dict[str, Any]]:
         rc, out, err = self._run_safe(["api-resources", "--no-headers", "-o", "wide"])
-        read = non_resource_read("get", "/apis", status=self._status_from_kubectl(rc, err))
+        read = non_resource_read(
+            "get", "/apis", status=self._status_from_kubectl(rc, err)
+        )
         if rc != 0:
             return set(), read
         found: set[str] = set()
@@ -333,9 +344,17 @@ class KubectlReader:
         res_name, _, group = resource.partition(".")
         if rc == 0:
             data = json.loads(out or "{}")
-            read = resource_read("list", res_name, group=group, namespace=namespace, status=status_success())
+            read = resource_read(
+                "list",
+                res_name,
+                group=group,
+                namespace=namespace,
+                status=status_success(),
+            )
             if isinstance(data, dict) and data.get("kind", "").endswith("List"):
-                return [i for i in (data.get("items") or []) if isinstance(i, dict)], read
+                return [
+                    i for i in (data.get("items") or []) if isinstance(i, dict)
+                ], read
             if isinstance(data, dict):
                 return [data], read
             return [], read
@@ -344,7 +363,11 @@ class KubectlReader:
         if "doesn't have a resource type" in low or "no matches for kind" in low:
             return [], None
         return None, resource_read(
-            "list", res_name, group=group, namespace=namespace, status=self._status_from_kubectl(rc, err)
+            "list",
+            res_name,
+            group=group,
+            namespace=namespace,
+            status=self._status_from_kubectl(rc, err),
         )
 
     def _get(
@@ -364,14 +387,38 @@ class KubectlReader:
             try:
                 data = json.loads(out or "{}")
             except ValueError:
-                return None, resource_read("get", res_name, group=group, namespace=namespace, name=name, status=None)
+                return None, resource_read(
+                    "get",
+                    res_name,
+                    group=group,
+                    namespace=namespace,
+                    name=name,
+                    status=None,
+                )
             if isinstance(data, dict):
                 return data, resource_read(
-                    "get", res_name, group=group, namespace=namespace, name=name, status=status_success()
+                    "get",
+                    res_name,
+                    group=group,
+                    namespace=namespace,
+                    name=name,
+                    status=status_success(),
                 )
-            return None, resource_read("get", res_name, group=group, namespace=namespace, name=name, status=None)
+            return None, resource_read(
+                "get",
+                res_name,
+                group=group,
+                namespace=namespace,
+                name=name,
+                status=None,
+            )
         return None, resource_read(
-            "get", res_name, group=group, namespace=namespace, name=name, status=self._status_from_kubectl(rc, err)
+            "get",
+            res_name,
+            group=group,
+            namespace=namespace,
+            name=name,
+            status=self._status_from_kubectl(rc, err),
         )
 
     def snapshot(
@@ -382,11 +429,15 @@ class KubectlReader:
     ) -> RawClusterSnapshot:
         snap = RawClusterSnapshot()
 
-        def _record(items: list[dict[str, Any]] | None, read: dict[str, Any] | None) -> list[dict[str, Any]]:
+        def _record(
+            items: list[dict[str, Any]] | None, read: dict[str, Any] | None
+        ) -> list[dict[str, Any]]:
             if read is not None:
                 snap.reads.append(read)
                 if items is not None:
-                    snap.returned_by[read_attributes_key(read)] = [object_key(i) for i in items]
+                    snap.returned_by[read_attributes_key(read)] = [
+                        object_key(i) for i in items
+                    ]
             return items or []
 
         # 1. GET /version (version.Info, stored verbatim) doubles as the connectivity check.
@@ -405,17 +456,27 @@ class KubectlReader:
 
         # 2-4. kube-system UID, cluster Nodes, and served API types in parallel.
         with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
-            f_kube_sys = pool.submit(self._run_safe, ["get", "namespace", "kube-system", "-o", "json"])
+            f_kube_sys = pool.submit(
+                self._run_safe, ["get", "namespace", "kube-system", "-o", "json"]
+            )
             f_nodes = pool.submit(self._list, "nodes")
             f_api_res = pool.submit(self._discover_api_resources)
 
             rc, out, err = f_kube_sys.result()
             snap.reads.append(
-                resource_read("get", "namespaces", name="kube-system", status=self._status_from_kubectl(rc, err))
+                resource_read(
+                    "get",
+                    "namespaces",
+                    name="kube-system",
+                    status=self._status_from_kubectl(rc, err),
+                )
             )
             if rc == 0:
                 try:
-                    snap.cluster_id = str((json.loads(out).get("metadata") or {}).get("uid") or "") or None
+                    snap.cluster_id = (
+                        str((json.loads(out).get("metadata") or {}).get("uid") or "")
+                        or None
+                    )
                 except Exception:
                     pass
 
@@ -435,7 +496,9 @@ class KubectlReader:
 
             # Deterministic fetch list: cluster-scoped types, then each namespace's types.
             fetch_tasks: list[tuple[str | None, str, str | None]] = [
-                (None, res, None) for res in self.optional_cluster_resources if _served(res)
+                (None, res, None)
+                for res in self.optional_cluster_resources
+                if _served(res)
             ]
             ns_resources = list(self.namespaced_resources) + [
                 res for res in self.optional_namespaced_resources if _served(res)
@@ -446,7 +509,10 @@ class KubectlReader:
                     sel = label_selector if res == "pods" else None
                     fetch_tasks.append((ns, res, sel))
 
-            futures = [pool.submit(self._list, res, namespace=ns, label_selector=sel) for ns, res, sel in fetch_tasks]
+            futures = [
+                pool.submit(self._list, res, namespace=ns, label_selector=sel)
+                for ns, res, sel in fetch_tasks
+            ]
             # Controller workloads (CNI, CSI, device plugins, serving operators) in system
             # namespaces. Every workload is kept; nothing is filtered by name.
             sys_futures = [
@@ -456,7 +522,10 @@ class KubectlReader:
                 for sres in SYSTEM_WORKLOAD_RESOURCES
             ]
             event_futures = (
-                [(ns, pool.submit(self._list, "events.events.k8s.io", namespace=ns)) for ns in namespaces]
+                [
+                    (ns, pool.submit(self._list, "events.events.k8s.io", namespace=ns))
+                    for ns in namespaces
+                ]
                 if self.collect_events
                 else []
             )
@@ -472,11 +541,16 @@ class KubectlReader:
             # Fetch only PersistentVolumes bound by listed PVCs so other tenants' PVs are never read.
             pv_names = _referenced_pv_names(snap.objects)
             if pv_names and _served("persistentvolumes"):
-                pv_futures = [pool.submit(self._get, "persistentvolumes", name) for name in pv_names]
+                pv_futures = [
+                    pool.submit(self._get, "persistentvolumes", name)
+                    for name in pv_names
+                ]
                 fetched_pvs: list[dict[str, Any]] = []
                 for pfut in pv_futures:
                     pv_obj, pv_read = pfut.result()
-                    fetched_pvs.extend(_record([pv_obj] if pv_obj is not None else None, pv_read))
+                    fetched_pvs.extend(
+                        _record([pv_obj] if pv_obj is not None else None, pv_read)
+                    )
                 snap.persistent_volumes = fetched_pvs
             elif not pv_names:
                 snap.persistent_volumes = []
@@ -575,8 +649,16 @@ IN_CLUSTER_NAMESPACE_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/names
 
 _ENTRY_POINT_LIST_PATHS: tuple[tuple[str, str, str], ...] = (
     ("", "services", "/api/v1/services"),
-    ("gateway.networking.k8s.io", "gateways", "/apis/gateway.networking.k8s.io/v1/gateways"),
-    ("gateway.networking.k8s.io", "httproutes", "/apis/gateway.networking.k8s.io/v1/httproutes"),
+    (
+        "gateway.networking.k8s.io",
+        "gateways",
+        "/apis/gateway.networking.k8s.io/v1/gateways",
+    ),
+    (
+        "gateway.networking.k8s.io",
+        "httproutes",
+        "/apis/gateway.networking.k8s.io/v1/httproutes",
+    ),
 )
 
 
@@ -594,13 +676,19 @@ def default_namespace(context: str | None = None, *, timeout_sec: int = 5) -> st
         cmd.extend(["--context", context])
     cmd.extend(["config", "view", "--minify", "--output", "jsonpath={..namespace}"])
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec, check=False)
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout_sec, check=False
+        )
         if proc.returncode == 0 and proc.stdout.strip():
             return proc.stdout.strip()
     except (OSError, subprocess.SubprocessError):
         pass
     return "default"
-_FORBIDDEN_API_PATH_RE = re.compile(r"(/secrets(?:/|\?|$)|^/api/.*/pods/.*/(?:exec|attach)(?:/|\?|$))")
+
+
+_FORBIDDEN_API_PATH_RE = re.compile(
+    r"(/secrets(?:/|\?|$)|^/api/.*/pods/.*/(?:exec|attach)(?:/|\?|$))"
+)
 
 
 def in_cluster_available(
@@ -641,14 +729,22 @@ class InClusterTransport:
     ):
         resolved_host = host or os.environ.get("KUBERNETES_SERVICE_HOST")
         resolved_port = port or (
-            int(os.environ["KUBERNETES_SERVICE_PORT"]) if os.environ.get("KUBERNETES_SERVICE_PORT") else None
+            int(os.environ["KUBERNETES_SERVICE_PORT"])
+            if os.environ.get("KUBERNETES_SERVICE_PORT")
+            else None
         )
         if not resolved_host or not resolved_port:
-            raise TransportUnavailableError("KUBERNETES_SERVICE_HOST / KUBERNETES_SERVICE_PORT are not set")
+            raise TransportUnavailableError(
+                "KUBERNETES_SERVICE_HOST / KUBERNETES_SERVICE_PORT are not set"
+            )
         if not os.path.isfile(token_path):
-            raise TransportUnavailableError(f"in-cluster service account token not found at {token_path}")
+            raise TransportUnavailableError(
+                f"in-cluster service account token not found at {token_path}"
+            )
         if use_tls and ssl_context is None and not os.path.isfile(ca_path):
-            raise TransportUnavailableError(f"in-cluster CA bundle not found at {ca_path}")
+            raise TransportUnavailableError(
+                f"in-cluster CA bundle not found at {ca_path}"
+            )
 
         self.host = resolved_host
         self.port = resolved_port
@@ -656,7 +752,9 @@ class InClusterTransport:
         self.ca_path = ca_path
         self.timeout_sec = timeout_sec
         self.use_tls = use_tls
-        self._ssl_context = ssl_context or (ssl.create_default_context(cafile=ca_path) if use_tls else None)
+        self._ssl_context = ssl_context or (
+            ssl.create_default_context(cafile=ca_path) if use_tls else None
+        )
         self._token_lock = threading.Lock()
         self._token: str = ""
         self._token_loaded_at: float = 0.0
@@ -667,7 +765,11 @@ class InClusterTransport:
     def _read_token(self, *, force: bool = False) -> str:
         now = time.monotonic()
         with self._token_lock:
-            if not force and self._token and (now - self._token_loaded_at) < self.TOKEN_REFRESH_SEC:
+            if (
+                not force
+                and self._token
+                and (now - self._token_loaded_at) < self.TOKEN_REFRESH_SEC
+            ):
                 return self._token
             with open(self.token_path, encoding="utf-8") as fh:
                 self._token = fh.read().strip()
@@ -677,10 +779,15 @@ class InClusterTransport:
     def _open_conn(self) -> http.client.HTTPConnection:
         if self.use_tls:
             conn: http.client.HTTPConnection = http.client.HTTPSConnection(
-                self.host, self.port, timeout=self.timeout_sec, context=self._ssl_context
+                self.host,
+                self.port,
+                timeout=self.timeout_sec,
+                context=self._ssl_context,
             )
         else:
-            conn = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout_sec)
+            conn = http.client.HTTPConnection(
+                self.host, self.port, timeout=self.timeout_sec
+            )
         with self._conns_lock:
             self._conns.append(conn)
         return conn
@@ -746,7 +853,9 @@ class KubectlProxyTransport:
 
     def __init__(self, context: str | None = None, timeout_sec: float = 30.0):
         if not hasattr(socket, "AF_UNIX"):
-            raise TransportUnavailableError("unix sockets are not available on this platform")
+            raise TransportUnavailableError(
+                "unix sockets are not available on this platform"
+            )
         self.timeout_sec = timeout_sec
         self._dir = tempfile.mkdtemp(prefix="stack-record-")
         os.chmod(self._dir, 0o700)
@@ -768,7 +877,9 @@ class KubectlProxyTransport:
             )
         except OSError as exc:
             shutil.rmtree(self._dir, ignore_errors=True)
-            raise TransportUnavailableError(f"kubectl could not be started: {exc}") from exc
+            raise TransportUnavailableError(
+                f"kubectl could not be started: {exc}"
+            ) from exc
         deadline = time.monotonic() + self.START_TIMEOUT_SEC
         while not os.path.exists(self._socket_path):
             if self._proc.poll() is not None or time.monotonic() > deadline:
@@ -776,7 +887,9 @@ class KubectlProxyTransport:
                 if self._proc.poll() is not None and self._proc.stderr is not None:
                     detail = self._proc.stderr.read().decode("utf-8", "replace").strip()
                 self.close()
-                raise TransportUnavailableError(f"kubectl proxy did not start: {detail or 'timed out'}")
+                raise TransportUnavailableError(
+                    f"kubectl proxy did not start: {detail or 'timed out'}"
+                )
             time.sleep(0.02)
         self._local = threading.local()
 
@@ -787,7 +900,9 @@ class KubectlProxyTransport:
                 conn = _UnixHTTPConnection(self._socket_path, self.timeout_sec)
                 self._local.conn = conn
             try:
-                conn.request("GET", path, headers={"Accept": accept, "Host": "localhost"})
+                conn.request(
+                    "GET", path, headers={"Accept": accept, "Host": "localhost"}
+                )
                 response = conn.getresponse()
                 return response.status, response.read()
             except (OSError, http.client.HTTPException):
@@ -830,7 +945,11 @@ class ApiResourceType:
         return f"{self.group}/{self.version}" if self.group else self.version
 
     def path(self, namespace: str | None = None) -> str:
-        prefix = f"/apis/{self.group}/{self.version}" if self.group else f"/api/{self.version}"
+        prefix = (
+            f"/apis/{self.group}/{self.version}"
+            if self.group
+            else f"/api/{self.version}"
+        )
         if namespace:
             return f"{prefix}/namespaces/{urllib.parse.quote(namespace, safe='')}/{self.resource}"
         return f"{prefix}/{self.resource}"
@@ -880,20 +999,32 @@ class ApiServerReader:
         self.timeout_sec = timeout_sec
         self.cluster_resources = tuple(cluster_resources)
         self.system_namespaces = tuple(
-            sorted(ScrubPolicy.load().public_system_namespaces) if system_namespaces is None else system_namespaces
+            sorted(ScrubPolicy.load().public_system_namespaces)
+            if system_namespaces is None
+            else system_namespaces
         )
         self.collect_events = collect_events
         if transport_factory is not None:
             self._transport_factory = transport_factory
         elif context is None and in_cluster_available():
-            self._transport_factory = lambda: InClusterTransport(timeout_sec=timeout_sec)
+            self._transport_factory = lambda: InClusterTransport(
+                timeout_sec=timeout_sec
+            )
         else:
-            self._transport_factory = lambda: KubectlProxyTransport(context=context, timeout_sec=timeout_sec)
+            self._transport_factory = lambda: KubectlProxyTransport(
+                context=context, timeout_sec=timeout_sec
+            )
         # Used only when the transport cannot be opened at all on this host.
-        self._fallback = fallback if fallback is not None else (None if transport_factory else KubectlReader(context))
+        self._fallback = (
+            fallback
+            if fallback is not None
+            else (None if transport_factory else KubectlReader(context))
+        )
 
     # -- discovery -------------------------------------------------------------------------
-    def _discover(self, transport: ApiTransport, reads: list[dict[str, Any]]) -> dict[str, ApiResourceType]:
+    def _discover(
+        self, transport: ApiTransport, reads: list[dict[str, Any]]
+    ) -> dict[str, ApiResourceType]:
         """Every served resource type, keyed by `<resource>.<group>`.
 
         Uses aggregated discovery (two requests). Falls back to one request per group
@@ -902,7 +1033,11 @@ class ApiServerReader:
         table: dict[str, ApiResourceType] = {}
 
         def _add(
-            group: str, version: str, res: dict[str, Any], name_key: str, kind_of: Callable[[dict[str, Any]], str]
+            group: str,
+            version: str,
+            res: dict[str, Any],
+            name_key: str,
+            kind_of: Callable[[dict[str, Any]], str],
         ) -> None:
             resource = str(res.get(name_key) or "")
             if not resource or "/" in resource:
@@ -912,7 +1047,9 @@ class ApiServerReader:
                 group=group,
                 version=version,
                 kind=kind_of(res),
-                namespaced=(res.get("scope") == "Namespaced") if "scope" in res else bool(res.get("namespaced")),
+                namespaced=(res.get("scope") == "Namespaced")
+                if "scope" in res
+                else bool(res.get("namespaced")),
                 verbs=tuple(str(v) for v in (res.get("verbs") or [])),
             )
             # Versions arrive preferred first. A type served only by a later version is kept.
@@ -920,7 +1057,11 @@ class ApiServerReader:
 
         for root in ("/api", "/apis"):
             status, body = transport.get(root, accept=_AGGREGATED_DISCOVERY_ACCEPT)
-            reads.append(non_resource_read("get", root, status=_status_from_response(status, body)))
+            reads.append(
+                non_resource_read(
+                    "get", root, status=_status_from_response(status, body)
+                )
+            )
             if status != 200:
                 continue
             try:
@@ -937,7 +1078,9 @@ class ApiServerReader:
                                 str(ver.get("version") or ""),
                                 res,
                                 "resource",
-                                lambda r: str((r.get("responseKind") or {}).get("kind") or ""),
+                                lambda r: str(
+                                    (r.get("responseKind") or {}).get("kind") or ""
+                                ),
                             )
                 continue
             # Unaggregated discovery: `/api` lists versions, `/apis` lists groups.
@@ -946,14 +1089,26 @@ class ApiServerReader:
                 group_versions = [("", str(v)) for v in doc.get("versions") or []]
             elif doc.get("kind") == "APIGroupList":
                 for group in doc.get("groups") or []:
-                    preferred = str((group.get("preferredVersion") or {}).get("version") or "")
-                    versions = [str(v.get("version") or "") for v in group.get("versions") or []]
-                    ordered = ([preferred] if preferred else []) + [v for v in versions if v != preferred]
-                    group_versions.extend((str(group.get("name") or ""), v) for v in ordered if v)
+                    preferred = str(
+                        (group.get("preferredVersion") or {}).get("version") or ""
+                    )
+                    versions = [
+                        str(v.get("version") or "") for v in group.get("versions") or []
+                    ]
+                    ordered = ([preferred] if preferred else []) + [
+                        v for v in versions if v != preferred
+                    ]
+                    group_versions.extend(
+                        (str(group.get("name") or ""), v) for v in ordered if v
+                    )
             for gname, version in group_versions:
                 gv_path = f"/apis/{gname}/{version}" if gname else f"/api/{version}"
                 gv_status, gv_body = transport.get(gv_path)
-                reads.append(non_resource_read("get", gv_path, status=_status_from_response(gv_status, gv_body)))
+                reads.append(
+                    non_resource_read(
+                        "get", gv_path, status=_status_from_response(gv_status, gv_body)
+                    )
+                )
                 if gv_status != 200:
                     continue
                 try:
@@ -961,7 +1116,9 @@ class ApiServerReader:
                 except ValueError:
                     continue
                 for res in gv_doc.get("resources") or []:
-                    _add(gname, version, res, "name", lambda r: str(r.get("kind") or ""))
+                    _add(
+                        gname, version, res, "name", lambda r: str(r.get("kind") or "")
+                    )
         return table
 
     # -- requests --------------------------------------------------------------------------
@@ -980,7 +1137,9 @@ class ApiServerReader:
         if label_selector:
             params["labelSelector"] = label_selector
         while True:
-            status, body = transport.get(f"{rtype.path(namespace)}?{urllib.parse.urlencode(params)}")
+            status, body = transport.get(
+                f"{rtype.path(namespace)}?{urllib.parse.urlencode(params)}"
+            )
             if status != 200:
                 return None, resource_read(
                     "list",
@@ -992,7 +1151,13 @@ class ApiServerReader:
             try:
                 doc = json.loads(body)
             except ValueError:
-                return None, resource_read("list", rtype.resource, group=rtype.group, namespace=namespace, status=None)
+                return None, resource_read(
+                    "list",
+                    rtype.resource,
+                    group=rtype.group,
+                    namespace=namespace,
+                    status=None,
+                )
             for item in doc.get("items") or []:
                 if isinstance(item, dict):
                     # Items of a list response omit their type. A watch event carries it.
@@ -1003,7 +1168,13 @@ class ApiServerReader:
             if not token:
                 break
             params["continue"] = str(token)
-        return items, resource_read("list", rtype.resource, group=rtype.group, namespace=namespace, status=status_success())
+        return items, resource_read(
+            "list",
+            rtype.resource,
+            group=rtype.group,
+            namespace=namespace,
+            status=status_success(),
+        )
 
     def _get(
         self,
@@ -1028,13 +1199,32 @@ class ApiServerReader:
         try:
             doc = json.loads(body)
         except ValueError:
-            return None, resource_read("get", rtype.resource, group=rtype.group, namespace=namespace, name=name, status=None)
+            return None, resource_read(
+                "get",
+                rtype.resource,
+                group=rtype.group,
+                namespace=namespace,
+                name=name,
+                status=None,
+            )
         if not isinstance(doc, dict):
-            return None, resource_read("get", rtype.resource, group=rtype.group, namespace=namespace, name=name, status=None)
+            return None, resource_read(
+                "get",
+                rtype.resource,
+                group=rtype.group,
+                namespace=namespace,
+                name=name,
+                status=None,
+            )
         doc.setdefault("apiVersion", rtype.api_version)
         doc.setdefault("kind", rtype.kind)
         return doc, resource_read(
-            "get", rtype.resource, group=rtype.group, namespace=namespace, name=name, status=status_success()
+            "get",
+            rtype.resource,
+            group=rtype.group,
+            namespace=namespace,
+            name=name,
+            status=status_success(),
         )
 
     def snapshot(
@@ -1048,10 +1238,17 @@ class ApiServerReader:
         except TransportUnavailableError as exc:
             if self._fallback is None:
                 raise
-            logger.warning("%s; falling back to one kubectl process per resource type from fixed lists", exc)
-            return self._fallback.snapshot(namespaces=namespaces, label_selector=label_selector)
+            logger.warning(
+                "%s; falling back to one kubectl process per resource type from fixed lists",
+                exc,
+            )
+            return self._fallback.snapshot(
+                namespaces=namespaces, label_selector=label_selector
+            )
         try:
-            return self._snapshot(transport, namespaces=namespaces, label_selector=label_selector)
+            return self._snapshot(
+                transport, namespaces=namespaces, label_selector=label_selector
+            )
         finally:
             transport.close()
 
@@ -1064,10 +1261,14 @@ class ApiServerReader:
     ) -> RawClusterSnapshot:
         snap = RawClusterSnapshot()
 
-        def _record(items: list[dict[str, Any]] | None, read: dict[str, Any]) -> list[dict[str, Any]]:
+        def _record(
+            items: list[dict[str, Any]] | None, read: dict[str, Any]
+        ) -> list[dict[str, Any]]:
             snap.reads.append(read)
             if items is not None:
-                snap.returned_by[read_attributes_key(read)] = [object_key(i) for i in items]
+                snap.returned_by[read_attributes_key(read)] = [
+                    object_key(i) for i in items
+                ]
             return items or []
 
         # 1. GET /version (version.Info, stored verbatim) doubles as the connectivity check.
@@ -1091,18 +1292,31 @@ class ApiServerReader:
         namespaced_types = [
             t
             for t in sorted(table.values(), key=lambda t: t.name)
-            if t.namespaced and "list" in t.verbs and t.name not in NEVER_LISTED_RESOURCES and t.name not in EVENT_RESOURCES
+            if t.namespaced
+            and "list" in t.verbs
+            and t.name not in NEVER_LISTED_RESOURCES
+            and t.name not in EVENT_RESOURCES
         ]
-        cluster_types = [table[name] for name in self.cluster_resources if name in table]
-        system_types = [table[name] for name in SYSTEM_WORKLOAD_RESOURCES if name in table]
+        cluster_types = [
+            table[name] for name in self.cluster_resources if name in table
+        ]
+        system_types = [
+            table[name] for name in SYSTEM_WORKLOAD_RESOURCES if name in table
+        ]
         node_type = table.get("nodes")
         event_type = table.get("events.events.k8s.io")
         core_event_type = table.get("events")
 
         with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
             f_kube_system = pool.submit(transport.get, "/api/v1/namespaces/kube-system")
-            f_nodes = pool.submit(self._list, transport, node_type) if node_type is not None else None
-            cluster_futures = [pool.submit(self._list, transport, t) for t in cluster_types]
+            f_nodes = (
+                pool.submit(self._list, transport, node_type)
+                if node_type is not None
+                else None
+            )
+            cluster_futures = [
+                pool.submit(self._list, transport, t) for t in cluster_types
+            ]
             ns_futures = [
                 pool.submit(
                     self._list,
@@ -1124,18 +1338,31 @@ class ApiServerReader:
                 for t in system_types
             ]
             event_futures = (
-                [(ns, pool.submit(self._list, transport, event_type, namespace=ns)) for ns in namespaces]
+                [
+                    (ns, pool.submit(self._list, transport, event_type, namespace=ns))
+                    for ns in namespaces
+                ]
                 if self.collect_events and event_type is not None
                 else []
             )
 
             ks_status, ks_body = f_kube_system.result()
             snap.reads.append(
-                resource_read("get", "namespaces", name="kube-system", status=_status_from_response(ks_status, ks_body))
+                resource_read(
+                    "get",
+                    "namespaces",
+                    name="kube-system",
+                    status=_status_from_response(ks_status, ks_body),
+                )
             )
             if ks_status == 200:
                 try:
-                    snap.cluster_id = str((json.loads(ks_body).get("metadata") or {}).get("uid") or "") or None
+                    snap.cluster_id = (
+                        str(
+                            (json.loads(ks_body).get("metadata") or {}).get("uid") or ""
+                        )
+                        or None
+                    )
                 except ValueError:
                     pass
 
@@ -1164,11 +1391,16 @@ class ApiServerReader:
             pv_names = _referenced_pv_names(snap.objects)
             pv_type = table.get("persistentvolumes")
             if pv_names and pv_type is not None:
-                pv_futures = [pool.submit(self._get, transport, pv_type, name) for name in pv_names]
+                pv_futures = [
+                    pool.submit(self._get, transport, pv_type, name)
+                    for name in pv_names
+                ]
                 fetched_pvs: list[dict[str, Any]] = []
                 for pfut in pv_futures:
                     pv_obj, pv_read = pfut.result()
-                    fetched_pvs.extend(_record([pv_obj] if pv_obj is not None else None, pv_read))
+                    fetched_pvs.extend(
+                        _record([pv_obj] if pv_obj is not None else None, pv_read)
+                    )
                 snap.persistent_volumes = fetched_pvs
             elif not pv_names:
                 snap.persistent_volumes = []
@@ -1183,7 +1415,9 @@ class ApiServerReader:
                 listed = _record(items, read)
                 if items is None and core_event_type is not None:
                     # Fall back to core/v1 events when events.k8s.io is not readable.
-                    items_v1, read_v1 = self._list(transport, core_event_type, namespace=ns)
+                    items_v1, read_v1 = self._list(
+                        transport, core_event_type, namespace=ns
+                    )
                     listed = _record(items_v1, read_v1)
                 snap.events.extend(listed)
 
@@ -1194,7 +1428,9 @@ class ApiServerReader:
         try:
             transport = self._transport_factory()
         except TransportUnavailableError:
-            if self._fallback is not None and hasattr(self._fallback, "list_entry_points"):
+            if self._fallback is not None and hasattr(
+                self._fallback, "list_entry_points"
+            ):
                 return self._fallback.list_entry_points()
             return [], []
 
@@ -1203,7 +1439,14 @@ class ApiServerReader:
         with transport:
             for group, resource, path in _ENTRY_POINT_LIST_PATHS:
                 status_code, body = transport.get(path)
-                reads.append(resource_read("list", resource, group=group, status=_status_from_response(status_code, body)))
+                reads.append(
+                    resource_read(
+                        "list",
+                        resource,
+                        group=group,
+                        status=_status_from_response(status_code, body),
+                    )
+                )
                 if status_code != 200:
                     continue
                 try:

@@ -26,7 +26,11 @@ from unittest.mock import patch
 
 import pytest
 
-from llmd_benchmark_report.artifacts.stack_record import PolicyScrubber, TargetUnresolvedError, evaluate_publication
+from llmd_benchmark_report.artifacts.stack_record import (
+    PolicyScrubber,
+    TargetUnresolvedError,
+    evaluate_publication,
+)
 from llmd_benchmark_report.artifacts.stack_record.contract import DockerRead
 from llmd_benchmark_report.artifacts.stack_record.collector.docker import (
     DockerCliReader,
@@ -70,7 +74,9 @@ def _docker_version_fixture() -> dict[str, Any]:
     }
 
 
-def _docker_info_fixture(*, system_time: str = "2026-12-07T09:00:00Z") -> dict[str, Any]:
+def _docker_info_fixture(
+    *, system_time: str = "2026-12-07T09:00:00Z"
+) -> dict[str, Any]:
     return {
         "ID": "host-uuid-1111-2222-3333-444444444444",
         "Name": "gpu-host-01.corp.internal",
@@ -108,7 +114,12 @@ def _docker_info_fixture(*, system_time: str = "2026-12-07T09:00:00Z") -> dict[s
         "RegistryConfig": {
             "InsecureRegistryCIDRs": ["127.0.0.0/8", "10.128.0.0/16"],
             "IndexConfigs": {
-                "docker.io": {"Name": "docker.io", "Official": True, "Secure": True, "Mirrors": []},
+                "docker.io": {
+                    "Name": "docker.io",
+                    "Official": True,
+                    "Secure": True,
+                    "Mirrors": [],
+                },
                 "registry.corp.internal:5000": {
                     "Name": "registry.corp.internal:5000",
                     "Official": False,
@@ -245,7 +256,9 @@ def _vllm_container_fixture(
                     "Options": {},
                 }
             ],
-            "PortBindings": {"8000/tcp": [{"HostIp": "10.128.0.14", "HostPort": "8000"}]},
+            "PortBindings": {
+                "8000/tcp": [{"HostIp": "10.128.0.14", "HostPort": "8000"}]
+            },
         },
         "Mounts": [
             {
@@ -289,10 +302,23 @@ def _router_container_fixture(
         "Name": name,
         "Created": created,
         "Path": "/usr/local/bin/router",
-        "Args": ["--port", "8080", "--routing-policy", "prefix-aware", "--backend", "http://172.18.0.2:8000"],
+        "Args": [
+            "--port",
+            "8080",
+            "--routing-policy",
+            "prefix-aware",
+            "--backend",
+            "http://172.18.0.2:8000",
+        ],
         "Image": ROUTER_DIGEST,
         "RestartCount": 0,
-        "State": {"Status": "running", "Running": True, "OOMKilled": False, "Pid": 42200, "ExitCode": 0},
+        "State": {
+            "Status": "running",
+            "Running": True,
+            "OOMKilled": False,
+            "Pid": 42200,
+            "ExitCode": 0,
+        },
         "Config": {
             "Hostname": cid[:12],
             "Image": "us-docker.pkg.dev/gcp-proj-999111/internal-serving/inference-router:v1.4.0",
@@ -335,15 +361,25 @@ def _images_fixture(*, vllm_digest: str = VLLM_DIGEST) -> list[dict[str, Any]]:
             "Architecture": "amd64",
             "Os": "linux",
             "Config": {
-                "Env": ["VLLM_USE_V1=1", "IMAGE_BUILD_TOKEN=ghp_1234567890abcdef123456"],
+                "Env": [
+                    "VLLM_USE_V1=1",
+                    "IMAGE_BUILD_TOKEN=ghp_1234567890abcdef123456",
+                ],
                 "Labels": {"org.opencontainers.image.version": "0.8.2"},
             },
-            "GraphDriver": {"Name": "overlay2", "Data": {"MergedDir": "/home/user/docker-root/overlay2/img/merged"}},
+            "GraphDriver": {
+                "Name": "overlay2",
+                "Data": {"MergedDir": "/home/user/docker-root/overlay2/img/merged"},
+            },
         },
         {
             "Id": ROUTER_DIGEST,
-            "RepoTags": ["us-docker.pkg.dev/gcp-proj-999111/internal-serving/inference-router:v1.4.0"],
-            "RepoDigests": [f"us-docker.pkg.dev/gcp-proj-999111/internal-serving/inference-router@{ROUTER_DIGEST}"],
+            "RepoTags": [
+                "us-docker.pkg.dev/gcp-proj-999111/internal-serving/inference-router:v1.4.0"
+            ],
+            "RepoDigests": [
+                f"us-docker.pkg.dev/gcp-proj-999111/internal-serving/inference-router@{ROUTER_DIGEST}"
+            ],
             "Architecture": "amd64",
             "Os": "linux",
             "Config": {"Env": [], "Labels": {}},
@@ -399,7 +435,8 @@ def _multi_container_snapshot(
     router_c = _router_container_fixture(**router_kw)
     vllm_digest = vllm_kw.get("image_digest", VLLM_DIGEST)
     return RawDockerSnapshot(
-        observed_at=observed_at or datetime.datetime(2026, 12, 7, 9, 0, 0, tzinfo=datetime.timezone.utc),
+        observed_at=observed_at
+        or datetime.datetime(2026, 12, 7, 9, 0, 0, tzinfo=datetime.timezone.utc),
         host_id=host_id,
         version=_docker_version_fixture(),
         info=_docker_info_fixture(system_time=info_system_time),
@@ -429,15 +466,21 @@ class FakeDockerReader:
         containers: Sequence[str] | None = None,
         all_containers: bool = False,
     ) -> RawDockerSnapshot:
-        self.calls.append((list(containers) if containers is not None else None, all_containers))
+        self.calls.append(
+            (list(containers) if containers is not None else None, all_containers)
+        )
         idx = min(len(self.calls) - 1, len(self._snapshots) - 1)
         return copy.deepcopy(self._snapshots[idx])
 
 
 def test_multicontainer_vllm_router_capture_preserves_verbatim_serving_config() -> None:
     snap = _multi_container_snapshot()
-    raw = build_docker_stack_record(snap, target_containers=["vllm-decode-0", "vllm-router"], scrub=False)
-    pub = build_docker_stack_record(snap, target_containers=["vllm-decode-0", "vllm-router"], scrub=True)
+    raw = build_docker_stack_record(
+        snap, target_containers=["vllm-decode-0", "vllm-router"], scrub=False
+    )
+    pub = build_docker_stack_record(
+        snap, target_containers=["vllm-decode-0", "vllm-router"], scrub=True
+    )
 
     assert raw.anonymized is False
     assert pub.anonymized is True
@@ -494,7 +537,9 @@ def test_multicontainer_vllm_router_capture_preserves_verbatim_serving_config() 
 
 def test_docker_redaction_strips_secrets_identities_mounts_and_passes_audit() -> None:
     snap = _multi_container_snapshot()
-    rec = build_docker_stack_record(snap, target_containers=["vllm-decode-0", "vllm-router"], scrub=True)
+    rec = build_docker_stack_record(
+        snap, target_containers=["vllm-decode-0", "vllm-router"], scrub=True
+    )
 
     assert rec.validate() == []
     assert evaluate_publication(rec) == []
@@ -534,7 +579,9 @@ def test_docker_redaction_strips_secrets_identities_mounts_and_passes_audit() ->
         "host-uuid-1111",
     ]
     for secret in forbidden_substrings:
-        assert secret not in dumped, f"sensitive value leaked in scrubbed Docker record: {secret!r}"
+        assert secret not in dumped, (
+            f"sensitive value leaked in scrubbed Docker record: {secret!r}"
+        )
 
     obs = rec.docker.observations[0]
     vllm_ctr = next(c for c in obs.containers if c["Image"] == VLLM_DIGEST)
@@ -556,7 +603,9 @@ def test_docker_redaction_strips_secrets_identities_mounts_and_passes_audit() ->
     # Public image stays readable; private registry prefix is redacted.
     assert vllm_ctr["Config"]["Image"] == "vllm/vllm-openai:v0.8.2"
     assert router_ctr["Config"]["Image"].startswith("<REDACTED_REGISTRY:")
-    assert router_ctr["Config"]["Image"].endswith("/internal-serving/inference-router:v1.4.0")
+    assert router_ctr["Config"]["Image"].endswith(
+        "/internal-serving/inference-router:v1.4.0"
+    )
 
     # Bind mount source is consistently pseudonymized across Mounts, HostConfig.Mounts, and Binds,
     # while container destination `/models` remains readable.
@@ -571,7 +620,9 @@ def test_docker_redaction_strips_secrets_identities_mounts_and_passes_audit() ->
     # Public OCI and allowlisted labels survive; custom labels withheld.
     assert vllm_ctr["Config"]["Labels"]["org.opencontainers.image.version"] == "0.8.2"
     assert vllm_ctr["Config"]["Labels"]["llm-d.ai/role"] == "decode"
-    assert vllm_ctr["Config"]["Labels"]["com.docker.compose.project.working_dir"].startswith("REDACTED_VALUE.")
+    assert vllm_ctr["Config"]["Labels"][
+        "com.docker.compose.project.working_dir"
+    ].startswith("REDACTED_VALUE.")
 
     # Info fields scrubbed cleanly.
     assert obs.info["Name"].startswith("hostname-")
@@ -590,12 +641,16 @@ def test_docker_redaction_strips_secrets_identities_mounts_and_passes_audit() ->
 
 def test_docker_stack_hash_determinism_and_sensitivity() -> None:
     snap_a = _multi_container_snapshot(
-        observed_at=datetime.datetime(2026, 12, 7, 9, 0, 0, tzinfo=datetime.timezone.utc),
+        observed_at=datetime.datetime(
+            2026, 12, 7, 9, 0, 0, tzinfo=datetime.timezone.utc
+        ),
         info_system_time="2026-12-07T09:00:00Z",
         host_id="host-a",
     )
     snap_b = _multi_container_snapshot(
-        observed_at=datetime.datetime(2026, 12, 8, 14, 30, 0, tzinfo=datetime.timezone.utc),
+        observed_at=datetime.datetime(
+            2026, 12, 8, 14, 30, 0, tzinfo=datetime.timezone.utc
+        ),
         info_system_time="2026-12-08T14:30:00Z",
         host_id="host-b-completely-different",
         vllm_overrides={
@@ -627,7 +682,9 @@ def test_docker_stack_hash_determinism_and_sensitivity() -> None:
     assert rec_tp8.stack_hash != rec_a.stack_hash
 
     # Changing the image digest changes stack_hash.
-    snap_new_img = _multi_container_snapshot(vllm_overrides={"image_digest": ALT_VLLM_DIGEST})
+    snap_new_img = _multi_container_snapshot(
+        vllm_overrides={"image_digest": ALT_VLLM_DIGEST}
+    )
     rec_new_img = build_docker_stack_record(snap_new_img, scrub=True)
     assert rec_new_img.stack_hash != rec_a.stack_hash
     assert rec_new_img.stack_hash != rec_tp8.stack_hash
@@ -635,7 +692,10 @@ def test_docker_stack_hash_determinism_and_sensitivity() -> None:
 
 def test_docker_out_of_band_server_info_survives_scrubbing() -> None:
     snap = _multi_container_snapshot()
-    vllm_ref = {"kind": "DockerContainer", **docker_container_reference(snap.containers[0])}
+    vllm_ref = {
+        "kind": "DockerContainer",
+        **docker_container_reference(snap.containers[0]),
+    }
     oob = [
         {
             "target": vllm_ref,
@@ -676,18 +736,35 @@ def test_docker_out_of_band_server_info_survives_scrubbing() -> None:
 
 
 def test_capture_docker_context_manager_and_target_unresolved() -> None:
-    snap1 = _multi_container_snapshot(observed_at=datetime.datetime(2026, 12, 7, 9, 0, 0, tzinfo=datetime.timezone.utc))
-    snap2 = _multi_container_snapshot(observed_at=datetime.datetime(2026, 12, 7, 9, 5, 0, tzinfo=datetime.timezone.utc))
-    snap3 = _multi_container_snapshot(observed_at=datetime.datetime(2026, 12, 7, 9, 10, 0, tzinfo=datetime.timezone.utc))
+    snap1 = _multi_container_snapshot(
+        observed_at=datetime.datetime(
+            2026, 12, 7, 9, 0, 0, tzinfo=datetime.timezone.utc
+        )
+    )
+    snap2 = _multi_container_snapshot(
+        observed_at=datetime.datetime(
+            2026, 12, 7, 9, 5, 0, tzinfo=datetime.timezone.utc
+        )
+    )
+    snap3 = _multi_container_snapshot(
+        observed_at=datetime.datetime(
+            2026, 12, 7, 9, 10, 0, tzinfo=datetime.timezone.utc
+        )
+    )
     reader = FakeDockerReader([snap1, snap2, snap3])
     assert isinstance(reader, DockerReader)
 
-    with capture_docker(target_containers=["vllm-decode-0"], reader=reader, scrub=True) as session:
+    with capture_docker(
+        target_containers=["vllm-decode-0"], reader=reader, scrub=True
+    ) as session:
         session.checkpoint()
         session.add_out_of_band(
             method="GET",
             path="/server_info",
-            target={"kind": "DockerContainer", **docker_container_reference(snap1.containers[0])},
+            target={
+                "kind": "DockerContainer",
+                **docker_container_reference(snap1.containers[0]),
+            },
             response={"model": "Qwen/Qwen3-32B", "tp_size": 4},
         )
 
@@ -706,13 +783,19 @@ def test_capture_docker_context_manager_and_target_unresolved() -> None:
     # Missing target container raises TargetUnresolvedError before the body runs.
     body_ran = False
     with pytest.raises(TargetUnresolvedError):
-        with capture_docker(target_containers=["nonexistent-container"], reader=FakeDockerReader([snap1])):
+        with capture_docker(
+            target_containers=["nonexistent-container"],
+            reader=FakeDockerReader([snap1]),
+        ):
             body_ran = True
     assert body_ran is False
 
     # Also raises in capture_docker_once.
     with pytest.raises(TargetUnresolvedError):
-        capture_docker_once(target_containers=["nonexistent-container"], reader=FakeDockerReader([snap1]))
+        capture_docker_once(
+            target_containers=["nonexistent-container"],
+            reader=FakeDockerReader([snap1]),
+        )
 
 
 def test_docker_cli_reader_records_reads_and_handles_errors_gracefully() -> None:
@@ -721,21 +804,39 @@ def test_docker_cli_reader_records_reads_and_handles_errors_gracefully() -> None
     def _fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
         sub = cmd[1:]
         if sub == ["version", "--format", "json"]:
-            return subprocess.CompletedProcess(cmd, 0, json.dumps(snap_fixture.version), "")
+            return subprocess.CompletedProcess(
+                cmd, 0, json.dumps(snap_fixture.version), ""
+            )
         if sub == ["info", "--format", "json"]:
-            return subprocess.CompletedProcess(cmd, 0, json.dumps(snap_fixture.info), "")
+            return subprocess.CompletedProcess(
+                cmd, 0, json.dumps(snap_fixture.info), ""
+            )
         if sub == ["ps", "-q"]:
-            return subprocess.CompletedProcess(cmd, 0, "\n".join(c["Id"][:12] for c in snap_fixture.containers) + "\n", "")
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                "\n".join(c["Id"][:12] for c in snap_fixture.containers) + "\n",
+                "",
+            )
         if sub[0] == "inspect":
-            return subprocess.CompletedProcess(cmd, 0, json.dumps(snap_fixture.containers), "")
+            return subprocess.CompletedProcess(
+                cmd, 0, json.dumps(snap_fixture.containers), ""
+            )
         if sub[:2] == ["image", "inspect"]:
-            return subprocess.CompletedProcess(cmd, 0, json.dumps(snap_fixture.images), "")
+            return subprocess.CompletedProcess(
+                cmd, 0, json.dumps(snap_fixture.images), ""
+            )
         if sub[:2] == ["network", "inspect"]:
-            return subprocess.CompletedProcess(cmd, 0, json.dumps(snap_fixture.networks), "")
+            return subprocess.CompletedProcess(
+                cmd, 0, json.dumps(snap_fixture.networks), ""
+            )
         raise AssertionError(f"unexpected docker command: {cmd}")
 
     reader = DockerCliReader()
-    with patch("llmd_benchmark_report.artifacts.stack_record.collector.docker.subprocess.run", side_effect=_fake_run):
+    with patch(
+        "llmd_benchmark_report.artifacts.stack_record.collector.docker.subprocess.run",
+        side_effect=_fake_run,
+    ):
         snap = reader.snapshot()
 
     assert snap.host_id == snap_fixture.info["ID"]
@@ -752,7 +853,9 @@ def test_docker_cli_reader_records_reads_and_handles_errors_gracefully() -> None
     ]
 
     # Unreachable daemon never crashes; records ok=False reads.
-    def _daemon_down(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def _daemon_down(
+        cmd: list[str], **_kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(
             cmd,
             1,
@@ -760,7 +863,10 @@ def test_docker_cli_reader_records_reads_and_handles_errors_gracefully() -> None
             "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
         )
 
-    with patch("llmd_benchmark_report.artifacts.stack_record.collector.docker.subprocess.run", side_effect=_daemon_down):
+    with patch(
+        "llmd_benchmark_report.artifacts.stack_record.collector.docker.subprocess.run",
+        side_effect=_daemon_down,
+    ):
         down_snap = reader.snapshot()
 
     assert down_snap.version is None
@@ -806,17 +912,25 @@ def test_live_readonly_docker_smoke() -> None:
     assert rec.validate() == []
     if obs.containers:
         assert evaluate_publication(rec) == []
-    audit_issues = PolicyScrubber().audit_serialized_json(rec.model_dump_json(), allow_emails=False)
+    audit_issues = PolicyScrubber().audit_serialized_json(
+        rec.model_dump_json(), allow_emails=False
+    )
     assert audit_issues == []
 
     # Local host identity and DockerRootDir must not leak into the scrubbed record.
     dumped = rec.model_dump_json()
-    for sensitive in (raw_info.get("Name"), raw_info.get("DockerRootDir"), raw_info.get("ID")):
+    for sensitive in (
+        raw_info.get("Name"),
+        raw_info.get("DockerRootDir"),
+        raw_info.get("ID"),
+    ):
         if isinstance(sensitive, str) and len(sensitive) > 3:
             assert sensitive not in dumped, f"live host field leaked: {sensitive!r}"
 
 
-def test_docker_shell_referenced_env_vars_survive_while_secrets_and_paths_redacted() -> None:
+def test_docker_shell_referenced_env_vars_survive_while_secrets_and_paths_redacted() -> (
+    None
+):
     """Docker containers launching vLLM via `sh -c` retain referenced serving knobs while keeping
     secrets, host paths, identity vars, and unreferenced vars redacted.
     """
@@ -838,7 +952,9 @@ def test_docker_shell_referenced_env_vars_survive_while_secrets_and_paths_redact
         "UNREFERENCED_TAG=secret-org-label",
     ]
 
-    rec = build_docker_stack_record(snap, target_containers=["vllm-decode-0"], scrub=True)
+    rec = build_docker_stack_record(
+        snap, target_containers=["vllm-decode-0"], scrub=True
+    )
     assert rec.validate() == []
     assert evaluate_publication(rec) == []
 
@@ -847,11 +963,18 @@ def test_docker_shell_referenced_env_vars_survive_while_secrets_and_paths_redact
     assert env_map["MODEL"] == "Qwen/Qwen3-32B"
     assert env_map["TP"] == "8"
     assert env_map["MAX_MODEL_LEN"] == "32768"
-    assert env_map["CUSTOM_KEY"] == "<REDACTED_SECRET>" or env_map["CUSTOM_KEY"].startswith("env:CUSTOM_KEY-")
+    assert env_map["CUSTOM_KEY"] == "<REDACTED_SECRET>" or env_map[
+        "CUSTOM_KEY"
+    ].startswith("env:CUSTOM_KEY-")
     assert env_map["CACHE_DIR"].startswith("env:CACHE_DIR-")
     assert env_map["HOST_IP"].startswith("env:HOST_IP-")
     assert env_map["UNREFERENCED_TAG"].startswith("env:UNREFERENCED_TAG-")
 
     dumped = rec.model_dump_json()
-    for secret in ("sk-docker-secret99999999", "/mnt/private-nvme/cache", "10.128.0.9", "secret-org-label"):
+    for secret in (
+        "sk-docker-secret99999999",
+        "/mnt/private-nvme/cache",
+        "10.128.0.9",
+        "secret-org-label",
+    ):
         assert secret not in dumped, f"leaked {secret!r}"

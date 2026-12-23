@@ -29,11 +29,25 @@ from llmd_benchmark_report.artifacts.stack_record import (
     build_k8s_stack_record,
     evaluate_publication,
 )
-from llmd_benchmark_report.artifacts.stack_record.collector.k8s_client import OPTIONAL_NAMESPACED_RESOURCES
+from llmd_benchmark_report.artifacts.stack_record.collector.k8s_client import (
+    OPTIONAL_NAMESPACED_RESOURCES,
+)
 from .k8s_fixtures import h100_node, objects_of
 
-RL_POLICY_PATH = Path(__file__).resolve().parents[2] / "llmd_benchmark_report" / "artifacts" / "stack_record" / "policies" / "rl_publication_policy.yaml"
-SERVER_VERSION = {"major": "1", "minor": "32", "gitVersion": "v1.32.2-gke.1297000", "platform": "linux/amd64"}
+RL_POLICY_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "llmd_benchmark_report"
+    / "artifacts"
+    / "stack_record"
+    / "policies"
+    / "rl_publication_policy.yaml"
+)
+SERVER_VERSION = {
+    "major": "1",
+    "minor": "32",
+    "gitVersion": "v1.32.2-gke.1297000",
+    "platform": "linux/amd64",
+}
 
 
 def _rl_namespace_objects(*, extra_sandbox_pod: bool = False) -> list[dict[str, Any]]:
@@ -67,9 +81,18 @@ def _rl_namespace_objects(*, extra_sandbox_pod: bool = False) -> list[dict[str, 
                                             ],
                                             "env": [
                                                 {"name": "NCCL_DEBUG", "value": "WARN"},
-                                                {"name": "TORCH_COMPILE_DISABLE", "value": "0"},
-                                                {"name": "WANDB_API_KEY", "value": "wandb_secret_1234567890"},
-                                                {"name": "HF_TOKEN", "value": "hf_secretToken1234567890"},
+                                                {
+                                                    "name": "TORCH_COMPILE_DISABLE",
+                                                    "value": "0",
+                                                },
+                                                {
+                                                    "name": "WANDB_API_KEY",
+                                                    "value": "wandb_secret_1234567890",
+                                                },
+                                                {
+                                                    "name": "HF_TOKEN",
+                                                    "value": "hf_secretToken1234567890",
+                                                },
                                             ],
                                         }
                                     ]
@@ -162,7 +185,12 @@ def _rl_namespace_objects(*, extra_sandbox_pod: bool = False) -> list[dict[str, 
                 {
                     "name": "vllm",
                     "image": "docker.io/vllm/vllm-openai:v0.11.0",
-                    "args": ["serve", "Qwen/Qwen3-32B", "--tensor-parallel-size=4", "--enable-sleep-mode"],
+                    "args": [
+                        "serve",
+                        "Qwen/Qwen3-32B",
+                        "--tensor-parallel-size=4",
+                        "--enable-sleep-mode",
+                    ],
                     "env": [{"name": "VLLM_USE_V1", "value": "1"}],
                     "resources": {"requests": {"nvidia.com/gpu": "4"}},
                 }
@@ -192,7 +220,18 @@ def _rl_namespace_objects(*, extra_sandbox_pod: bool = False) -> list[dict[str, 
         "apiVersion": "extensions.agents.x-k8s.io/v1alpha1",
         "kind": "SandboxTemplate",
         "metadata": {"name": "python-sandbox-tpl", "namespace": ns, "uid": "uid-tpl-1"},
-        "spec": {"podTemplate": {"spec": {"containers": [{"name": "sandbox", "image": "ghcr.io/llm-d/code-sandbox:v0.2.0"}]}}},
+        "spec": {
+            "podTemplate": {
+                "spec": {
+                    "containers": [
+                        {
+                            "name": "sandbox",
+                            "image": "ghcr.io/llm-d/code-sandbox:v0.2.0",
+                        }
+                    ]
+                }
+            }
+        },
     }
     objs = [jobset, trainer_pod, ray_job, rollout_pod, warm_pool, tpl]
     if extra_sandbox_pod:
@@ -216,7 +255,12 @@ def _rl_namespace_objects(*, extra_sandbox_pod: bool = False) -> list[dict[str, 
                 },
                 "spec": {
                     "nodeName": "gke-prod-h100-pool-01",
-                    "containers": [{"name": "sandbox", "image": "ghcr.io/llm-d/code-sandbox:v0.2.0"}],
+                    "containers": [
+                        {
+                            "name": "sandbox",
+                            "image": "ghcr.io/llm-d/code-sandbox:v0.2.0",
+                        }
+                    ],
                 },
                 "status": {
                     "phase": "Running",
@@ -290,16 +334,28 @@ def test_rl_namespace_capture_with_oob_job_config_and_rl_publication_policy():
 
     # All RL stack kinds survived namespace capture.
     kinds = {o["kind"] for o in rec.objects_at(0)}
-    assert {"JobSet", "RayJob", "Pod", "SandboxWarmPool", "SandboxTemplate", "Node"} <= kinds
+    assert {
+        "JobSet",
+        "RayJob",
+        "Pod",
+        "SandboxWarmPool",
+        "SandboxTemplate",
+        "Node",
+    } <= kinds
 
     # JobSet name label on the trainer Pod matches the JobSet's pseudonymized metadata.name.
     js_name = objects_of(rec, "JobSet")[0]["metadata"]["name"]
     trainer_pod = next(
         p
         for p in objects_of(rec, "Pod")
-        if (p["metadata"].get("labels") or {}).get("jobset.sigs.k8s.io/replicatedjob-name") == "trainer"
+        if (p["metadata"].get("labels") or {}).get(
+            "jobset.sigs.k8s.io/replicatedjob-name"
+        )
+        == "trainer"
     )
-    assert trainer_pod["metadata"]["labels"]["jobset.sigs.k8s.io/jobset-name"] == js_name
+    assert (
+        trainer_pod["metadata"]["labels"]["jobset.sigs.k8s.io/jobset-name"] == js_name
+    )
     assert trainer_pod["metadata"]["labels"]["jobset.sigs.k8s.io/job-index"] == "0"
 
     # Secrets and private buckets are scrubbed everywhere while RL hyperparameters survive.
@@ -330,5 +386,7 @@ def test_rl_namespace_capture_with_oob_job_config_and_rl_publication_policy():
         if o["kind"] == "Pod" and o["metadata"]["uid"] == "uid-trainer-pod-0":
             o["status"]["containerStatuses"][0]["restartCount"] = 1
     rec_restarted = build_k8s_stack_record([snap0, snap_restarted], scrub=True)
-    rl_rules = {i.rule for i in evaluate_publication(rec_restarted, pub_policy=rl_policy)}
+    rl_rules = {
+        i.rule for i in evaluate_publication(rec_restarted, pub_policy=rl_policy)
+    }
     assert "publication-container-restarted" in rl_rules

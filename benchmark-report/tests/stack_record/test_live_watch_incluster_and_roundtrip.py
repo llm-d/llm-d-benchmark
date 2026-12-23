@@ -43,10 +43,17 @@ from llmd_benchmark_report.artifacts.stack_record import (
     is_pod_stale,
     object_reference,
 )
-from llmd_benchmark_report.artifacts.stack_record.collector.watch import WatchForbiddenError
+from llmd_benchmark_report.artifacts.stack_record.collector.watch import (
+    WatchForbiddenError,
+)
 from .k8s_fixtures import SequenceReader, h100_node, llmd_pd_objects
 
-SERVER_VERSION = {"major": "1", "minor": "32", "gitVersion": "v1.32.2-gke.1297000", "platform": "linux/amd64"}
+SERVER_VERSION = {
+    "major": "1",
+    "minor": "32",
+    "gitVersion": "v1.32.2-gke.1297000",
+    "platform": "linux/amd64",
+}
 TARGET = "InferencePool/llm-d-prod/qwen3-pool"
 
 
@@ -65,7 +72,12 @@ def test_pod_watch_controller_fires_on_pod_ip_and_deletion_timestamp():
     pod = {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {"name": "vllm-0", "namespace": "serving", "uid": "uid-p0", "resourceVersion": "10"},
+        "metadata": {
+            "name": "vllm-0",
+            "namespace": "serving",
+            "uid": "uid-p0",
+            "resourceVersion": "10",
+        },
         "spec": {"nodeName": "node-a"},
         "status": {"phase": "Pending"},
     }
@@ -80,19 +92,25 @@ def test_pod_watch_controller_fires_on_pod_ip_and_deletion_timestamp():
     # 1. CNI assigns podIP before Ready=True -> triggers pod_ip_changed.
     pod_with_ip = copy.deepcopy(pod)
     pod_with_ip["status"]["podIP"] = "10.0.1.5"
-    ctrl.process_frame(WatchFrame("MODIFIED", pod_with_ip, resource_version="11"), synchronous=True)
+    ctrl.process_frame(
+        WatchFrame("MODIFIED", pod_with_ip, resource_version="11"), synchronous=True
+    )
     assert reasons == ["pod_ip_changed"]
 
     # 2. Unrelated annotation/status update -> no trigger.
     pod_noise = copy.deepcopy(pod_with_ip)
     pod_noise["metadata"]["annotations"] = {"noise": "1"}
-    ctrl.process_frame(WatchFrame("MODIFIED", pod_noise, resource_version="12"), synchronous=True)
+    ctrl.process_frame(
+        WatchFrame("MODIFIED", pod_noise, resource_version="12"), synchronous=True
+    )
     assert reasons == ["pod_ip_changed"]
 
     # 3. Graceful termination begins (deletionTimestamp set) -> triggers pod_terminating.
     pod_term = copy.deepcopy(pod_with_ip)
     pod_term["metadata"]["deletionTimestamp"] = "2026-12-07T10:30:00Z"
-    ctrl.process_frame(WatchFrame("MODIFIED", pod_term, resource_version="13"), synchronous=True)
+    ctrl.process_frame(
+        WatchFrame("MODIFIED", pod_term, resource_version="13"), synchronous=True
+    )
     assert reasons == ["pod_ip_changed", "pod_terminating"]
 
 
@@ -112,10 +130,17 @@ def test_capture_on_snapshot_tracks_active_autoscaled_and_stale_pods():
     decode0["metadata"]["deletionTimestamp"] = "2026-12-07T10:35:00Z"
 
     # At t2, decode0 is deleted completely.
-    t2_objs = [o for o in copy.deepcopy(t1_objs) if o["metadata"]["name"] != "qwen3-decode-0"]
+    t2_objs = [
+        o for o in copy.deepcopy(t1_objs) if o["metadata"]["name"] != "qwen3-decode-0"
+    ]
 
     snaps = [
-        RawClusterSnapshot(cluster_id="cid-auto", server_version=SERVER_VERSION, nodes=[h100_node()], objects=objs)
+        RawClusterSnapshot(
+            cluster_id="cid-auto",
+            server_version=SERVER_VERSION,
+            nodes=[h100_node()],
+            objects=objs,
+        )
         for objs in (t0_objs, t1_objs, t2_objs)
     ]
 
@@ -132,7 +157,9 @@ def test_capture_on_snapshot_tracks_active_autoscaled_and_stale_pods():
     assert len(updates) == 3
 
     def _pod_names(mapping: dict[str, dict[str, Any]]) -> set[str]:
-        return {o["metadata"]["name"] for o in mapping.values() if o.get("kind") == "Pod"}
+        return {
+            o["metadata"]["name"] for o in mapping.values() if o.get("kind") == "Pod"
+        }
 
     # t0: decode-0 active, nothing stale.
     assert "qwen3-decode-0" in _pod_names(updates[0].active_objects)
@@ -150,7 +177,9 @@ def test_capture_on_snapshot_tracks_active_autoscaled_and_stale_pods():
     assert "qwen3-decode-1" in _pod_names(updates[2].active_objects)
 
 
-def test_in_cluster_transport_and_watch_stream_against_local_server(tmp_path, monkeypatch):
+def test_in_cluster_transport_and_watch_stream_against_local_server(
+    tmp_path, monkeypatch
+):
     """InClusterTransport authenticates with Bearer tokens, rotates on 401, blocks /secrets
     locally, and InClusterPodWatchStream streams WatchEvents and raises WatchForbiddenError on 403.
     """
@@ -166,12 +195,21 @@ def test_in_cluster_transport_and_watch_stream_against_local_server(tmp_path, mo
             "object": {
                 "apiVersion": "v1",
                 "kind": "Pod",
-                "metadata": {"name": "p1", "namespace": "serving", "uid": "u1", "resourceVersion": "50"},
+                "metadata": {
+                    "name": "p1",
+                    "namespace": "serving",
+                    "uid": "u1",
+                    "resourceVersion": "50",
+                },
             },
         },
         {
             "type": "BOOKMARK",
-            "object": {"apiVersion": "v1", "kind": "Pod", "metadata": {"resourceVersion": "51"}},
+            "object": {
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "metadata": {"resourceVersion": "51"},
+            },
         },
     ]
 
@@ -188,7 +226,9 @@ def test_in_cluster_transport_and_watch_stream_against_local_server(tmp_path, mo
                     token_file.write_text("token-v2\n", encoding="utf-8")
                     self.send_response(401)
                     self.end_headers()
-                    self.wfile.write(b'{"kind":"Status","status":"Failure","reason":"Unauthorized","code":401}')
+                    self.wfile.write(
+                        b'{"kind":"Status","status":"Failure","reason":"Unauthorized","code":401}'
+                    )
                     return
                 if auth == "Bearer token-v2":
                     self.send_response(200)
@@ -204,7 +244,9 @@ def test_in_cluster_transport_and_watch_stream_against_local_server(tmp_path, mo
             if self.path.startswith("/api/v1/namespaces/forbidden-ns/pods?watch=true"):
                 self.send_response(403)
                 self.end_headers()
-                self.wfile.write(b'{"kind":"Status","status":"Failure","reason":"Forbidden","code":403}')
+                self.wfile.write(
+                    b'{"kind":"Status","status":"Failure","reason":"Forbidden","code":403}'
+                )
                 return
             self.send_response(404)
             self.end_headers()
@@ -216,7 +258,10 @@ def test_in_cluster_transport_and_watch_stream_against_local_server(tmp_path, mo
     try:
         monkeypatch.setenv("KUBERNETES_SERVICE_HOST", host)
         monkeypatch.setenv("KUBERNETES_SERVICE_PORT", str(port))
-        assert in_cluster_available(token_path=str(token_file), ca_path=str(ca_file)) is True
+        assert (
+            in_cluster_available(token_path=str(token_file), ca_path=str(ca_file))
+            is True
+        )
 
         transport = InClusterTransport(
             host=host,
@@ -248,7 +293,10 @@ def test_in_cluster_transport_and_watch_stream_against_local_server(tmp_path, mo
             use_tls=False,
         )
         frames = list(stream.iter_frames(namespace="serving", resource_version="49"))
-        assert [(f.event_type, f.resource_version) for f in frames] == [("ADDED", "50"), ("BOOKMARK", "51")]
+        assert [(f.event_type, f.resource_version) for f in frames] == [
+            ("ADDED", "50"),
+            ("BOOKMARK", "51"),
+        ]
         assert any("resourceVersion=49" in p for p in seen_paths)
 
         with pytest.raises(WatchForbiddenError):
@@ -257,7 +305,11 @@ def test_in_cluster_transport_and_watch_stream_against_local_server(tmp_path, mo
         # 4. ApiServerReader accepts InClusterTransport via transport_factory.
         reader = ApiServerReader(
             transport_factory=lambda: InClusterTransport(
-                host=host, port=port, token_path=str(token_file), ca_path=str(ca_file), use_tls=False
+                host=host,
+                port=port,
+                token_path=str(token_file),
+                ca_path=str(ca_file),
+                use_tls=False,
             )
         )
         snap = reader.snapshot(namespaces=["serving"])
@@ -316,7 +368,9 @@ def test_stack_record_roundtrip_and_forward_compatible_deserialization():
     future_dict["kubernetes"]["observations"][0]["future_obs_field"] = "hello"
     future_dict["out_of_band"][0]["status"] = {"code": 200}
     # Native Kubernetes object fields inside events[].object MUST be preserved untouched.
-    future_dict["kubernetes"]["observations"][0]["events"][0]["object"]["futureNativeField"] = {"nested": 42}
+    future_dict["kubernetes"]["observations"][0]["events"][0]["object"][
+        "futureNativeField"
+    ] = {"nested": 42}
 
     # Strict mode still rejects unknown wrapper fields.
     with pytest.raises(ValidationError):
@@ -327,7 +381,9 @@ def test_stack_record_roundtrip_and_forward_compatible_deserialization():
     assert compat.version == "0.2.9"
     assert compat.stack_hash == rec.stack_hash
     assert compat.kubernetes is not None
-    assert compat.kubernetes.observations[0].events[0]["object"]["futureNativeField"] == {"nested": 42}
+    assert compat.kubernetes.observations[0].events[0]["object"][
+        "futureNativeField"
+    ] == {"nested": 42}
 
     # 3. Incompatible major version is rejected even with allow_unknown=True.
     major_bump = {**future_dict, "version": "2.0"}

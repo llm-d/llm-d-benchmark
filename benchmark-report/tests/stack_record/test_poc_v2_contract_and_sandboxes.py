@@ -55,7 +55,9 @@ from .k8s_fixtures import SequenceReader, all_keys, objects_of, tpu_v6e_snapshot
 UPSTREAM_DIR = Path(__file__).parent / "upstream_manifests"
 
 
-def _load_yaml_docs(filename: str, subs: dict[str, str] | None = None) -> list[dict[str, Any]]:
+def _load_yaml_docs(
+    filename: str, subs: dict[str, str] | None = None
+) -> list[dict[str, Any]]:
     text = (UPSTREAM_DIR / filename).read_text(encoding="utf-8")
     for k, v in (subs or {}).items():
         text = text.replace(k, v)
@@ -105,7 +107,12 @@ def test_tpu_v6e_native_node_projection_and_seeded_identifiers_do_not_leak():
     assert set(n0["status"]) == {"capacity", "allocatable", "nodeInfo", "conditions"}
     assert "machineID" not in n0["status"]["nodeInfo"]
     assert n0["status"]["conditions"] == [
-        {"type": "Ready", "status": "True", "reason": "KubeletReady", "lastTransitionTime": "2026-12-01T00:00:00Z"}
+        {
+            "type": "Ready",
+            "status": "True",
+            "reason": "KubeletReady",
+            "lastTransitionTime": "2026-12-01T00:00:00Z",
+        }
     ]
 
     # Native facts, stated once each where the API states them. Nothing is computed from them.
@@ -115,10 +122,15 @@ def test_tpu_v6e_native_node_projection_and_seeded_identifiers_do_not_leak():
     assert container["resources"] == {"limits": {"google.com/tpu": "4"}}
     assert n0["status"]["capacity"]["google.com/tpu"] == "4"
     assert pod["spec"]["nodeName"] == n0["metadata"]["name"]
-    assert not (all_keys(rec.model_dump(mode="json")) & {"physical_chips", "tpu_topologies", "summary", "count"})
+    assert not (
+        all_keys(rec.model_dump(mode="json"))
+        & {"physical_chips", "tpu_topologies", "summary", "count"}
+    )
 
     # Secret object dropped completely; confidential XLA flag stripped while the public one stays.
-    assert all(ev["object"]["kind"] != "Secret" for ev in rec.kubernetes.observations[0].events)
+    assert all(
+        ev["object"]["kind"] != "Secret" for ev in rec.kubernetes.observations[0].events
+    )
     serialized = rec.model_dump_json()
     assert "--xla_enable_async_all_gather=true" in serialized
     assert "MAX_TOKENS" in serialized and "8192" in serialized
@@ -144,7 +156,9 @@ def test_tpu_v6e_native_node_projection_and_seeded_identifiers_do_not_leak():
         "kubelet is posting ready status",
         "secret-machine-id-xyz",
     ):
-        assert leaked not in serialized, f"Seeded identifier leaked into the published record: {leaked}"
+        assert leaked not in serialized, (
+            f"Seeded identifier leaked into the published record: {leaked}"
+        )
 
     assert rec.validate() == []
     reloaded = load_artifact(rec.model_dump(mode="json"))
@@ -247,12 +261,17 @@ def test_per_run_random_salt_and_coordinated_run_bundle_scrubbing():
     run.pid aligned between a benchmark report and its stack record, while preserving
     allowlisted submitter attribution emails.
     """
-    raw = build_k8s_stack_record(tpu_v6e_snapshot(), run_eid="exp-42", run_user="alice@example.com", scrub=False)
+    raw = build_k8s_stack_record(
+        tpu_v6e_snapshot(), run_eid="exp-42", run_user="alice@example.com", scrub=False
+    )
     s1 = raw.anonymize()
     s2 = raw.anonymize()
     assert s1.run.cid != s2.run.cid, "Pseudonyms must not use a fixed guessable salt"
     assert s1.stack_hash == s2.stack_hash == raw.stack_hash
-    assert s1.scrub_policy is not None and s1.scrub_policy.digest == ScrubPolicy.load().digest
+    assert (
+        s1.scrub_policy is not None
+        and s1.scrub_policy.digest == ScrubPolicy.load().digest
+    )
     assert "alice@example.com" not in s1.model_dump_json()
 
     report = {
@@ -293,7 +312,12 @@ def test_forbidden_node_read_is_logged_as_a_fact_and_capture_records_scaling_as_
     dep_t0 = {
         "apiVersion": "apps/v1",
         "kind": "Deployment",
-        "metadata": {"name": "vllm-decode", "namespace": "tpu-bench-ns", "uid": "dep-1", "generation": 1},
+        "metadata": {
+            "name": "vllm-decode",
+            "namespace": "tpu-bench-ns",
+            "uid": "dep-1",
+            "generation": 1,
+        },
         "spec": {"replicas": 2},
     }
     snap_t0.objects.append(dep_t0)
@@ -309,7 +333,9 @@ def test_forbidden_node_read_is_logged_as_a_fact_and_capture_records_scaling_as_
             obj["metadata"]["generation"] = 2
 
     reader = SequenceReader([snap_t0, snap_t1])
-    with capture(namespaces=["tpu-bench-ns"], reader=reader, run_eid="exp-rbac") as session:
+    with capture(
+        namespaces=["tpu-bench-ns"], reader=reader, run_eid="exp-rbac"
+    ) as session:
         pass  # Simulated benchmark body
 
     rec = session.record
@@ -317,17 +343,39 @@ def test_forbidden_node_read_is_logged_as_a_fact_and_capture_records_scaling_as_
     assert rec.validate() == []
     assert objects_of(rec, "Node", 0) == []
     first_read = rec.kubernetes.observations[0].reads[0]
-    assert first_read.resourceAttributes == {"verb": "list", "group": "", "resource": "nodes"}
-    assert first_read.status == {"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "Forbidden"}
-    assert not (all_keys(rec.model_dump(mode="json")) & {"capture_completeness", "skipped_scopes", "runtime_stability"})
+    assert first_read.resourceAttributes == {
+        "verb": "list",
+        "group": "",
+        "resource": "nodes",
+    }
+    assert first_read.status == {
+        "kind": "Status",
+        "apiVersion": "v1",
+        "status": "Failure",
+        "reason": "Forbidden",
+    }
+    assert not (
+        all_keys(rec.model_dump(mode="json"))
+        & {"capture_completeness", "skipped_scopes", "runtime_stability"}
+    )
     # Hardware is still stated natively by the Pod's own node selector.
     pod = objects_of(rec, "Pod", 0)[0]
-    assert pod["spec"]["nodeSelector"]["cloud.google.com/gke-tpu-accelerator"] == "tpu-v6e-slice"
+    assert (
+        pod["spec"]["nodeSelector"]["cloud.google.com/gke-tpu-accelerator"]
+        == "tpu-v6e-slice"
+    )
 
     # What changed during the run, as meta/v1 WatchEvents.
-    changes = [(ev["type"], ev["object"]["kind"]) for ev in rec.kubernetes.observations[1].events]
+    changes = [
+        (ev["type"], ev["object"]["kind"])
+        for ev in rec.kubernetes.observations[1].events
+    ]
     assert sorted(changes) == [("ADDED", "Pod"), ("MODIFIED", "Deployment")]
-    dep_after = next(ev["object"] for ev in rec.kubernetes.observations[1].events if ev["object"]["kind"] == "Deployment")
+    dep_after = next(
+        ev["object"]
+        for ev in rec.kubernetes.observations[1].events
+        if ev["object"]["kind"] == "Deployment"
+    )
     assert dep_after["spec"]["replicas"] == 3
 
     rules = _rules(evaluate_publication(rec))
@@ -338,20 +386,33 @@ def test_forbidden_node_read_is_logged_as_a_fact_and_capture_records_scaling_as_
         "publication-replicas-changed",
     } <= rules
     # A consumer that accepts autoscaling runs still refuses a record whose Nodes could not be read.
-    autoscaling = PublicationPolicy.load().with_overrides(allow_pod_added=True, allow_replicas_changed=True)
+    autoscaling = PublicationPolicy.load().with_overrides(
+        allow_pod_added=True, allow_replicas_changed=True
+    )
     rules_autoscaling = _rules(evaluate_publication(rec, pub_policy=autoscaling))
-    assert "publication-pod-added" not in rules_autoscaling and "publication-replicas-changed" not in rules_autoscaling
+    assert (
+        "publication-pod-added" not in rules_autoscaling
+        and "publication-replicas-changed" not in rules_autoscaling
+    )
     assert {"publication-read-failed", "publication-missing-node"} <= rules_autoscaling
 
     # Unreachable cluster: the only fact is a read that got no Status back.
-    unreachable = RawClusterSnapshot(reads=[non_resource_read("get", "/version", status=None)])
-    rec_unreachable = capture_once(namespaces=["tpu-bench-ns"], reader=SequenceReader([unreachable]))
+    unreachable = RawClusterSnapshot(
+        reads=[non_resource_read("get", "/version", status=None)]
+    )
+    rec_unreachable = capture_once(
+        namespaces=["tpu-bench-ns"], reader=SequenceReader([unreachable])
+    )
     assert rec_unreachable.validate() == []
     assert rec_unreachable.kubernetes.observations[0].events == []
     assert rec_unreachable.kubernetes.observations[0].server_version is None
-    assert rec_unreachable.kubernetes.observations[0].reads[0].nonResourceAttributes == {"path": "/version", "verb": "get"}
+    assert rec_unreachable.kubernetes.observations[0].reads[
+        0
+    ].nonResourceAttributes == {"path": "/version", "verb": "get"}
     assert rec_unreachable.kubernetes.observations[0].reads[0].status is None
-    assert {"publication-read-failed", "publication-no-pods"} <= _rules(evaluate_publication(rec_unreachable))
+    assert {"publication-read-failed", "publication-no-pods"} <= _rules(
+        evaluate_publication(rec_unreachable)
+    )
 
 
 def test_llmd_plus_agent_substrate_real_upstream_manifests_with_verbatim_ateapi_payload():
@@ -365,14 +426,16 @@ def test_llmd_plus_agent_substrate_real_upstream_manifests_with_verbatim_ateapi_
         subs={
             "${ATESPACE}": "agent-hermes",
             "${HERMES_WORKER_REPLICAS}": "1080",
-            "${SUBSTRATE_WORKER_IMAGE}": "us-docker.pkg.dev/internal-corp-proj/ateworker-gvisor:v1.0.0@sha256:" + "d" * 64,
+            "${SUBSTRATE_WORKER_IMAGE}": "us-docker.pkg.dev/internal-corp-proj/ateworker-gvisor:v1.0.0@sha256:"
+            + "d" * 64,
         },
     )
     tpl_docs = _load_yaml_docs(
         "llmd_substrate_hermes_template.yaml.tmpl",
         subs={
             "${ATESPACE}": "agent-hermes",
-            "${HERMES_IMAGE}": "us-docker.pkg.dev/internal-corp-proj/hermes-agent:v1@sha256:" + "e" * 64,
+            "${HERMES_IMAGE}": "us-docker.pkg.dev/internal-corp-proj/hermes-agent:v1@sha256:"
+            + "e" * 64,
             "${HERMES_API_KEY}": "sk-HermesLiveSecretKey999999999",
             "${LLMD_BASE_URL}": "http://llm-d-router.internal-bench.svc.cluster.local:80",
             "${MODEL_NAME}": "Qwen/Qwen3-30B-A3B-FP8",
@@ -399,14 +462,24 @@ def test_llmd_plus_agent_substrate_real_upstream_manifests_with_verbatim_ateapi_
                 {
                     "name": "vllm",
                     "image": "vllm/vllm-openai:v0.9.1@sha256:" + "1" * 64,
-                    "args": ["vllm", "serve", "Qwen/Qwen3-30B-A3B-FP8", "--tensor-parallel-size=4"],
+                    "args": [
+                        "vllm",
+                        "serve",
+                        "Qwen/Qwen3-30B-A3B-FP8",
+                        "--tensor-parallel-size=4",
+                    ],
                     "resources": {"limits": {"nvidia.com/gpu": "4"}},
                 }
             ],
         },
         "status": {
             "phase": "Running",
-            "containerStatuses": [{"name": "vllm", "imageID": "docker.io/vllm/vllm-openai@sha256:" + "1" * 64}],
+            "containerStatuses": [
+                {
+                    "name": "vllm",
+                    "imageID": "docker.io/vllm/vllm-openai@sha256:" + "1" * 64,
+                }
+            ],
         },
     }
     inf_pool = {
@@ -423,24 +496,41 @@ def test_llmd_plus_agent_substrate_real_upstream_manifests_with_verbatim_ateapi_
             "uid": "node-h100-1",
             "labels": {"cloud.google.com/gke-accelerator": "nvidia-h100-80gb"},
         },
-        "status": {"capacity": {"nvidia.com/gpu": "8"}, "nodeInfo": {"architecture": "amd64"}},
+        "status": {
+            "capacity": {"nvidia.com/gpu": "8"},
+            "nodeInfo": {"architecture": "amd64"},
+        },
     }
 
-    all_objs = [serving_pod, inf_pool] + wp_docs + atelet_docs + [d for d in llmd_docs if d.get("kind") != "Pod"]
-    snap = RawClusterSnapshot(cluster_id="cid-multi-plane", nodes=[gpu_node], objects=all_objs)
+    all_objs = (
+        [serving_pod, inf_pool]
+        + wp_docs
+        + atelet_docs
+        + [d for d in llmd_docs if d.get("kind") != "Pod"]
+    )
+    snap = RawClusterSnapshot(
+        cluster_id="cid-multi-plane", nodes=[gpu_node], objects=all_objs
+    )
 
     # 1. Without an ateapi payload the Kubernetes objects of both systems are recorded natively.
     rec_k8s_only = build_k8s_stack_record(snap, scrub=True)
     kinds = {(o["apiVersion"], o["kind"]) for o in rec_k8s_only.objects_at(0)}
     assert ("v1", "Pod") in kinds
     assert ("inference.networking.x-k8s.io/v1alpha2", "InferencePool") in kinds
-    assert any(kind == "WorkerPool" and api.startswith("ate.dev/") for api, kind in kinds)
+    assert any(
+        kind == "WorkerPool" and api.startswith("ate.dev/") for api, kind in kinds
+    )
     assert rec_k8s_only.out_of_band == []
     assert rec_k8s_only.validate() == []
-    assert not (all_keys(rec_k8s_only.model_dump(mode="json")) & {"planes", "unverified_planes", "capture_completeness"})
+    assert not (
+        all_keys(rec_k8s_only.model_dump(mode="json"))
+        & {"planes", "unverified_planes", "capture_completeness"}
+    )
     # The record does not claim that an ateapi exists. A consumer that knows Agent Substrate
     # keeps part of its configuration outside Kubernetes requires the payload by policy.
-    assert "publication-missing-out-of-band" in _rules(evaluate_publication(rec_k8s_only))
+    assert "publication-missing-out-of-band" in _rules(
+        evaluate_publication(rec_k8s_only)
+    )
 
     # 2. With the ateapi payload, recorded verbatim. The preferred and the observed snapshot
     #    fidelity are both there as the API returned them. The record does not compare them.
@@ -448,8 +538,12 @@ def test_llmd_plus_agent_substrate_real_upstream_manifests_with_verbatim_ateapi_
         "atespace": "agent-hermes",
         "actor_templates": tpl_docs,
         "egress_policies": egress_docs,
-        "access_policies": {"bindings": [{"member": "user:alice@example.com", "role": "viewer"}]},
-        "ingress_allowed_spiffe_ids": ["spiffe://internal-cluster.svc.id.goog/ns/bench/sa/driver"],
+        "access_policies": {
+            "bindings": [{"member": "user:alice@example.com", "role": "viewer"}]
+        },
+        "ingress_allowed_spiffe_ids": [
+            "spiffe://internal-cluster.svc.id.goog/ns/bench/sa/driver"
+        ],
         "snapshot_location": "gs://internal-substrate-snapshots/hermes",
         "tool_execution_mode": "live",
         "observed_restore_fidelity": "SNAPSHOT_FIDELITY_ROOTFS",
@@ -463,14 +557,21 @@ def test_llmd_plus_agent_substrate_real_upstream_manifests_with_verbatim_ateapi_
     ]
     rec_full = build_k8s_stack_record(snap, out_of_band=out_of_band, scrub=True)
     assert rec_full.validate() == []
-    assert "publication-missing-out-of-band" not in _rules(evaluate_publication(rec_full))
+    assert "publication-missing-out-of-band" not in _rules(
+        evaluate_publication(rec_full)
+    )
     response = rec_full.out_of_band[0].response
     assert response["observed_restore_fidelity"] == "SNAPSHOT_FIDELITY_ROOTFS"
-    assert response["actor_templates"][0]["snapshotConfig"]["preferredFidelity"] != "SNAPSHOT_FIDELITY_ROOTFS"
+    assert (
+        response["actor_templates"][0]["snapshotConfig"]["preferredFidelity"]
+        != "SNAPSHOT_FIDELITY_ROOTFS"
+    )
     assert response["tool_execution_mode"] == "live"
     # Access policies keep their shape with every string redacted.
     assert response["access_policies"] == {
-        "bindings": [{"member": "<REDACTED_ACCESS_POLICY>", "role": "<REDACTED_ACCESS_POLICY>"}]
+        "bindings": [
+            {"member": "<REDACTED_ACCESS_POLICY>", "role": "<REDACTED_ACCESS_POLICY>"}
+        ]
     }
 
     dumped = rec_full.model_dump_json()
@@ -482,7 +583,9 @@ def test_llmd_plus_agent_substrate_real_upstream_manifests_with_verbatim_ateapi_
         "llm-d-router.internal-bench.svc.cluster.local",
         "us-docker.pkg.dev/internal-corp-proj/",
     ):
-        assert secret not in dumped, f"Agent Substrate secret or identifier leaked: {secret}"
+        assert secret not in dumped, (
+            f"Agent Substrate secret or identifier leaked: {secret}"
+        )
     assert "65536" in dumped  # A public template setting survives.
 
     # 3. Switching sandboxClass gvisor -> microvm changes the stack hash.
@@ -490,12 +593,17 @@ def test_llmd_plus_agent_substrate_real_upstream_manifests_with_verbatim_ateapi_
     for o in snap_microvm.objects:
         if o.get("kind") == "WorkerPool":
             o["spec"]["sandboxClasses"] = [{"name": "microvm"}]
-    rec_microvm = build_k8s_stack_record(snap_microvm, out_of_band=out_of_band, scrub=True)
+    rec_microvm = build_k8s_stack_record(
+        snap_microvm, out_of_band=out_of_band, scrub=True
+    )
     assert rec_microvm.stack_hash != rec_full.stack_hash
     # The out-of-band payload is part of the stack: a different observed fidelity is a different hash.
     other_oob = copy.deepcopy(out_of_band)
     other_oob[0]["response"]["observed_restore_fidelity"] = "SNAPSHOT_FIDELITY_MEMORY"
-    assert build_k8s_stack_record(snap, out_of_band=other_oob, scrub=True).stack_hash != rec_full.stack_hash
+    assert (
+        build_k8s_stack_record(snap, out_of_band=other_oob, scrub=True).stack_hash
+        != rec_full.stack_hash
+    )
 
 
 def test_agent_sandbox_real_upstream_manifests_standalone_and_warmpool_exhaustion():
@@ -505,7 +613,9 @@ def test_agent_sandbox_real_upstream_manifests_standalone_and_warmpool_exhaustio
     """
     tpl = _load_yaml_docs("agent_sandbox_template.yaml")[0]
     tpl["spec"]["podTemplate"]["spec"]["runtimeClassName"] = "gvisor"
-    tpl["spec"]["podTemplate"]["spec"]["initContainers"][0]["env"][0]["value"] = "https://corp-git.internal/secret/repo.git"
+    tpl["spec"]["podTemplate"]["spec"]["initContainers"][0]["env"][0]["value"] = (
+        "https://corp-git.internal/secret/repo.git"
+    )
     wp_t0 = _load_yaml_docs("agent_sandbox_warmpool.yaml")[0]
     wp_t0["status"] = {"readyReplicas": 1}
     claim = _load_yaml_docs("agent_sandbox_claim.yaml")[0]
@@ -519,14 +629,21 @@ def test_agent_sandbox_real_upstream_manifests_standalone_and_warmpool_exhaustio
         "metadata": {
             "name": "gke-cpu-node-1",
             "uid": "node-cpu-1",
-            "labels": {"kubernetes.io/arch": "amd64", "node.kubernetes.io/instance-type": "c4d-standard-16"},
+            "labels": {
+                "kubernetes.io/arch": "amd64",
+                "node.kubernetes.io/instance-type": "c4d-standard-16",
+            },
         },
         "status": {"capacity": {"cpu": "16"}, "nodeInfo": {"architecture": "amd64"}},
     }
     reader = SequenceReader(
         [
-            RawClusterSnapshot(cluster_id="cid-sb", nodes=[cpu_node], objects=[tpl, wp_t0, claim]),
-            RawClusterSnapshot(cluster_id="cid-sb", nodes=[cpu_node], objects=[tpl, wp_t1, claim]),
+            RawClusterSnapshot(
+                cluster_id="cid-sb", nodes=[cpu_node], objects=[tpl, wp_t0, claim]
+            ),
+            RawClusterSnapshot(
+                cluster_id="cid-sb", nodes=[cpu_node], objects=[tpl, wp_t1, claim]
+            ),
         ]
     )
 
@@ -536,21 +653,31 @@ def test_agent_sandbox_real_upstream_manifests_standalone_and_warmpool_exhaustio
     rec = session.record
     assert rec is not None
     assert rec.validate() == []
-    assert sorted(o["kind"] for o in rec.objects_at(0)) == ["SandboxClaim", "SandboxTemplate", "SandboxWarmPool"]
+    assert sorted(o["kind"] for o in rec.objects_at(0)) == [
+        "SandboxClaim",
+        "SandboxTemplate",
+        "SandboxWarmPool",
+    ]
     # No Pod is bound to the Node, so the Node is not part of this record.
     assert objects_of(rec, "Node") == []
 
     assert len(rec.kubernetes.observations) == 2
-    assert [(ev["type"], ev["object"]["kind"]) for ev in rec.kubernetes.observations[1].events] == [
-        ("MODIFIED", "SandboxWarmPool")
-    ]
-    assert rec.kubernetes.observations[1].events[0]["object"]["status"] == {"readyReplicas": 0}
+    assert [
+        (ev["type"], ev["object"]["kind"])
+        for ev in rec.kubernetes.observations[1].events
+    ] == [("MODIFIED", "SandboxWarmPool")]
+    assert rec.kubernetes.observations[1].events[0]["object"]["status"] == {
+        "readyReplicas": 0
+    }
     assert objects_of(rec, "SandboxWarmPool", 0)[0]["status"] == {"readyReplicas": 1}
 
     template = objects_of(rec, "SandboxTemplate")[0]
     assert template["spec"]["podTemplate"]["spec"]["runtimeClassName"] == "gvisor"
     assert "corp-git.internal" not in rec.model_dump_json()
-    assert not (all_keys(rec.model_dump(mode="json")) & {"planes", "mutations", "runtime_stability"})
+    assert not (
+        all_keys(rec.model_dump(mode="json"))
+        & {"planes", "mutations", "runtime_stability"}
+    )
 
 
 def test_live_cluster_regressions_pending_pods_node_scoping_and_service_account():
@@ -564,8 +691,15 @@ def test_live_cluster_regressions_pending_pods_node_scoping_and_service_account(
     b200_node = {
         "apiVersion": "v1",
         "kind": "Node",
-        "metadata": {"name": "node-b200-1", "uid": "n-b200", "labels": {"cloud.google.com/gke-accelerator": "nvidia-b200"}},
-        "status": {"capacity": {"nvidia.com/gpu": "8"}, "nodeInfo": {"architecture": "amd64"}},
+        "metadata": {
+            "name": "node-b200-1",
+            "uid": "n-b200",
+            "labels": {"cloud.google.com/gke-accelerator": "nvidia-b200"},
+        },
+        "status": {
+            "capacity": {"nvidia.com/gpu": "8"},
+            "nodeInfo": {"architecture": "amd64"},
+        },
     }
     unrelated_cpu_node = {
         "apiVersion": "v1",
@@ -589,7 +723,12 @@ def test_live_cluster_regressions_pending_pods_node_scoping_and_service_account(
                 {
                     "name": "vllm",
                     "image": "vllm/vllm-openai@sha256:" + "f" * 64,
-                    "args": ["vllm", "serve", "Qwen/Qwen2.5-Coder-7B-Instruct", "--tensor-parallel-size=4"],
+                    "args": [
+                        "vllm",
+                        "serve",
+                        "Qwen/Qwen2.5-Coder-7B-Instruct",
+                        "--tensor-parallel-size=4",
+                    ],
                     "resources": {"limits": {"nvidia.com/gpu": "4"}},
                 }
             ],
@@ -612,7 +751,9 @@ def test_live_cluster_regressions_pending_pods_node_scoping_and_service_account(
         "apiVersion": "v1",
         "kind": "ConfigMap",
         "metadata": {"name": "kube-root-ca.crt", "namespace": "bench", "uid": "cm-ca"},
-        "data": {"ca.crt": "-----BEGIN CERTIFICATE-----\nMII...\n-----END CERTIFICATE-----"},
+        "data": {
+            "ca.crt": "-----BEGIN CERTIFICATE-----\nMII...\n-----END CERTIFICATE-----"
+        },
     }
 
     snap = RawClusterSnapshot(
@@ -624,10 +765,16 @@ def test_live_cluster_regressions_pending_pods_node_scoping_and_service_account(
 
     pods = objects_of(rec, "Pod")
     assert sorted(p["status"]["phase"] for p in pods) == ["Pending", "Running"]
-    assert "nodeName" not in next(p for p in pods if p["status"]["phase"] == "Pending")["spec"]
+    assert (
+        "nodeName"
+        not in next(p for p in pods if p["status"]["phase"] == "Pending")["spec"]
+    )
     nodes = objects_of(rec, "Node")
     assert len(nodes) == 1
-    assert nodes[0]["metadata"]["labels"]["cloud.google.com/gke-accelerator"] == "nvidia-b200"
+    assert (
+        nodes[0]["metadata"]["labels"]["cloud.google.com/gke-accelerator"]
+        == "nvidia-b200"
+    )
     assert objects_of(rec, "ConfigMap") == []
     service = objects_of(rec, "Service")[0]
     # The address is withheld. Both fields hold the same address, so they carry the same alias.
@@ -668,7 +815,10 @@ def test_hardening_configmaps_identity_map_selectors_and_affinity():
                 "kubernetes.io/hostname": "gke-lpg-louhi-cluster-h100-pool-7d198094-vebt",
             },
         },
-        "status": {"capacity": {"nvidia.com/gpu": "8"}, "nodeInfo": {"architecture": "amd64"}},
+        "status": {
+            "capacity": {"nvidia.com/gpu": "8"},
+            "nodeInfo": {"architecture": "amd64"},
+        },
     }
     epp_pod = {
         "apiVersion": "v1",
@@ -677,7 +827,10 @@ def test_hardening_configmaps_identity_map_selectors_and_affinity():
             "name": "epp-pod-0",
             "namespace": "benchmark-bench-user",
             "uid": "uid-epp",
-            "labels": {"app.kubernetes.io/component": "epp", "apo.gke.io/stack": "lane-1"},
+            "labels": {
+                "app.kubernetes.io/component": "epp",
+                "apo.gke.io/stack": "lane-1",
+            },
         },
         "spec": {
             "nodeName": "gke-lpg-louhi-cluster-h100-pool-7d198094-vebt",
@@ -695,7 +848,9 @@ def test_hardening_configmaps_identity_map_selectors_and_affinity():
                                     {
                                         "key": "kubernetes.io/hostname",
                                         "operator": "NotIn",
-                                        "values": ["gke-lpg-louhi-cluster-h100-pool-7d198094-ds2u"],
+                                        "values": [
+                                            "gke-lpg-louhi-cluster-h100-pool-7d198094-ds2u"
+                                        ],
                                     },
                                     {
                                         "key": "cloud.google.com/gke-nodepool",
@@ -712,8 +867,16 @@ def test_hardening_configmaps_identity_map_selectors_and_affinity():
                         {
                             "labelSelector": {
                                 "matchExpressions": [
-                                    {"key": "llm-d.ai/role", "operator": "In", "values": ["decode"]},
-                                    {"key": "apo.gke.io/stack", "operator": "NotIn", "values": ["lane-1"]},
+                                    {
+                                        "key": "llm-d.ai/role",
+                                        "operator": "In",
+                                        "values": ["decode"],
+                                    },
+                                    {
+                                        "key": "apo.gke.io/stack",
+                                        "operator": "NotIn",
+                                        "values": ["lane-1"],
+                                    },
                                 ]
                             },
                             "topologyKey": "kubernetes.io/hostname",
@@ -740,7 +903,10 @@ def test_hardening_configmaps_identity_map_selectors_and_affinity():
                     ],
                     "volumeMounts": [
                         {"name": "epp-cfg", "mountPath": "/etc/epp"},
-                        {"name": "kube-api-access-fcztb", "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount"},
+                        {
+                            "name": "kube-api-access-fcztb",
+                            "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                        },
                     ],
                 }
             ],
@@ -750,7 +916,11 @@ def test_hardening_configmaps_identity_map_selectors_and_affinity():
     dep = {
         "apiVersion": "apps/v1",
         "kind": "Deployment",
-        "metadata": {"name": "epp-dep", "namespace": "benchmark-bench-user", "uid": "uid-dep"},
+        "metadata": {
+            "name": "epp-dep",
+            "namespace": "benchmark-bench-user",
+            "uid": "uid-dep",
+        },
         "spec": {
             "selector": {
                 "matchLabels": {
@@ -784,7 +954,11 @@ def test_hardening_configmaps_identity_map_selectors_and_affinity():
     svc = {
         "apiVersion": "v1",
         "kind": "Service",
-        "metadata": {"name": "epp-svc", "namespace": "benchmark-bench-user", "uid": "uid-svc"},
+        "metadata": {
+            "name": "epp-svc",
+            "namespace": "benchmark-bench-user",
+            "uid": "uid-svc",
+        },
         "spec": {
             "selector": {
                 "llm-d.ai/guide": "precise-prefix-cache-routing",
@@ -795,9 +969,18 @@ def test_hardening_configmaps_identity_map_selectors_and_affinity():
     inf_pool = {
         "apiVersion": "inference.networking.k8s.io/v1",
         "kind": "InferencePool",
-        "metadata": {"name": "agentic-serving", "namespace": "benchmark-bench-user", "uid": "uid-ip"},
+        "metadata": {
+            "name": "agentic-serving",
+            "namespace": "benchmark-bench-user",
+            "uid": "uid-ip",
+        },
         "spec": {
-            "endpointPickerRef": {"group": "", "kind": "Service", "name": "epp-svc", "port": {"number": 9002}},
+            "endpointPickerRef": {
+                "group": "",
+                "kind": "Service",
+                "name": "epp-svc",
+                "port": {"number": 9002},
+            },
             "selector": {
                 "matchLabels": {
                     "llm-d.ai/guide": "precise-prefix-cache-routing",
@@ -810,7 +993,11 @@ def test_hardening_configmaps_identity_map_selectors_and_affinity():
     mounted_epp_cm = {
         "apiVersion": "v1",
         "kind": "ConfigMap",
-        "metadata": {"name": "epp-config", "namespace": "benchmark-bench-user", "uid": "uid-cm1"},
+        "metadata": {
+            "name": "epp-config",
+            "namespace": "benchmark-bench-user",
+            "uid": "uid-cm1",
+        },
         "data": {
             "endpoint-picker-config.yaml": (
                 "# INTERNAL COMMENT mentioning bench-user and http://internal.corp\n"
@@ -831,19 +1018,33 @@ def test_hardening_configmaps_identity_map_selectors_and_affinity():
     mounted_patch_cm = {
         "apiVersion": "v1",
         "kind": "ConfigMap",
-        "metadata": {"name": "vllm-patches", "namespace": "benchmark-bench-user", "uid": "uid-cm2"},
-        "data": {"apply_vllm_patch.sh": "#!/bin/bash\n# authored by bench-user\necho hi\n"},
+        "metadata": {
+            "name": "vllm-patches",
+            "namespace": "benchmark-bench-user",
+            "uid": "uid-cm2",
+        },
+        "data": {
+            "apply_vllm_patch.sh": "#!/bin/bash\n# authored by bench-user\necho hi\n"
+        },
     }
     mounted_bin_cm = {
         "apiVersion": "v1",
         "kind": "ConfigMap",
-        "metadata": {"name": "sim-bundle", "namespace": "benchmark-bench-user", "uid": "uid-cm3"},
+        "metadata": {
+            "name": "sim-bundle",
+            "namespace": "benchmark-bench-user",
+            "uid": "uid-cm3",
+        },
         "binaryData": {"sim.tar.gz": "H4sIAAAAAAAAA0tMTEwFAA=="},
     }
     unmounted_harness_cm = {
         "apiVersion": "v1",
         "kind": "ConfigMap",
-        "metadata": {"name": "agentx-harness-cfg", "namespace": "benchmark-bench-user", "uid": "uid-cm4"},
+        "metadata": {
+            "name": "agentx-harness-cfg",
+            "namespace": "benchmark-bench-user",
+            "uid": "uid-cm4",
+        },
         "data": {
             "agentx_micro.py": "print('namespace=benchmark-bench-user')\n",
             "config.yml": "namespace: benchmark-bench-user\n",
@@ -853,7 +1054,16 @@ def test_hardening_configmaps_identity_map_selectors_and_affinity():
     snap = RawClusterSnapshot(
         cluster_id="cid-louhi",
         nodes=[node],
-        objects=[epp_pod, dep, svc, inf_pool, mounted_epp_cm, mounted_patch_cm, mounted_bin_cm, unmounted_harness_cm],
+        objects=[
+            epp_pod,
+            dep,
+            svc,
+            inf_pool,
+            mounted_epp_cm,
+            mounted_patch_cm,
+            mounted_bin_cm,
+            unmounted_harness_cm,
+        ],
     )
     raw = build_k8s_stack_record(snap, scrub=False)
     rec = raw.anonymize()
@@ -888,12 +1098,18 @@ def test_hardening_configmaps_identity_map_selectors_and_affinity():
     assert len(cms) == 3
 
     # EndpointPickerConfig: still a string, comments gone, settings kept, namespace pseudonymized.
-    epp_cm = next(c for c in cms if "endpoint-picker-config.yaml" in (c.get("data") or {}))
+    epp_cm = next(
+        c for c in cms if "endpoint-picker-config.yaml" in (c.get("data") or {})
+    )
     assert isinstance(epp_cm["data"]["endpoint-picker-config.yaml"], str)
     parsed_epp = yaml.safe_load(epp_cm["data"]["endpoint-picker-config.yaml"])
     assert parsed_epp["kind"] == "EndpointPickerConfig"
-    assert parsed_epp["scheduling"]["filters"][0]["name"] == "prefix-cache-affinity-filter"
-    assert parsed_epp["scheduling"]["filters"][0]["parameters"]["affinityThreshold"] == 0.8
+    assert (
+        parsed_epp["scheduling"]["filters"][0]["name"] == "prefix-cache-affinity-filter"
+    )
+    assert (
+        parsed_epp["scheduling"]["filters"][0]["parameters"]["affinityThreshold"] == 0.8
+    )
     assert parsed_epp["metadata"]["namespace"] == epp_cm["metadata"]["namespace"]
 
     # Every other mounted key keeps its key with a withheld value.
@@ -911,9 +1127,14 @@ def test_hardening_configmaps_identity_map_selectors_and_affinity():
     node_out = objects_of(rec, "Node")[0]
     pod_args = pod_out["spec"]["containers"][0]["args"]
     assert pod_args[pod_args.index("--pool-name") + 1] == ip_out["metadata"]["name"]
-    assert pod_args[pod_args.index("--pool-namespace") + 1] == ip_out["metadata"]["namespace"]
+    assert (
+        pod_args[pod_args.index("--pool-namespace") + 1]
+        == ip_out["metadata"]["namespace"]
+    )
     assert pod_args[-1] == "--config-file=/etc/epp/endpoint-picker-config.yaml"
-    assert pod_out["spec"]["volumes"][0]["configMap"]["name"] == epp_cm["metadata"]["name"]
+    assert (
+        pod_out["spec"]["volumes"][0]["configMap"]["name"] == epp_cm["metadata"]["name"]
+    )
     assert ip_out["spec"]["endpointPickerRef"]["name"] == svc_out["metadata"]["name"]
 
     # nodeSelector keeps all three terms. The two identifying values are withheld, and each
@@ -926,13 +1147,19 @@ def test_hardening_configmaps_identity_map_selectors_and_affinity():
     }
     assert node_selector["cloud.google.com/gke-accelerator"] == "nvidia-h100-80gb"
     assert is_withheld_token(node_selector["cloud.google.com/gke-nodepool"])
-    assert node_selector["cloud.google.com/gke-nodepool"] == node_out["metadata"]["labels"]["cloud.google.com/gke-nodepool"]
-    assert node_selector["kubernetes.io/hostname"] == node_out["metadata"]["labels"]["kubernetes.io/hostname"]
+    assert (
+        node_selector["cloud.google.com/gke-nodepool"]
+        == node_out["metadata"]["labels"]["cloud.google.com/gke-nodepool"]
+    )
+    assert (
+        node_selector["kubernetes.io/hostname"]
+        == node_out["metadata"]["labels"]["kubernetes.io/hostname"]
+    )
 
     # Node affinity keeps both requirements, with operators verbatim and values withheld.
-    na_exprs = pod_out["spec"]["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][
-        "nodeSelectorTerms"
-    ][0]["matchExpressions"]
+    na_exprs = pod_out["spec"]["affinity"]["nodeAffinity"][
+        "requiredDuringSchedulingIgnoredDuringExecution"
+    ]["nodeSelectorTerms"][0]["matchExpressions"]
     assert [(e["key"], e["operator"], len(e["values"])) for e in na_exprs] == [
         ("kubernetes.io/hostname", "NotIn", 1),
         ("cloud.google.com/gke-nodepool", "In", 1),
@@ -940,16 +1167,28 @@ def test_hardening_configmaps_identity_map_selectors_and_affinity():
     assert na_exprs[0]["values"][0].startswith("node-")  # a hostname label names a Node
     assert is_withheld_token(na_exprs[1]["values"][0])
     assert na_exprs[1]["values"][0] == node_selector["cloud.google.com/gke-nodepool"]
-    assert na_exprs[0]["values"][0] != node_selector["kubernetes.io/hostname"]  # it names a different host
+    assert (
+        na_exprs[0]["values"][0] != node_selector["kubernetes.io/hostname"]
+    )  # it names a different host
 
     # Pod anti-affinity keeps both requirements. The private one has key and value withheld,
     # and matches the withheld label on the Pod itself.
-    paa = pod_out["spec"]["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][0]
+    paa = pod_out["spec"]["affinity"]["podAntiAffinity"][
+        "requiredDuringSchedulingIgnoredDuringExecution"
+    ][0]
     assert paa["topologyKey"] == "kubernetes.io/hostname"
     paa_exprs = paa["labelSelector"]["matchExpressions"]
-    assert paa_exprs[0] == {"key": "llm-d.ai/role", "operator": "In", "values": ["decode"]}
-    assert is_withheld_token(paa_exprs[1]["key"]) and paa_exprs[1]["operator"] == "NotIn"
-    assert pod_out["metadata"]["labels"][paa_exprs[1]["key"]] == paa_exprs[1]["values"][0]
+    assert paa_exprs[0] == {
+        "key": "llm-d.ai/role",
+        "operator": "In",
+        "values": ["decode"],
+    }
+    assert (
+        is_withheld_token(paa_exprs[1]["key"]) and paa_exprs[1]["operator"] == "NotIn"
+    )
+    assert (
+        pod_out["metadata"]["labels"][paa_exprs[1]["key"]] == paa_exprs[1]["values"][0]
+    )
 
     # A Deployment selector and its template labels still match on the withheld term.
     match_labels = dep_out["spec"]["selector"]["matchLabels"]
@@ -961,15 +1200,22 @@ def test_hardening_configmaps_identity_map_selectors_and_affinity():
     assert len(template_labels) == 4
     # Template annotations: the rollout bookkeeping key is omitted, the private one is withheld.
     template_annotations = dep_out["spec"]["template"]["metadata"]["annotations"]
-    assert len(template_annotations) == 1 and all(is_withheld_token(k) for k in template_annotations)
+    assert len(template_annotations) == 1 and all(
+        is_withheld_token(k) for k in template_annotations
+    )
     # The InferencePool selector keeps all three terms.
     pool_labels = ip_out["spec"]["selector"]["matchLabels"]
     assert pool_labels["llm-d.ai/guide"] == "precise-prefix-cache-routing"
     assert pool_labels["leaderworkerset.sigs.k8s.io/worker-index"] == "0"
     assert len(pool_labels) == 3
 
-    assert all(not v["name"].startswith("kube-api-access-") for v in pod_out["spec"]["volumes"])
-    assert all(not vm["name"].startswith("kube-api-access-") for vm in pod_out["spec"]["containers"][0]["volumeMounts"])
+    assert all(
+        not v["name"].startswith("kube-api-access-") for v in pod_out["spec"]["volumes"]
+    )
+    assert all(
+        not vm["name"].startswith("kube-api-access-")
+        for vm in pod_out["spec"]["containers"][0]["volumeMounts"]
+    )
 
     assert rec.validate() == []
 
@@ -982,8 +1228,15 @@ def test_dynamo_frontend_and_worker_pods_are_recorded_natively_without_classific
     node = {
         "apiVersion": "v1",
         "kind": "Node",
-        "metadata": {"name": "node-1", "uid": "n-1", "labels": {"cloud.google.com/gke-accelerator": "nvidia-h100-80gb"}},
-        "status": {"capacity": {"nvidia.com/gpu": "8"}, "nodeInfo": {"architecture": "amd64"}},
+        "metadata": {
+            "name": "node-1",
+            "uid": "n-1",
+            "labels": {"cloud.google.com/gke-accelerator": "nvidia-h100-80gb"},
+        },
+        "status": {
+            "capacity": {"nvidia.com/gpu": "8"},
+            "nodeInfo": {"architecture": "amd64"},
+        },
     }
     frontend_pod = {
         "apiVersion": "v1",
@@ -999,7 +1252,8 @@ def test_dynamo_frontend_and_worker_pods_are_recorded_natively_without_classific
             "containers": [
                 {
                     "name": "main",
-                    "image": "nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.5.1@sha256:" + "a" * 64,
+                    "image": "nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.5.1@sha256:"
+                    + "a" * 64,
                     "command": ["python3"],
                     "args": ["-m", "dynamo.frontend"],
                 }
@@ -1020,9 +1274,21 @@ def test_dynamo_frontend_and_worker_pods_are_recorded_natively_without_classific
             "containers": [
                 {
                     "name": "main",
-                    "image": "nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.5.1@sha256:" + "a" * 64,
-                    "command": ["/bin/sh", "-c", 'exec python3 -m dynamo.vllm "$@"', "--"],
-                    "args": ["--model", "Qwen/Qwen3-32B", "--tensor-parallel-size", "2", "--enable-prefix-caching"],
+                    "image": "nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.5.1@sha256:"
+                    + "a" * 64,
+                    "command": [
+                        "/bin/sh",
+                        "-c",
+                        'exec python3 -m dynamo.vllm "$@"',
+                        "--",
+                    ],
+                    "args": [
+                        "--model",
+                        "Qwen/Qwen3-32B",
+                        "--tensor-parallel-size",
+                        "2",
+                        "--enable-prefix-caching",
+                    ],
                     "resources": {"limits": {"nvidia.com/gpu": "2"}},
                 }
             ]
@@ -1032,24 +1298,43 @@ def test_dynamo_frontend_and_worker_pods_are_recorded_natively_without_classific
     dgd = {
         "apiVersion": "nvidia.com/v1beta1",
         "kind": "DynamoGraphDeployment",
-        "metadata": {"name": "qwen3-32b-agg-router", "namespace": "dynamo-gpu", "uid": "u-dgd"},
+        "metadata": {
+            "name": "qwen3-32b-agg-router",
+            "namespace": "dynamo-gpu",
+            "uid": "u-dgd",
+        },
         "spec": {},
     }
 
     def _by_type(rec: K8sStackRecord) -> dict[str, dict[str, Any]]:
-        return {p["metadata"]["labels"]["nvidia.com/dynamo-component-type"]: p for p in objects_of(rec, "Pod")}
+        return {
+            p["metadata"]["labels"]["nvidia.com/dynamo-component-type"]: p
+            for p in objects_of(rec, "Pod")
+        }
 
     rec_pending = build_k8s_stack_record(
-        RawClusterSnapshot(cluster_id="cid-dyn", nodes=[node], objects=[frontend_pod, worker_pending, dgd]),
+        RawClusterSnapshot(
+            cluster_id="cid-dyn",
+            nodes=[node],
+            objects=[frontend_pod, worker_pending, dgd],
+        ),
         scrub=True,
         salt="same-salt",
     )
     pods = _by_type(rec_pending)
     assert pods["frontend"]["status"]["phase"] == "Running"
     assert pods["frontend"]["spec"]["containers"][0]["command"] == ["python3"]
-    assert pods["frontend"]["spec"]["containers"][0]["args"] == ["-m", "dynamo.frontend"]
+    assert pods["frontend"]["spec"]["containers"][0]["args"] == [
+        "-m",
+        "dynamo.frontend",
+    ]
     assert pods["worker"]["status"]["phase"] == "Pending"
-    assert pods["worker"]["spec"]["containers"][0]["command"] == ["/bin/sh", "-c", 'exec python3 -m dynamo.vllm "$@"', "--"]
+    assert pods["worker"]["spec"]["containers"][0]["command"] == [
+        "/bin/sh",
+        "-c",
+        'exec python3 -m dynamo.vllm "$@"',
+        "--",
+    ]
     assert pods["worker"]["spec"]["containers"][0]["args"] == [
         "--model",
         "Qwen/Qwen3-32B",
@@ -1057,15 +1342,25 @@ def test_dynamo_frontend_and_worker_pods_are_recorded_natively_without_classific
         "2",
         "--enable-prefix-caching",
     ]
-    assert objects_of(rec_pending, "DynamoGraphDeployment")[0]["apiVersion"] == "nvidia.com/v1beta1"
-    assert not (all_keys(rec_pending.model_dump(mode="json")) & {"summary", "tool", "role", "replicas_counted"})
+    assert (
+        objects_of(rec_pending, "DynamoGraphDeployment")[0]["apiVersion"]
+        == "nvidia.com/v1beta1"
+    )
+    assert not (
+        all_keys(rec_pending.model_dump(mode="json"))
+        & {"summary", "tool", "role", "replicas_counted"}
+    )
     assert rec_pending.validate() == []
 
     # When the worker starts running, the only thing that differs is that Pod's native phase.
     worker_running = copy.deepcopy(worker_pending)
     worker_running["status"]["phase"] = "Running"
     rec_running = build_k8s_stack_record(
-        RawClusterSnapshot(cluster_id="cid-dyn", nodes=[node], objects=[frontend_pod, worker_running, dgd]),
+        RawClusterSnapshot(
+            cluster_id="cid-dyn",
+            nodes=[node],
+            objects=[frontend_pod, worker_running, dgd],
+        ),
         scrub=True,
         salt="same-salt",
     )
@@ -1083,8 +1378,15 @@ def test_stack_hash_sensitive_to_engine_flags_and_mounted_configs_but_salt_and_c
     node = {
         "apiVersion": "v1",
         "kind": "Node",
-        "metadata": {"name": "node-1", "uid": "n-1", "labels": {"cloud.google.com/gke-accelerator": "nvidia-b200"}},
-        "status": {"capacity": {"nvidia.com/gpu": "8"}, "nodeInfo": {"architecture": "amd64"}},
+        "metadata": {
+            "name": "node-1",
+            "uid": "n-1",
+            "labels": {"cloud.google.com/gke-accelerator": "nvidia-b200"},
+        },
+        "status": {
+            "capacity": {"nvidia.com/gpu": "8"},
+            "nodeInfo": {"architecture": "amd64"},
+        },
     }
 
     def _make_snap(
@@ -1141,22 +1443,37 @@ def test_stack_hash_sensitive_to_engine_flags_and_mounted_configs_but_salt_and_c
             "metadata": {"name": "unused-harness", "namespace": ns, "uid": "u-cm2"},
             "data": {"harness.py": unmounted_val},
         }
-        return RawClusterSnapshot(cluster_id=f"cid-{ns}", nodes=[node], objects=[pod, mounted_cm, unmounted_cm])
+        return RawClusterSnapshot(
+            cluster_id=f"cid-{ns}",
+            nodes=[node],
+            objects=[pod, mounted_cm, unmounted_cm],
+        )
 
     r_base_1 = build_k8s_stack_record(_make_snap(), scrub=True)
     r_base_2 = build_k8s_stack_record(
-        _make_snap(ns="ns-beta", epp_comment="# different comment", unmounted_val="harness-v999"),
+        _make_snap(
+            ns="ns-beta",
+            epp_comment="# different comment",
+            unmounted_val="harness-v999",
+        ),
         scrub=True,
     )
     assert r_base_1.stack_hash == r_base_2.stack_hash
 
-    r_no_pc = build_k8s_stack_record(_make_snap(extra_args=["--no-enable-prefix-caching"]), scrub=True)
+    r_no_pc = build_k8s_stack_record(
+        _make_snap(extra_args=["--no-enable-prefix-caching"]), scrub=True
+    )
     assert r_no_pc.stack_hash != r_base_1.stack_hash
 
-    r_fp8 = build_k8s_stack_record(_make_snap(extra_args=["--enable-prefix-caching", "--quantization=fp8"]), scrub=True)
+    r_fp8 = build_k8s_stack_record(
+        _make_snap(extra_args=["--enable-prefix-caching", "--quantization=fp8"]),
+        scrub=True,
+    )
     assert r_fp8.stack_hash != r_base_1.stack_hash
 
-    r_epp_changed = build_k8s_stack_record(_make_snap(affinity_threshold=0.5), scrub=True)
+    r_epp_changed = build_k8s_stack_record(
+        _make_snap(affinity_threshold=0.5), scrub=True
+    )
     assert r_epp_changed.stack_hash != r_base_1.stack_hash
 
 
@@ -1170,8 +1487,12 @@ def test_audit_serialized_json_ignores_json_escape_artifacts_and_catches_real_ur
     benign_payload = json.dumps({"note": 'prefix "http://" suffix'})
     assert scrubber.audit_serialized_json(benign_payload) == []
 
-    real_url_payload = json.dumps({"note": 'leaked "http://internal.corp:8080/api" url'})
-    assert "sensitive_pattern_detected:http_url" in scrubber.audit_serialized_json(real_url_payload)
+    real_url_payload = json.dumps(
+        {"note": 'leaked "http://internal.corp:8080/api" url'}
+    )
+    assert "sensitive_pattern_detected:http_url" in scrubber.audit_serialized_json(
+        real_url_payload
+    )
 
 
 def test_kubectl_reader_reads_in_parallel_and_logs_each_read_with_the_status_the_server_returned():
@@ -1182,7 +1503,9 @@ def test_kubectl_reader_reads_in_parallel_and_logs_each_read_with_the_status_the
     import threading
     import time
 
-    from llmd_benchmark_report.artifacts.stack_record.collector.k8s_client import KubectlReader
+    from llmd_benchmark_report.artifacts.stack_record.collector.k8s_client import (
+        KubectlReader,
+    )
 
     active = 0
     max_concurrent = 0
@@ -1197,9 +1520,25 @@ def test_kubectl_reader_reads_in_parallel_and_logs_each_read_with_the_status_the
             try:
                 time.sleep(0.03)
                 if args[:1] == ["version"]:
-                    return 0, json.dumps({"serverVersion": {"major": "1", "minor": "34", "gitVersion": "v1.34.1"}}), ""
+                    return (
+                        0,
+                        json.dumps(
+                            {
+                                "serverVersion": {
+                                    "major": "1",
+                                    "minor": "34",
+                                    "gitVersion": "v1.34.1",
+                                }
+                            }
+                        ),
+                        "",
+                    )
                 if args[:2] == ["api-resources", "--no-headers"]:
-                    return 0, "inferencepools   inference.networking.k8s.io/v1   true   InferencePool\n", ""
+                    return (
+                        0,
+                        "inferencepools   inference.networking.k8s.io/v1   true   InferencePool\n",
+                        "",
+                    )
                 if args[:3] == ["get", "namespace", "kube-system"]:
                     return 0, json.dumps({"metadata": {"uid": "kube-uid-par"}}), ""
                 if args[:2] == ["get", "nodes"]:
@@ -1208,13 +1547,23 @@ def test_kubectl_reader_reads_in_parallel_and_logs_each_read_with_the_status_the
                         json.dumps(
                             {
                                 "kind": "NodeList",
-                                "items": [{"apiVersion": "v1", "kind": "Node", "metadata": {"name": "n1", "uid": "n1"}}],
+                                "items": [
+                                    {
+                                        "apiVersion": "v1",
+                                        "kind": "Node",
+                                        "metadata": {"name": "n1", "uid": "n1"},
+                                    }
+                                ],
                             }
                         ),
                         "",
                     )
                 if args[:2] == ["get", "inferencepools.inference.networking.k8s.io"]:
-                    return 1, "", "Error from server (Forbidden): inferencepools is forbidden: cannot list resource"
+                    return (
+                        1,
+                        "",
+                        "Error from server (Forbidden): inferencepools is forbidden: cannot list resource",
+                    )
                 if args[:2] == ["get", "pods"]:
                     return (
                         0,
@@ -1225,7 +1574,11 @@ def test_kubectl_reader_reads_in_parallel_and_logs_each_read_with_the_status_the
                                     {
                                         "apiVersion": "v1",
                                         "kind": "Pod",
-                                        "metadata": {"name": "p1", "namespace": "bench", "uid": "p1"},
+                                        "metadata": {
+                                            "name": "p1",
+                                            "namespace": "bench",
+                                            "uid": "p1",
+                                        },
                                     }
                                 ],
                             }
@@ -1244,13 +1597,17 @@ def test_kubectl_reader_reads_in_parallel_and_logs_each_read_with_the_status_the
     assert snap.cluster_id == "kube-uid-par"
     assert snap.nodes and len(snap.nodes) == 1
     assert len(snap.objects) == 1 and snap.objects[0]["kind"] == "Pod"
-    assert max_concurrent >= 2, f"Expected concurrent kubectl reads, got max_concurrent={max_concurrent}"
+    assert max_concurrent >= 2, (
+        f"Expected concurrent kubectl reads, got max_concurrent={max_concurrent}"
+    )
 
     assert snap.reads[0] == {
         "nonResourceAttributes": {"path": "/version", "verb": "get"},
         "status": {"kind": "Status", "apiVersion": "v1", "status": "Success"},
     }
-    forbidden = [r for r in snap.reads if (r.get("status") or {}).get("status") == "Failure"]
+    forbidden = [
+        r for r in snap.reads if (r.get("status") or {}).get("status") == "Failure"
+    ]
     assert forbidden == [
         {
             "resourceAttributes": {
@@ -1259,19 +1616,27 @@ def test_kubectl_reader_reads_in_parallel_and_logs_each_read_with_the_status_the
                 "resource": "inferencepools",
                 "namespace": "bench",
             },
-            "status": {"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "Forbidden"},
+            "status": {
+                "kind": "Status",
+                "apiVersion": "v1",
+                "status": "Failure",
+                "reason": "Forbidden",
+            },
         }
     ]
     # Every other list is logged as a success, in a stable order.
     listed = [
         r["resourceAttributes"]["resource"]
         for r in snap.reads
-        if "resourceAttributes" in r and r["resourceAttributes"].get("namespace") == "bench"
+        if "resourceAttributes" in r
+        and r["resourceAttributes"].get("namespace") == "bench"
     ]
     assert listed[:3] == ["pods", "replicasets", "deployments"]
     assert "persistentvolumeclaims" in listed and "events" in listed
     assert snap.returned_by[
         json.dumps(
-            {"group": "", "namespace": "bench", "resource": "pods", "verb": "list"}, sort_keys=True, separators=(",", ":")
+            {"group": "", "namespace": "bench", "resource": "pods", "verb": "list"},
+            sort_keys=True,
+            separators=(",", ":"),
         )
     ] == ["uid:p1"]

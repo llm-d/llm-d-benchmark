@@ -70,7 +70,12 @@ from .k8s_client import (
     status_success,
 )
 from ...scrub import PolicyScrubber, ScrubPolicy
-from .watch import InClusterPodWatchStream, KubectlPodWatchStream, PodWatchController, PodWatchStream
+from .watch import (
+    InClusterPodWatchStream,
+    KubectlPodWatchStream,
+    PodWatchController,
+    PodWatchStream,
+)
 
 PACKAGE_VERSION = "0.4.0"
 
@@ -128,7 +133,12 @@ def _target_resolution_denied(
     for read in denied_reads:
         non_res = read.get("nonResourceAttributes") or {}
         path = str(non_res.get("path") or "")
-        if path == "/api" or path == "/apis" or path.startswith("/api/") or path.startswith("/apis/"):
+        if (
+            path == "/api"
+            or path == "/apis"
+            or path.startswith("/api/")
+            or path.startswith("/apis/")
+        ):
             return True
 
     if target_ref:
@@ -228,7 +238,9 @@ def _select_objects(
     listed = list(workload.values())
     workload_graph = discover_workload_graph(listed)
     if target_ref or target_url:
-        graph = discover_anchored_graph(listed, target_ref=target_ref, target_url=target_url)
+        graph = discover_anchored_graph(
+            listed, target_ref=target_ref, target_url=target_url
+        )
         resolved = graph.anchor_resolved
         anchors = graph.anchors
         for obj in graph.objects:
@@ -257,7 +269,8 @@ def _select_objects(
         pv_names = {
             str((obj.get("spec") or {}).get("volumeName"))
             for obj in selected.values()
-            if obj.get("kind") == "PersistentVolumeClaim" and (obj.get("spec") or {}).get("volumeName")
+            if obj.get("kind") == "PersistentVolumeClaim"
+            and (obj.get("spec") or {}).get("volumeName")
         }
         for key, pv in _index(snap.persistent_volumes).items():
             if str(_meta(pv).get("name")) in pv_names:
@@ -266,9 +279,15 @@ def _select_objects(
         for key, obj in _index(snap.cluster_infra).items():
             selected.setdefault(key, obj)
 
-        selected_uids = {str(_meta(o).get("uid")) for o in selected.values() if _meta(o).get("uid")}
+        selected_uids = {
+            str(_meta(o).get("uid")) for o in selected.values() if _meta(o).get("uid")
+        }
         selected_names = {
-            (str(o.get("kind") or ""), str(_meta(o).get("namespace") or ""), str(_meta(o).get("name") or ""))
+            (
+                str(o.get("kind") or ""),
+                str(_meta(o).get("namespace") or ""),
+                str(_meta(o).get("name") or ""),
+            )
             for o in selected.values()
         }
         for key, event in _index(snap.events).items():
@@ -332,7 +351,9 @@ def build_k8s_stack_record(
     Raises `TargetUnresolvedError` when a target is given and matches nothing in the first
     snapshot.
     """
-    snaps = [snapshots] if isinstance(snapshots, RawClusterSnapshot) else list(snapshots)
+    snaps = (
+        [snapshots] if isinstance(snapshots, RawClusterSnapshot) else list(snapshots)
+    )
     if not snaps:
         raise ValueError("at least one cluster snapshot is required")
 
@@ -343,10 +364,14 @@ def build_k8s_stack_record(
     origin: dict[str, str] = {}
 
     for index, snap in enumerate(snaps):
-        selected, anchors, resolved = _select_objects(snap, target_ref=target_ref, target_url=target_url, tracked=set(state))
+        selected, anchors, resolved = _select_objects(
+            snap, target_ref=target_ref, target_url=target_url, tracked=set(state)
+        )
         if index == 0:
             if not resolved:
-                if not _target_resolution_denied(snap, target_ref=target_ref, target_url=target_url):
+                if not _target_resolution_denied(
+                    snap, target_ref=target_ref, target_url=target_url
+                ):
                     raise TargetUnresolvedError(
                         f"target {target_ref or target_url!r} matched no object in the namespaces read"
                     )
@@ -371,7 +396,10 @@ def build_k8s_stack_record(
                     selected[key] = obj
             elif obj.get("kind") == "Node" and snap.nodes is None:
                 selected[key] = obj
-            elif obj.get("kind") == "PersistentVolume" and snap.persistent_volumes is None:
+            elif (
+                obj.get("kind") == "PersistentVolume"
+                and snap.persistent_volumes is None
+            ):
                 selected[key] = obj
 
         observations.append(
@@ -402,9 +430,15 @@ def build_k8s_stack_record(
         ),
         producer=Producer(name="stack-record", version=PACKAGE_VERSION),
         derived_from=derived_from,
-        stack_hash=compute_stack_hash(initial_objects, oob_dicts, scrub_policy, first.server_version),
+        stack_hash=compute_stack_hash(
+            initial_objects, oob_dicts, scrub_policy, first.server_version
+        ),
         anonymized=False,
-        scrub_policy=ScrubPolicyRef(version=scrub_policy.policy_version, digest=scrub_policy.digest, profile=scrub_policy.profile),
+        scrub_policy=ScrubPolicyRef(
+            version=scrub_policy.policy_version,
+            digest=scrub_policy.digest,
+            profile=scrub_policy.profile,
+        ),
         kubernetes=KubernetesSection(
             targets=targets,
             observations=observations,
@@ -461,7 +495,9 @@ class CaptureSession:
     _label_selector: str | None = field(default=None, repr=False)
     _target_ref: str | None = field(default=None, repr=False)
     _target_url: str | None = field(default=None, repr=False)
-    _on_snapshot: Callable[[SnapshotUpdate], None] | None = field(default=None, repr=False)
+    _on_snapshot: Callable[[SnapshotUpdate], None] | None = field(
+        default=None, repr=False
+    )
     _tracked_keys: set[str] = field(default_factory=set, repr=False)
     _prev_active: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -472,7 +508,9 @@ class CaptureSession:
             raise RuntimeError("CaptureSession has no attached K8sReader")
         update: SnapshotUpdate | None = None
         with self._lock:
-            snap = self._reader.snapshot(namespaces=self.namespaces, label_selector=self._label_selector)
+            snap = self._reader.snapshot(
+                namespaces=self.namespaces, label_selector=self._label_selector
+            )
             self.snapshots.append(snap)
             if self._on_snapshot is not None:
                 update = self._compute_snapshot_update(snap)
@@ -526,7 +564,13 @@ class CaptureSession:
 
         `target` is the core/v1 ObjectReference of the Pod or Service that was queried.
         """
-        self.out_of_band.append({"target": target, "request": {"method": method, "path": path}, "response": response})
+        self.out_of_band.append(
+            {
+                "target": target,
+                "request": {"method": method, "path": path},
+                "response": response,
+            }
+        )
 
 
 def resolve_namespaces(
@@ -558,7 +602,11 @@ def resolve_namespaces(
         if len(parts) >= 3 and parts[2] == "svc" and parts[1]:
             return [parts[1]], []
 
-        if host and host not in ("localhost", "127.0.0.1", "::1") and hasattr(reader, "list_entry_points"):
+        if (
+            host
+            and host not in ("localhost", "127.0.0.1", "::1")
+            and hasattr(reader, "list_entry_points")
+        ):
             entry_objs, discovery_reads = reader.list_entry_points()
             anchors = _resolve_target_url_anchors(entry_objs, target_url)
             found: set[str] = set()
@@ -571,13 +619,19 @@ def resolve_namespaces(
                 if obj.get("kind") == "Gateway":
                     name = meta.get("name")
                     if isinstance(name, str) and name:
-                        matched_gateways.add((ns if isinstance(ns, str) else None, name))
+                        matched_gateways.add(
+                            (ns if isinstance(ns, str) else None, name)
+                        )
 
             for obj in entry_objs:
                 if obj.get("kind") != "HTTPRoute":
                     continue
                 meta = _meta(obj)
-                route_ns = meta.get("namespace") if isinstance(meta.get("namespace"), str) else None
+                route_ns = (
+                    meta.get("namespace")
+                    if isinstance(meta.get("namespace"), str)
+                    else None
+                )
                 spec_obj = obj.get("spec") if isinstance(obj.get("spec"), dict) else {}
                 attached = obj in anchors
                 if not attached and matched_gateways:
@@ -595,7 +649,11 @@ def resolve_namespaces(
                         if not isinstance(rule, dict):
                             continue
                         for bref in rule.get("backendRefs") or []:
-                            if isinstance(bref, dict) and isinstance(bref.get("namespace"), str) and bref["namespace"]:
+                            if (
+                                isinstance(bref, dict)
+                                and isinstance(bref.get("namespace"), str)
+                                and bref["namespace"]
+                            ):
                                 found.add(bref["namespace"])
 
             if found:
@@ -702,8 +760,12 @@ def capture(
     if discovery_reads:
         first.reads = list(discovery_reads) + list(first.reads)
     if target_ref or target_url:
-        _, _, resolved = _select_objects(first, target_ref=target_ref, target_url=target_url, tracked=set())
-        if not resolved and not _target_resolution_denied(first, target_ref=target_ref, target_url=target_url):
+        _, _, resolved = _select_objects(
+            first, target_ref=target_ref, target_url=target_url, tracked=set()
+        )
+        if not resolved and not _target_resolution_denied(
+            first, target_ref=target_ref, target_url=target_url
+        ):
             raise TargetUnresolvedError(
                 f"target {target_ref or target_url!r} matched no object in namespaces {', '.join(resolved_namespaces)}"
             )
@@ -722,7 +784,11 @@ def capture(
             ]
             return versions[-1] if versions else None
 
-        watch_targets = [resolved_namespaces[0]] if watch_stream is not None else list(resolved_namespaces)
+        watch_targets = (
+            [resolved_namespaces[0]]
+            if watch_stream is not None
+            else list(resolved_namespaces)
+        )
         for ns in watch_targets:
             if watch_stream is not None:
                 stream: PodWatchStream = watch_stream
@@ -733,7 +799,11 @@ def capture(
             ctrl = PodWatchController(
                 stream=stream,
                 namespace=ns,
-                initial_pods=[p for p in initial_pods if str(_meta(p).get("namespace") or ns) == ns],
+                initial_pods=[
+                    p
+                    for p in initial_pods
+                    if str(_meta(p).get("namespace") or ns) == ns
+                ],
                 on_dirty=_on_dirty,
             )
             ctrl.start()
@@ -753,7 +823,9 @@ def capture(
                 status = None
             else:
                 status = status_success()
-            last.reads.append(resource_read("watch", "pods", namespace=ctrl.namespace, status=status))
+            last.reads.append(
+                resource_read("watch", "pods", namespace=ctrl.namespace, status=status)
+            )
 
         session.record = build_k8s_stack_record(
             session.snapshots,

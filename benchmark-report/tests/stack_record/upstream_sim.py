@@ -54,7 +54,9 @@ def _stamp_pod(
         img = str(c.get("image") or "unknown:latest")
         # Simulate containerd resolving immutable imageID digest from the container image ref.
         fake_sha = hashlib.sha256(img.encode("utf-8")).hexdigest()
-        statuses.append({"name": c.get("name", "main"), "imageID": f"{img}@sha256:{fake_sha}"})
+        statuses.append(
+            {"name": c.get("name", "main"), "imageID": f"{img}@sha256:{fake_sha}"}
+        )
     return {
         "apiVersion": "v1",
         "kind": "Pod",
@@ -154,7 +156,12 @@ def simulate_reconciler(
                     "namespace": ns,
                     "uid": rc_uid,
                     "ownerReferences": [
-                        {"apiVersion": d["apiVersion"], "kind": "RayService", "name": meta["name"], "uid": meta["uid"]}
+                        {
+                            "apiVersion": d["apiVersion"],
+                            "kind": "RayService",
+                            "name": meta["name"],
+                            "uid": meta["uid"],
+                        }
                     ],
                 },
                 "spec": rc_cfg,
@@ -254,7 +261,9 @@ def simulate_reconciler(
                     )
 
         # 7. OME InferenceService (ome.io/v1beta1)
-        elif kind == "InferenceService" and str(d.get("apiVersion", "")).startswith("ome.io/"):
+        elif kind == "InferenceService" and str(d.get("apiVersion", "")).startswith(
+            "ome.io/"
+        ):
             e_reps = int((spec.get("engine") or {}).get("minReplicas", 1))
             for i in range(e_reps):
                 live.append(
@@ -280,7 +289,9 @@ def simulate_reconciler(
         elif kind == "DisaggregatedSet":
             for r_idx, role in enumerate(spec.get("roles") or []):
                 rname = str(role.get("name", f"role-{r_idx}"))
-                wt = ((role.get("spec") or {}).get("leaderWorkerTemplate") or {}).get("workerTemplate") or {}
+                wt = ((role.get("spec") or {}).get("leaderWorkerTemplate") or {}).get(
+                    "workerTemplate"
+                ) or {}
                 live.append(
                     _stamp_pod(
                         f"{meta['name']}-{rname}-0",

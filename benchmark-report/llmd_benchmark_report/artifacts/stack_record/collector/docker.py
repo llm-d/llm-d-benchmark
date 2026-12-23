@@ -146,7 +146,11 @@ class DockerCliReader:
             reads.append(DockerRead(path="/version", ok=True))
         else:
             version = None
-            reads.append(DockerRead(path="/version", ok=False, error=_short_error(err, f"exit {rc}")))
+            reads.append(
+                DockerRead(
+                    path="/version", ok=False, error=_short_error(err, f"exit {rc}")
+                )
+            )
 
         # 2. GET /info
         rc, out, err = self._run(["info", "--format", "json"])
@@ -157,10 +161,20 @@ class DockerCliReader:
             reads.append(DockerRead(path="/info", ok=True))
         else:
             server_err = ""
-            if isinstance(info, dict) and isinstance(info.get("ServerErrors"), list) and info["ServerErrors"]:
+            if (
+                isinstance(info, dict)
+                and isinstance(info.get("ServerErrors"), list)
+                and info["ServerErrors"]
+            ):
                 server_err = str(info["ServerErrors"][0])
             info = None
-            reads.append(DockerRead(path="/info", ok=False, error=_short_error(err or server_err, f"exit {rc}")))
+            reads.append(
+                DockerRead(
+                    path="/info",
+                    ok=False,
+                    error=_short_error(err or server_err, f"exit {rc}"),
+                )
+            )
 
         # 3. Discover container IDs (unless explicitly targeted).
         target_ids: list[str] = []
@@ -172,7 +186,11 @@ class DockerCliReader:
                 target_ids = [line.strip() for line in out.splitlines() if line.strip()]
                 reads.append(DockerRead(path=ps_path, ok=True))
             else:
-                reads.append(DockerRead(path=ps_path, ok=False, error=_short_error(err, f"exit {rc}")))
+                reads.append(
+                    DockerRead(
+                        path=ps_path, ok=False, error=_short_error(err, f"exit {rc}")
+                    )
+                )
         else:
             target_ids = [str(c).strip() for c in containers if str(c).strip()]
 
@@ -186,7 +204,13 @@ class DockerCliReader:
             if rc == 0 and parsed is not None:
                 reads.append(DockerRead(path="/containers/{id}/json", ok=True))
             else:
-                reads.append(DockerRead(path="/containers/{id}/json", ok=False, error=_short_error(err, f"exit {rc}")))
+                reads.append(
+                    DockerRead(
+                        path="/containers/{id}/json",
+                        ok=False,
+                        error=_short_error(err, f"exit {rc}"),
+                    )
+                )
 
         # 5. Inspect referenced images (`docker image inspect`).
         image_refs: list[str] = []
@@ -206,7 +230,13 @@ class DockerCliReader:
             if rc == 0 and parsed_imgs is not None:
                 reads.append(DockerRead(path="/images/{id}/json", ok=True))
             else:
-                reads.append(DockerRead(path="/images/{id}/json", ok=False, error=_short_error(err, f"exit {rc}")))
+                reads.append(
+                    DockerRead(
+                        path="/images/{id}/json",
+                        ok=False,
+                        error=_short_error(err, f"exit {rc}"),
+                    )
+                )
 
         # 6. Inspect referenced networks (`docker network inspect`).
         network_refs: list[str] = []
@@ -220,7 +250,11 @@ class DockerCliReader:
                 continue
             for net_name, net_cfg in networks_map.items():
                 ref = ""
-                if isinstance(net_cfg, dict) and isinstance(net_cfg.get("NetworkID"), str) and net_cfg["NetworkID"]:
+                if (
+                    isinstance(net_cfg, dict)
+                    and isinstance(net_cfg.get("NetworkID"), str)
+                    and net_cfg["NetworkID"]
+                ):
                     ref = net_cfg["NetworkID"]
                 elif isinstance(net_name, str) and net_name:
                     ref = net_name
@@ -237,7 +271,13 @@ class DockerCliReader:
             if rc == 0 and parsed_nets is not None:
                 reads.append(DockerRead(path="/networks/{id}", ok=True))
             else:
-                reads.append(DockerRead(path="/networks/{id}", ok=False, error=_short_error(err, f"exit {rc}")))
+                reads.append(
+                    DockerRead(
+                        path="/networks/{id}",
+                        ok=False,
+                        error=_short_error(err, f"exit {rc}"),
+                    )
+                )
 
         return RawDockerSnapshot(
             observed_at=observed_at,
@@ -268,7 +308,11 @@ def _filter_snapshot_for_targets(
     snap: RawDockerSnapshot,
     targets: Sequence[str],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    matched_containers = [c for c in snap.containers if any(_container_matches_target(c, t) for t in targets)]
+    matched_containers = [
+        c
+        for c in snap.containers
+        if any(_container_matches_target(c, t) for t in targets)
+    ]
     if not matched_containers:
         return [], [], []
 
@@ -281,7 +325,8 @@ def _filter_snapshot_for_targets(
     matched_images = [
         img
         for img in snap.images
-        if str(img.get("Id") or "") in image_ids or any(str(tag) in image_names for tag in (img.get("RepoTags") or []))
+        if str(img.get("Id") or "") in image_ids
+        or any(str(tag) in image_names for tag in (img.get("RepoTags") or []))
     ]
 
     net_ids: set[str] = set()
@@ -294,7 +339,10 @@ def _filter_snapshot_for_targets(
                 if isinstance(ncfg, dict) and ncfg.get("NetworkID"):
                     net_ids.add(str(ncfg["NetworkID"]))
     matched_networks = [
-        net for net in snap.networks if str(net.get("Id") or "") in net_ids or str(net.get("Name") or "") in net_names
+        net
+        for net in snap.networks
+        if str(net.get("Id") or "") in net_ids
+        or str(net.get("Name") or "") in net_names
     ]
     return matched_containers, matched_images, matched_networks
 
@@ -327,13 +375,17 @@ def build_docker_stack_record(
     if not snaps:
         raise ValueError("at least one Docker snapshot is required")
 
-    target_list = [str(t) for t in target_containers] if target_containers is not None else None
+    target_list = (
+        [str(t) for t in target_containers] if target_containers is not None else None
+    )
     observations: list[DockerObservation] = []
     targets: list[dict[str, Any]] = []
 
     for index, snap in enumerate(snaps):
         if target_list is not None:
-            containers, images, networks = _filter_snapshot_for_targets(snap, target_list)
+            containers, images, networks = _filter_snapshot_for_targets(
+                snap, target_list
+            )
             if index == 0:
                 if not containers:
                     raise TargetUnresolvedError(
@@ -384,7 +436,11 @@ def build_docker_stack_record(
             docker_observation=observations[0],
         ),
         anonymized=False,
-        scrub_policy=ScrubPolicyRef(version=scrub_policy.policy_version, digest=scrub_policy.digest, profile=scrub_policy.profile),
+        scrub_policy=ScrubPolicyRef(
+            version=scrub_policy.policy_version,
+            digest=scrub_policy.digest,
+            profile=scrub_policy.profile,
+        ),
         docker=DockerSection(
             targets=targets,
             observations=observations,
@@ -429,7 +485,13 @@ class DockerCaptureSession:
         target: dict[str, Any] | None = None,
     ) -> None:
         """Attach a verbatim response from an API outside the Docker Engine (e.g. `/server_info`)."""
-        self.out_of_band.append({"target": target, "request": {"method": method, "path": path}, "response": response})
+        self.out_of_band.append(
+            {
+                "target": target,
+                "request": {"method": method, "path": path},
+                "response": response,
+            }
+        )
 
 
 def capture_docker_once(
@@ -451,10 +513,14 @@ def capture_docker_once(
 ) -> StackRecord:
     """Single-function entrypoint for a point-in-time Docker Engine stack record."""
     effective_targets = (
-        list(target_containers) if target_containers is not None else (list(containers) if containers is not None else None)
+        list(target_containers)
+        if target_containers is not None
+        else (list(containers) if containers is not None else None)
     )
     docker_reader = reader or DockerCliReader(host=host, context=context)
-    snap = docker_reader.snapshot(containers=effective_targets, all_containers=all_containers)
+    snap = docker_reader.snapshot(
+        containers=effective_targets, all_containers=all_containers
+    )
     return build_docker_stack_record(
         snap,
         target_containers=effective_targets,
@@ -492,7 +558,9 @@ def capture_docker(
     Raises `TargetUnresolvedError` before the body runs when `target_containers` matches nothing.
     """
     effective_targets = (
-        list(target_containers) if target_containers is not None else (list(containers) if containers is not None else None)
+        list(target_containers)
+        if target_containers is not None
+        else (list(containers) if containers is not None else None)
     )
     docker_reader = reader or DockerCliReader(host=host, context=context)
     session = DockerCaptureSession(

@@ -19,7 +19,11 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from llmd_benchmark_report.artifacts.scrub import IdentityMap, PolicyScrubber, ScrubPolicy
+from llmd_benchmark_report.artifacts.scrub import (
+    IdentityMap,
+    PolicyScrubber,
+    ScrubPolicy,
+)
 from llmd_benchmark_report.artifacts.stack_record import (
     RawClusterSnapshot,
     build_k8s_stack_record,
@@ -30,7 +34,12 @@ from llmd_benchmark_report.artifacts.stack_record.collector.k8s_client import (
     KubectlReader,
 )
 
-SERVER_VERSION = {"major": "1", "minor": "32", "gitVersion": "v1.32.2-gke.1297000", "platform": "linux/amd64"}
+SERVER_VERSION = {
+    "major": "1",
+    "minor": "32",
+    "gitVersion": "v1.32.2-gke.1297000",
+    "platform": "linux/amd64",
+}
 
 
 def _pvc(name: str, namespace: str, volume_name: str | None) -> dict[str, Any]:
@@ -53,7 +62,11 @@ def _pv(name: str, claim_name: str, claim_ns: str) -> dict[str, Any]:
     return {
         "apiVersion": "v1",
         "kind": "PersistentVolume",
-        "metadata": {"name": name, "uid": f"uid-pv-{name}", "labels": {"team": "secret-team"}},
+        "metadata": {
+            "name": name,
+            "uid": f"uid-pv-{name}",
+            "labels": {"team": "secret-team"},
+        },
         "spec": {
             "capacity": {"storage": "18000Gi"},
             "accessModes": ["ReadWriteMany"],
@@ -90,10 +103,17 @@ def _pod_with_pvc(name: str, namespace: str, pvc_name: str, app: str) -> dict[st
     return {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {"name": name, "namespace": namespace, "uid": f"uid-pod-{name}", "labels": {"app": app}},
+        "metadata": {
+            "name": name,
+            "namespace": namespace,
+            "uid": f"uid-pod-{name}",
+            "labels": {"app": app},
+        },
         "spec": {
             "containers": [{"name": "srv", "image": "vllm/vllm-openai:v0.10.0"}],
-            "volumes": [{"name": "kv", "persistentVolumeClaim": {"claimName": pvc_name}}],
+            "volumes": [
+                {"name": "kv", "persistentVolumeClaim": {"claimName": pvc_name}}
+            ],
         },
     }
 
@@ -119,7 +139,14 @@ class _StubTransport:
         if base in self._responses:
             code, payload = self._responses[base]
             return code, json.dumps(payload).encode("utf-8")
-        return 404, json.dumps({"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "NotFound"}).encode("utf-8")
+        return 404, json.dumps(
+            {
+                "kind": "Status",
+                "apiVersion": "v1",
+                "status": "Failure",
+                "reason": "NotFound",
+            }
+        ).encode("utf-8")
 
     def close(self) -> None:
         return None
@@ -136,8 +163,18 @@ def _api_discovery_doc() -> dict[str, Any]:
                     {
                         "version": "v1",
                         "resources": [
-                            {"resource": "pods", "scope": "Namespaced", "verbs": ["list", "get"], "responseKind": {"kind": "Pod"}},
-                            {"resource": "services", "scope": "Namespaced", "verbs": ["list", "get"], "responseKind": {"kind": "Service"}},
+                            {
+                                "resource": "pods",
+                                "scope": "Namespaced",
+                                "verbs": ["list", "get"],
+                                "responseKind": {"kind": "Pod"},
+                            },
+                            {
+                                "resource": "services",
+                                "scope": "Namespaced",
+                                "verbs": ["list", "get"],
+                                "responseKind": {"kind": "Service"},
+                            },
                             {
                                 "resource": "persistentvolumeclaims",
                                 "scope": "Namespaced",
@@ -150,7 +187,12 @@ def _api_discovery_doc() -> dict[str, Any]:
                                 "verbs": ["list", "get"],
                                 "responseKind": {"kind": "PersistentVolume"},
                             },
-                            {"resource": "nodes", "scope": "Cluster", "verbs": ["list", "get"], "responseKind": {"kind": "Node"}},
+                            {
+                                "resource": "nodes",
+                                "scope": "Cluster",
+                                "verbs": ["list", "get"],
+                                "responseKind": {"kind": "Node"},
+                            },
                         ],
                     }
                 ],
@@ -159,7 +201,9 @@ def _api_discovery_doc() -> dict[str, Any]:
     }
 
 
-def test_api_server_reader_fetches_only_referenced_pvs_and_selects_only_in_graph() -> None:
+def test_api_server_reader_fetches_only_referenced_pvs_and_selects_only_in_graph() -> (
+    None
+):
     ns = "serving"
     svc = _service("vllm", ns, "vllm")
     pod_a = _pod_with_pvc("vllm-0", ns, "pvc-a", "vllm")
@@ -174,12 +218,22 @@ def test_api_server_reader_fetches_only_referenced_pvs_and_selects_only_in_graph
         {
             "/version": (200, SERVER_VERSION),
             "/api": (200, _api_discovery_doc()),
-            "/apis": (200, {"kind": "APIGroupDiscoveryList", "apiVersion": "apidiscovery.k8s.io/v2", "items": []}),
+            "/apis": (
+                200,
+                {
+                    "kind": "APIGroupDiscoveryList",
+                    "apiVersion": "apidiscovery.k8s.io/v2",
+                    "items": [],
+                },
+            ),
             "/api/v1/namespaces/kube-system": (200, {"metadata": {"uid": "cid-1"}}),
             "/api/v1/nodes": (200, {"items": []}),
             f"/api/v1/namespaces/{ns}/services": (200, {"items": [svc]}),
             f"/api/v1/namespaces/{ns}/pods": (200, {"items": [pod_a, pod_b]}),
-            f"/api/v1/namespaces/{ns}/persistentvolumeclaims": (200, {"items": [pvc_a, pvc_b, pvc_unbound]}),
+            f"/api/v1/namespaces/{ns}/persistentvolumeclaims": (
+                200,
+                {"items": [pvc_a, pvc_b, pvc_unbound]},
+            ),
             "/api/v1/persistentvolumes/pv-a": (200, pv_a),
             "/api/v1/persistentvolumes/pv-b": (200, pv_b),
         }
@@ -188,26 +242,42 @@ def test_api_server_reader_fetches_only_referenced_pvs_and_selects_only_in_graph
     snap = reader.snapshot(namespaces=[ns])
 
     # Targeted GETs only: never a cluster-wide `list` of persistentvolumes.
-    assert not any(p.split("?", 1)[0] == "/api/v1/persistentvolumes" for p in transport.paths)
+    assert not any(
+        p.split("?", 1)[0] == "/api/v1/persistentvolumes" for p in transport.paths
+    )
     assert "/api/v1/persistentvolumes/pv-a" in transport.paths
     assert "/api/v1/persistentvolumes/pv-b" in transport.paths
-    assert sorted(o["metadata"]["name"] for o in (snap.persistent_volumes or [])) == ["pv-a", "pv-b"]
+    assert sorted(o["metadata"]["name"] for o in (snap.persistent_volumes or [])) == [
+        "pv-a",
+        "pv-b",
+    ]
 
     # Anchored record for `Service/serving/vllm` keeps only `pv-a`, not unrelated `pv-b`.
     rec = build_k8s_stack_record(snap, target_ref=f"Service/{ns}/vllm", scrub=False)
     objs = [ev["object"] for ev in rec.kubernetes.observations[0].events]  # type: ignore[union-attr]
-    kept_pvs = [o["metadata"]["name"] for o in objs if o.get("kind") == "PersistentVolume"]
+    kept_pvs = [
+        o["metadata"]["name"] for o in objs if o.get("kind") == "PersistentVolume"
+    ]
     assert kept_pvs == ["pv-a"]
     assert rec.validate() == []
 
 
-def test_api_server_reader_skips_pv_get_when_no_bound_pvcs_and_records_forbidden() -> None:
+def test_api_server_reader_skips_pv_get_when_no_bound_pvcs_and_records_forbidden() -> (
+    None
+):
     ns = "empty"
     transport = _StubTransport(
         {
             "/version": (200, SERVER_VERSION),
             "/api": (200, _api_discovery_doc()),
-            "/apis": (200, {"kind": "APIGroupDiscoveryList", "apiVersion": "apidiscovery.k8s.io/v2", "items": []}),
+            "/apis": (
+                200,
+                {
+                    "kind": "APIGroupDiscoveryList",
+                    "apiVersion": "apidiscovery.k8s.io/v2",
+                    "items": [],
+                },
+            ),
             "/api/v1/namespaces/kube-system": (200, {"metadata": {"uid": "cid-2"}}),
             "/api/v1/nodes": (200, {"items": []}),
             f"/api/v1/namespaces/{ns}/services": (200, {"items": []}),
@@ -215,7 +285,9 @@ def test_api_server_reader_skips_pv_get_when_no_bound_pvcs_and_records_forbidden
             f"/api/v1/namespaces/{ns}/persistentvolumeclaims": (200, {"items": []}),
         }
     )
-    snap = ApiServerReader(transport_factory=lambda: transport, collect_events=False).snapshot(namespaces=[ns])
+    snap = ApiServerReader(
+        transport_factory=lambda: transport, collect_events=False
+    ).snapshot(namespaces=[ns])
     assert snap.persistent_volumes == []
     assert not any("persistentvolumes" in p for p in transport.paths)
 
@@ -228,24 +300,46 @@ def test_api_server_reader_skips_pv_get_when_no_bound_pvcs_and_records_forbidden
         {
             "/version": (200, SERVER_VERSION),
             "/api": (200, _api_discovery_doc()),
-            "/apis": (200, {"kind": "APIGroupDiscoveryList", "apiVersion": "apidiscovery.k8s.io/v2", "items": []}),
+            "/apis": (
+                200,
+                {
+                    "kind": "APIGroupDiscoveryList",
+                    "apiVersion": "apidiscovery.k8s.io/v2",
+                    "items": [],
+                },
+            ),
             "/api/v1/namespaces/kube-system": (200, {"metadata": {"uid": "cid-3"}}),
             "/api/v1/nodes": (200, {"items": []}),
             f"/api/v1/namespaces/{ns_denied}/services": (200, {"items": [svc]}),
             f"/api/v1/namespaces/{ns_denied}/pods": (200, {"items": [pod]}),
-            f"/api/v1/namespaces/{ns_denied}/persistentvolumeclaims": (200, {"items": [pvc]}),
+            f"/api/v1/namespaces/{ns_denied}/persistentvolumeclaims": (
+                200,
+                {"items": [pvc]},
+            ),
             "/api/v1/persistentvolumes/pv-secret-name": (
                 403,
-                {"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "Forbidden", "code": 403},
+                {
+                    "kind": "Status",
+                    "apiVersion": "v1",
+                    "status": "Failure",
+                    "reason": "Forbidden",
+                    "code": 403,
+                },
             ),
         }
     )
-    snap_denied = ApiServerReader(transport_factory=lambda: denied_transport, collect_events=False).snapshot(
-        namespaces=[ns_denied]
-    )
+    snap_denied = ApiServerReader(
+        transport_factory=lambda: denied_transport, collect_events=False
+    ).snapshot(namespaces=[ns_denied])
     assert snap_denied.persistent_volumes == []
-    rec = build_k8s_stack_record(snap_denied, target_ref=f"Service/{ns_denied}/vllm", scrub=True, salt="s")
-    pv_reads = [r for r in rec.kubernetes.observations[0].reads if (r.resourceAttributes or {}).get("resource") == "persistentvolumes"]  # type: ignore[union-attr]
+    rec = build_k8s_stack_record(
+        snap_denied, target_ref=f"Service/{ns_denied}/vllm", scrub=True, salt="s"
+    )
+    pv_reads = [
+        r
+        for r in rec.kubernetes.observations[0].reads
+        if (r.resourceAttributes or {}).get("resource") == "persistentvolumes"
+    ]  # type: ignore[union-attr]
     assert len(pv_reads) == 1
     assert pv_reads[0].resourceAttributes["verb"] == "get"  # type: ignore[index]
     assert pv_reads[0].resourceAttributes["name"] != "pv-secret-name"  # type: ignore[index]
@@ -266,7 +360,11 @@ def test_kubectl_reader_fetches_only_referenced_pv() -> None:
             if args == ["version", "-o", "json"]:
                 return 0, json.dumps({"serverVersion": SERVER_VERSION}), ""
             if args[:1] == ["api-resources"]:
-                return 0, "pods po v1 true Pod\npersistentvolumes pv v1 false PersistentVolume\n", ""
+                return (
+                    0,
+                    "pods po v1 true Pod\npersistentvolumes pv v1 false PersistentVolume\n",
+                    "",
+                )
             if args == ["get", "namespace", "kube-system", "-o", "json"]:
                 return 0, json.dumps({"metadata": {"uid": "cid-k"}}), ""
             if args[:2] == ["get", "services"]:
@@ -274,7 +372,11 @@ def test_kubectl_reader_fetches_only_referenced_pv() -> None:
             if args[:2] == ["get", "pods"]:
                 return 0, json.dumps({"kind": "PodList", "items": [pod]}), ""
             if args[:2] == ["get", "persistentvolumeclaims"]:
-                return 0, json.dumps({"kind": "PersistentVolumeClaimList", "items": [pvc]}), ""
+                return (
+                    0,
+                    json.dumps({"kind": "PersistentVolumeClaimList", "items": [pvc]}),
+                    "",
+                )
             if args == ["get", "persistentvolumes", "pv-k", "-o", "json"]:
                 return 0, json.dumps(pv), ""
             return 0, json.dumps({"kind": "List", "items": []}), ""
@@ -292,16 +394,33 @@ def test_discover_anchored_graph_and_public_scrubber_for_persistent_volume() -> 
     pod = _pod_with_pvc("vllm-0", ns, "kv-pvc", "vllm")
     pvc = _pvc("kv-pvc", ns, "pv-lustre-1")
     pv = _pv("pv-lustre-1", "kv-pvc", ns)
-    pv["spec"]["nfs"] = {"server": "fileserver.internal.corp.net", "path": "/vol/team-a/weights", "readOnly": True}
-    pv["spec"]["gcePersistentDisk"] = {"pdName": "gke-mycluster-pvc-999", "fsType": "ext4"}
-    pv["spec"]["awsElasticBlockStore"] = {"volumeID": "vol-0123456789abcdef0", "fsType": "ext4"}
-    pv["spec"]["iscsi"] = {"targetPortal": "10.0.0.9:3260", "iqn": "iqn.2026-01.corp:secret-lun"}
+    pv["spec"]["nfs"] = {
+        "server": "fileserver.internal.corp.net",
+        "path": "/vol/team-a/weights",
+        "readOnly": True,
+    }
+    pv["spec"]["gcePersistentDisk"] = {
+        "pdName": "gke-mycluster-pvc-999",
+        "fsType": "ext4",
+    }
+    pv["spec"]["awsElasticBlockStore"] = {
+        "volumeID": "vol-0123456789abcdef0",
+        "fsType": "ext4",
+    }
+    pv["spec"]["iscsi"] = {
+        "targetPortal": "10.0.0.9:3260",
+        "iqn": "iqn.2026-01.corp:secret-lun",
+    }
 
-    graph = discover_anchored_graph([svc, pod, pvc, pv], target_ref=f"Service/{ns}/vllm")
+    graph = discover_anchored_graph(
+        [svc, pod, pvc, pv], target_ref=f"Service/{ns}/vllm"
+    )
     assert any(o.get("kind") == "PersistentVolume" for o in graph.objects)
 
     scrubber = PolicyScrubber(ScrubPolicy.for_profile("public"))
-    projected = scrubber.project_native_object(pv, salt="pv-salt", identity_map=IdentityMap("pv-salt"))
+    projected = scrubber.project_native_object(
+        pv, salt="pv-salt", identity_map=IdentityMap("pv-salt")
+    )
     assert projected is not None
     dumped = json.dumps(projected)
 
@@ -334,7 +453,9 @@ def test_discover_anchored_graph_and_public_scrubber_for_persistent_volume() -> 
         assert secret not in dumped, f"leaked {secret!r} in {dumped}"
 
     # Secrets-only profile keeps operational PV attributes readable while still dropping Secret objects elsewhere.
-    internal = PolicyScrubber(ScrubPolicy.for_profile("secrets-only")).project_native_object(pv, salt="pv-salt")
+    internal = PolicyScrubber(
+        ScrubPolicy.for_profile("secrets-only")
+    ).project_native_object(pv, salt="pv-salt")
     assert internal is not None
     assert internal["spec"]["csi"]["volumeAttributes"]["filesystem"] == "private-kv-fs"
 
@@ -345,7 +466,17 @@ def test_persistent_volume_carried_forward_when_snapshot_leaves_pvs_unread() -> 
     pod = _pod_with_pvc("vllm-0", ns, "pvc-1", "vllm")
     pvc = _pvc("pvc-1", ns, "pv-1")
     pv = _pv("pv-1", "pvc-1", ns)
-    s0 = RawClusterSnapshot(cluster_id="cid", server_version=SERVER_VERSION, objects=[svc, pod, pvc], persistent_volumes=[pv])
-    s1 = RawClusterSnapshot(cluster_id="cid", server_version=SERVER_VERSION, objects=[svc, pod, pvc], persistent_volumes=None)
+    s0 = RawClusterSnapshot(
+        cluster_id="cid",
+        server_version=SERVER_VERSION,
+        objects=[svc, pod, pvc],
+        persistent_volumes=[pv],
+    )
+    s1 = RawClusterSnapshot(
+        cluster_id="cid",
+        server_version=SERVER_VERSION,
+        objects=[svc, pod, pvc],
+        persistent_volumes=None,
+    )
     rec = build_k8s_stack_record([s0, s1], target_ref=f"Service/{ns}/vllm", scrub=False)
     assert rec.kubernetes.observations[1].events == []  # type: ignore[union-attr]

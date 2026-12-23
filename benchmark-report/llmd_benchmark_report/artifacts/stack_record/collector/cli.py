@@ -30,10 +30,14 @@ from ...scrub import ScrubPolicy
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="stack-record", description="Kubernetes stack record CLI")
+    parser = argparse.ArgumentParser(
+        prog="stack-record", description="Kubernetes stack record CLI"
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_cap = sub.add_parser("capture", help="Capture a live cluster stack record (read-only)")
+    p_cap = sub.add_parser(
+        "capture", help="Capture a live cluster stack record (read-only)"
+    )
     p_cap.add_argument(
         "-n",
         "--namespace",
@@ -42,7 +46,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Namespace to read (repeatable; auto-discovered from --target-url/--target-ref or context when omitted)",
     )
     p_cap.add_argument("--context", default=None, help="kubectl context")
-    p_cap.add_argument("-l", "--selector", default=None, help="Optional Pod label selector")
+    p_cap.add_argument(
+        "-l", "--selector", default=None, help="Optional Pod label selector"
+    )
     p_cap.add_argument(
         "--target-ref",
         default=None,
@@ -54,12 +60,22 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Benchmark target URL, resolved to a Gateway, HTTPRoute, or Service.",
     )
-    p_cap.add_argument("--no-scrub", action="store_true", help="Emit the unscrubbed record (never publish this)")
+    p_cap.add_argument(
+        "--no-scrub",
+        action="store_true",
+        help="Emit the unscrubbed record (never publish this)",
+    )
     p_cap.add_argument("--policy", default=None, help="Path to a scrub policy YAML")
-    p_cap.add_argument("--eid", default=None, help="Experiment ID to join with benchmark-report.yaml")
-    p_cap.add_argument("-o", "--out", default=None, help="Write JSON output to file instead of stdout")
+    p_cap.add_argument(
+        "--eid", default=None, help="Experiment ID to join with benchmark-report.yaml"
+    )
+    p_cap.add_argument(
+        "-o", "--out", default=None, help="Write JSON output to file instead of stdout"
+    )
 
-    p_dcap = sub.add_parser("capture-docker", help="Capture a live Docker host stack record (read-only)")
+    p_dcap = sub.add_parser(
+        "capture-docker", help="Capture a live Docker host stack record (read-only)"
+    )
     p_dcap.add_argument(
         "-c",
         "--container",
@@ -67,11 +83,23 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Target container ID or name (repeatable; defaults to all running containers)",
     )
-    p_dcap.add_argument("--all", action="store_true", help="Include stopped containers when no -c target is specified")
-    p_dcap.add_argument("--no-scrub", action="store_true", help="Emit the unscrubbed record (never publish this)")
+    p_dcap.add_argument(
+        "--all",
+        action="store_true",
+        help="Include stopped containers when no -c target is specified",
+    )
+    p_dcap.add_argument(
+        "--no-scrub",
+        action="store_true",
+        help="Emit the unscrubbed record (never publish this)",
+    )
     p_dcap.add_argument("--policy", default=None, help="Path to a scrub policy YAML")
-    p_dcap.add_argument("--eid", default=None, help="Experiment ID to join with benchmark-report.yaml")
-    p_dcap.add_argument("-o", "--out", default=None, help="Write JSON output to file instead of stdout")
+    p_dcap.add_argument(
+        "--eid", default=None, help="Experiment ID to join with benchmark-report.yaml"
+    )
+    p_dcap.add_argument(
+        "-o", "--out", default=None, help="Write JSON output to file instead of stdout"
+    )
 
     p_val = sub.add_parser("validate", help="Validate a stack-record JSON file")
     p_val.add_argument("path", help="Path to stack-record.json")
@@ -80,10 +108,18 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Also apply the example consumer publication policy",
     )
-    p_val.add_argument("--publication-policy", default=None, help="Path to a publication policy YAML")
-    p_val.add_argument("--policy", default=None, help="Path to the scrub policy YAML the consumer trusts")
+    p_val.add_argument(
+        "--publication-policy", default=None, help="Path to a publication policy YAML"
+    )
+    p_val.add_argument(
+        "--policy",
+        default=None,
+        help="Path to the scrub policy YAML the consumer trusts",
+    )
 
-    p_sch = sub.add_parser("export-schema", help="Export base (open) or concrete (strict) JSON Schema")
+    p_sch = sub.add_parser(
+        "export-schema", help="Export base (open) or concrete (strict) JSON Schema"
+    )
     p_sch.add_argument("--kind", choices=("base", "record", "k8s"), default="base")
 
     args = parser.parse_args(argv)
@@ -137,7 +173,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.publication_gate and isinstance(art, StackRecord):
             issues = evaluate_publication(
                 art,
-                pub_policy=PublicationPolicy.load(args.publication_policy) if args.publication_policy else None,
+                pub_policy=PublicationPolicy.load(args.publication_policy)
+                if args.publication_policy
+                else None,
                 scrub_policy=ScrubPolicy.load(args.policy) if args.policy else None,
             )
         else:
@@ -146,7 +184,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if issues else 0
 
     if args.cmd == "export-schema":
-        schema = StackRecordBase.base_json_schema() if args.kind == "base" else StackRecord.model_json_schema()
+        schema = (
+            StackRecordBase.base_json_schema()
+            if args.kind == "base"
+            else StackRecord.model_json_schema()
+        )
         print(json.dumps(schema, indent=2))
         return 0
 

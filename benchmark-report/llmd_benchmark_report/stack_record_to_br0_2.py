@@ -135,7 +135,9 @@ def _extract_engine_tokens(command: list[str], args: list[str]) -> list[str]:
     return list(args) if args else list(command)
 
 
-def _parse_cli_flags(tokens: list[str], env_lookup: dict[str, str]) -> tuple[dict[str, Any], list[str]]:
+def _parse_cli_flags(
+    tokens: list[str], env_lookup: dict[str, str]
+) -> tuple[dict[str, Any], list[str]]:
     """Parse --flag value / --flag=value tokens, resolving $VAR refs from env."""
     flags: dict[str, Any] = {}
     positionals: list[str] = []
@@ -180,7 +182,9 @@ def _int_flag(flags: dict[str, Any], *names: str, default: int = 1) -> int:
     return default
 
 
-def _detect_engine_tool(container_name: str, image: str, command: list[str], args: list[str]) -> str | None:
+def _detect_engine_tool(
+    container_name: str, image: str, command: list[str], args: list[str]
+) -> str | None:
     haystack = " ".join([container_name, image, *command, *args]).lower()
     if any(h in haystack for h in _SCHEDULER_IMAGE_HINTS):
         return None
@@ -214,7 +218,11 @@ def _resolve_model(flags: dict[str, Any], positionals: list[str]) -> str:
         if isinstance(val, str) and val.strip():
             return val.strip()
     for pos in positionals:
-        if pos and not pos.startswith("<REDACTED") and pos not in ("serve", "python", "python3"):
+        if (
+            pos
+            and not pos.startswith("<REDACTED")
+            and pos not in ("serve", "python", "python3")
+        ):
             return pos
     return "unknown"
 
@@ -230,7 +238,9 @@ def _node_accelerator_model(node: dict[str, Any] | None) -> str | None:
     return None
 
 
-def _pod_accelerator_count(container: dict[str, Any], parallelism: InferenceEngineParallelism) -> tuple[int, str | None]:
+def _pod_accelerator_count(
+    container: dict[str, Any], parallelism: InferenceEngineParallelism
+) -> tuple[int, str | None]:
     resources = container.get("resources") or {}
     for section in ("limits", "requests"):
         bucket = resources.get(section) or {}
@@ -286,7 +296,9 @@ def _project_kubernetes(record: StackRecord) -> list[Component]:
         elif kind in _WORKLOAD_CONTROL_KINDS:
             other_objects.append(obj)
 
-    engine_groups: dict[tuple[Any, ...], list[tuple[InferenceEngine, ComponentNative]]] = defaultdict(list)
+    engine_groups: dict[
+        tuple[Any, ...], list[tuple[InferenceEngine, ComponentNative]]
+    ] = defaultdict(list)
     extra_components: list[Component] = []
 
     for pod in pods:
@@ -318,13 +330,21 @@ def _project_kubernetes(record: StackRecord) -> list[Component]:
                 tokens = _extract_engine_tokens(command, args)
                 flags, positionals = _parse_cli_flags(tokens, env_lookup)
                 parallelism = InferenceEngineParallelism(
-                    tp=_int_flag(flags, "tensor-parallel-size", "tp-size", "tp", default=1),
-                    dp=_int_flag(flags, "data-parallel-size", "dp-size", "dp", default=1),
+                    tp=_int_flag(
+                        flags, "tensor-parallel-size", "tp-size", "tp", default=1
+                    ),
+                    dp=_int_flag(
+                        flags, "data-parallel-size", "dp-size", "dp", default=1
+                    ),
                     dp_local=_int_flag(flags, "data-parallel-size-local", default=1),
-                    pp=_int_flag(flags, "pipeline-parallel-size", "pp-size", "pp", default=1),
+                    pp=_int_flag(
+                        flags, "pipeline-parallel-size", "pp-size", "pp", default=1
+                    ),
                     ep=_int_flag(flags, "expert-parallel-size", "ep-size", default=1),
                 )
-                per_pod_acc, resource_key = _pod_accelerator_count(container, parallelism)
+                per_pod_acc, resource_key = _pod_accelerator_count(
+                    container, parallelism
+                )
                 acc_model = node_acc or resource_key or "unknown"
                 model_name = _resolve_model(flags, positionals)
                 role = _infer_host_role(labels, flags)
@@ -363,7 +383,11 @@ def _project_kubernetes(record: StackRecord) -> list[Component]:
                 # Attach any mounted ConfigMap payload (such as EndpointPickerConfig).
                 mounted_configs: dict[str, Any] = {}
                 for vol in spec.get("volumes") or []:
-                    cm_ref = (vol.get("configMap") or {}).get("name") if isinstance(vol, dict) else None
+                    cm_ref = (
+                        (vol.get("configMap") or {}).get("name")
+                        if isinstance(vol, dict)
+                        else None
+                    )
                     if cm_ref:
                         cm = configmaps_by_key.get((meta.get("namespace"), cm_ref))
                         if cm and cm.get("data"):
@@ -383,7 +407,9 @@ def _project_kubernetes(record: StackRecord) -> list[Component]:
                     Component(
                         metadata=ComponentMetadata(
                             label=f"scheduler-{cname or 'epp'}",
-                            cfg_id=_cfg_id(std_sched.model_dump(), native_sched.model_dump()),
+                            cfg_id=_cfg_id(
+                                std_sched.model_dump(), native_sched.model_dump()
+                            ),
                         ),
                         standardized=std_sched,
                         native=native_sched,
@@ -391,7 +417,9 @@ def _project_kubernetes(record: StackRecord) -> list[Component]:
                 )
 
     components: list[Component] = []
-    for idx, (_key, members) in enumerate(sorted(engine_groups.items(), key=lambda item: item[0])):
+    for idx, (_key, members) in enumerate(
+        sorted(engine_groups.items(), key=lambda item: item[0])
+    ):
         first_std, first_native = members[0]
         replica_count = len(members)
         grouped = first_std.model_copy(
@@ -404,7 +432,8 @@ def _project_kubernetes(record: StackRecord) -> list[Component]:
         )
         label = f"{grouped.tool}-{grouped.role.value}"
         if len(engine_groups) > 1 and any(
-            k[0] == grouped.tool and k[2] == grouped.role.value and k != _key for k in engine_groups
+            k[0] == grouped.tool and k[2] == grouped.role.value and k != _key
+            for k in engine_groups
         ):
             label = f"{label}-{idx}"
         components.append(
@@ -465,7 +494,9 @@ def _project_docker(record: StackRecord) -> list[Component]:
                 k, v = item.split("=", 1)
                 env_lookup[k] = v
 
-        tool = _detect_engine_tool(str(container.get("Name") or ""), image, entrypoint, cmd)
+        tool = _detect_engine_tool(
+            str(container.get("Name") or ""), image, entrypoint, cmd
+        )
         if tool is None:
             continue
 
@@ -478,7 +509,9 @@ def _project_docker(record: StackRecord) -> list[Component]:
             pp=_int_flag(flags, "pipeline-parallel-size", "pp-size", "pp", default=1),
             ep=_int_flag(flags, "expert-parallel-size", "ep-size", default=1),
         )
-        acc_count = max(1, parallelism.tp * parallelism.pp * max(1, parallelism.dp_local))
+        acc_count = max(
+            1, parallelism.tp * parallelism.pp * max(1, parallelism.dp_local)
+        )
         for req in host_cfg.get("DeviceRequests") or []:
             if isinstance(req, dict):
                 if isinstance(req.get("DeviceIDs"), list) and req["DeviceIDs"]:

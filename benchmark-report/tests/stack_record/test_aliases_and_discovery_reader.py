@@ -40,7 +40,9 @@ from llmd_benchmark_report.artifacts.stack_record import (
     discover_workload_graph,
     is_withheld_token,
 )
-from llmd_benchmark_report.artifacts.stack_record.collector.k8s_client import TransportUnavailableError
+from llmd_benchmark_report.artifacts.stack_record.collector.k8s_client import (
+    TransportUnavailableError,
+)
 from .k8s_fixtures import (
     FakeApiServer,
     FakeKubectlReader,
@@ -56,7 +58,9 @@ TARGET = "InferencePool/llm-d-prod/qwen3-pool"
 # Kubernetes label grammar (apimachinery validation): a value, and a qualified key.
 _LABEL_VALUE_RE = re.compile(r"(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?")
 _DNS_SUBDOMAIN = r"[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*"
-_LABEL_KEY_RE = re.compile(rf"({_DNS_SUBDOMAIN}/)?([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9]")
+_LABEL_KEY_RE = re.compile(
+    rf"({_DNS_SUBDOMAIN}/)?([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9]"
+)
 
 
 def _node(name: str, *, zone: str, tenant: str) -> dict[str, Any]:
@@ -76,13 +80,26 @@ def _node(name: str, *, zone: str, tenant: str) -> dict[str, Any]:
                 "acme-internal.example/dedicated": "true",
             },
         },
-        "spec": {"taints": [{"key": "acme-internal.example/tenant", "value": tenant, "effect": "NoSchedule"}]},
+        "spec": {
+            "taints": [
+                {
+                    "key": "acme-internal.example/tenant",
+                    "value": tenant,
+                    "effect": "NoSchedule",
+                }
+            ]
+        },
         "status": {"capacity": {"cpu": "8"}, "allocatable": {"cpu": "8"}},
     }
 
 
 def _pod(
-    name: str, node: str, *, tenant: str = "blue-team", zone: str = "us-central1-a", args: list[str] | None = None
+    name: str,
+    node: str,
+    *,
+    tenant: str = "blue-team",
+    zone: str = "us-central1-a",
+    args: list[str] | None = None,
 ) -> dict[str, Any]:
     return {
         "apiVersion": "v1",
@@ -108,9 +125,17 @@ def _pod(
             "priorityClassName": "bench-high",
             "priority": 100000,
             "schedulerName": "internal-sched",
-            "nodeSelector": {"acme-internal.example/tenant": tenant, "topology.kubernetes.io/zone": zone},
+            "nodeSelector": {
+                "acme-internal.example/tenant": tenant,
+                "topology.kubernetes.io/zone": zone,
+            },
             "tolerations": [
-                {"key": "acme-internal.example/tenant", "operator": "Equal", "value": tenant, "effect": "NoSchedule"},
+                {
+                    "key": "acme-internal.example/tenant",
+                    "operator": "Equal",
+                    "value": tenant,
+                    "effect": "NoSchedule",
+                },
                 {"operator": "Exists", "effect": "NoExecute", "tolerationSeconds": 300},
             ],
             "topologySpreadConstraints": [
@@ -119,7 +144,10 @@ def _pod(
                     "topologyKey": "acme-internal.example/tenant",
                     "whenUnsatisfiable": "DoNotSchedule",
                     "labelSelector": {"matchLabels": {"team": "blue"}},
-                    "matchLabelKeys": ["acme-internal.example/rev", "pod-template-hash"],
+                    "matchLabelKeys": [
+                        "acme-internal.example/rev",
+                        "pod-template-hash",
+                    ],
                 }
             ],
             "affinity": {
@@ -128,16 +156,29 @@ def _pod(
                         "nodeSelectorTerms": [
                             {
                                 "matchExpressions": [
-                                    {"key": "acme-internal.example/tenant", "operator": "In", "values": [tenant]}
+                                    {
+                                        "key": "acme-internal.example/tenant",
+                                        "operator": "In",
+                                        "values": [tenant],
+                                    }
                                 ],
-                                "matchFields": [{"key": "metadata.name", "operator": "In", "values": [node]}],
+                                "matchFields": [
+                                    {
+                                        "key": "metadata.name",
+                                        "operator": "In",
+                                        "values": [node],
+                                    }
+                                ],
                             }
                         ]
                     }
                 },
                 "podAntiAffinity": {
                     "requiredDuringSchedulingIgnoredDuringExecution": [
-                        {"topologyKey": "kubernetes.io/hostname", "labelSelector": {"matchLabels": {"team": "blue"}}}
+                        {
+                            "topologyKey": "kubernetes.io/hostname",
+                            "labelSelector": {"matchLabels": {"team": "blue"}},
+                        }
                     ]
                 },
             },
@@ -146,7 +187,9 @@ def _pod(
                     "name": "vllm",
                     "image": "vllm/vllm-openai:v0.11.0",
                     "command": ["vllm", "serve"],
-                    "args": args if args is not None else ["Qwen/Qwen3-32B", "--tensor-parallel-size=4"],
+                    "args": args
+                    if args is not None
+                    else ["Qwen/Qwen3-32B", "--tensor-parallel-size=4"],
                     "env": [
                         {"name": "ACME_REGION_HINT", "value": "true"},
                         {"name": "ACME_FEATURE_X", "value": "true"},
@@ -169,7 +212,11 @@ def _alias_stack() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         "apiVersion": "v1",
         "kind": "Service",
         "metadata": {"name": "qwen3", "namespace": NS, "uid": "uid-svc-qwen3"},
-        "spec": {"selector": {"team": "blue"}, "clusterIP": "10.96.0.42", "clusterIPs": ["10.96.0.42"]},
+        "spec": {
+            "selector": {"team": "blue"},
+            "clusterIP": "10.96.0.42",
+            "clusterIPs": ["10.96.0.42"],
+        },
     }
     endpoint_slice = {
         "apiVersion": "discovery.k8s.io/v1",
@@ -180,7 +227,13 @@ def _alias_stack() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
             "uid": "uid-es-qwen3",
             "labels": {"kubernetes.io/service-name": "qwen3"},
             "ownerReferences": [
-                {"apiVersion": "v1", "kind": "Service", "name": "qwen3", "uid": "uid-svc-qwen3", "controller": True}
+                {
+                    "apiVersion": "v1",
+                    "kind": "Service",
+                    "name": "qwen3",
+                    "uid": "uid-svc-qwen3",
+                    "controller": True,
+                }
             ],
         },
         "addressType": "IPv4",
@@ -191,13 +244,22 @@ def _alias_stack() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         "kind": "Job",
         "metadata": {"name": "warmup", "namespace": NS, "uid": "uid-job-warmup"},
         "spec": {
-            "template": {"spec": {"restartPolicy": "Never", "containers": [{"name": "warm", "image": "curlimages/curl:8"}]}}
+            "template": {
+                "spec": {
+                    "restartPolicy": "Never",
+                    "containers": [{"name": "warm", "image": "curlimages/curl:8"}],
+                }
+            }
         },
     }
     service_account = {
         "apiVersion": "v1",
         "kind": "ServiceAccount",
-        "metadata": {"name": "model-runner", "namespace": NS, "uid": "uid-sa-model-runner"},
+        "metadata": {
+            "name": "model-runner",
+            "namespace": NS,
+            "uid": "uid-sa-model-runner",
+        },
     }
     objects = [
         _pod("qwen3-0", "gke-acme-pool-a-1"),
@@ -211,7 +273,9 @@ def _alias_stack() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     return objects, nodes
 
 
-def _published(objects: list[dict[str, Any]], nodes: list[dict[str, Any]], **kwargs: Any):
+def _published(
+    objects: list[dict[str, Any]], nodes: list[dict[str, Any]], **kwargs: Any
+):
     snap = RawClusterSnapshot(cluster_id="cid-acme", nodes=nodes, objects=objects)
     raw = build_k8s_stack_record(snap, scrub=False)
     return raw, raw.anonymize(**kwargs)
@@ -245,7 +309,9 @@ def test_alias_tracks_a_withheld_value_under_its_key_and_says_nothing_across_key
     #    prefix, so its key is aliased too. The Service selector shows which alias it is.
     service = objects_of(pub, "Service")[0]
     ((selector_key, selector_value),) = service["spec"]["selector"].items()
-    assert selector_key.startswith("REDACTED_KEY.") and selector_value.startswith("REDACTED_VALUE.")
+    assert selector_key.startswith("REDACTED_KEY.") and selector_value.startswith(
+        "REDACTED_VALUE."
+    )
     assert all(p["metadata"]["labels"][selector_key] == selector_value for p in pods)
     assert all("team" not in p["metadata"]["labels"] for p in pods)
     spread = pods[0]["spec"]["topologySpreadConstraints"][0]
@@ -255,9 +321,14 @@ def test_alias_tracks_a_withheld_value_under_its_key_and_says_nothing_across_key
     #    alias, the other zone has another, and a Pod's nodeSelector carries its Node's alias.
     zone = "topology.kubernetes.io/zone"
     zone_aliases = [n["metadata"]["labels"][zone] for n in nodes_out]
-    assert all(is_withheld_token(z) for z in zone_aliases) and len(set(zone_aliases)) == 2
+    assert (
+        all(is_withheld_token(z) for z in zone_aliases) and len(set(zone_aliases)) == 2
+    )
     for pod in pods:
-        assert pod["spec"]["nodeSelector"][zone] == node_by_name[pod["spec"]["nodeName"]]["metadata"]["labels"][zone]
+        assert (
+            pod["spec"]["nodeSelector"][zone]
+            == node_by_name[pod["spec"]["nodeName"]]["metadata"]["labels"][zone]
+        )
 
     # 3. Same value under different keys: unrelated aliases. "true" appears under a readable
     #    Node label key (whose value is public knowledge), a withheld Node label key, a
@@ -266,18 +337,28 @@ def test_alias_tracks_a_withheld_value_under_its_key_and_says_nothing_across_key
     tenant_alias = nodes_out[0]["spec"]["taints"][0]["value"]
     a_node = nodes_out[0]["metadata"]["labels"]
     spot_alias = a_node["cloud.google.com/gke-spot"]
-    (dedicated_alias,) = [v for k, v in a_node.items() if is_withheld_token(k) and v != tenant_alias]
+    (dedicated_alias,) = [
+        v for k, v in a_node.items() if is_withheld_token(k) and v != tenant_alias
+    ]
     (tier_alias,) = [
         v
         for k, v in pods[0]["metadata"]["labels"].items()
         if is_withheld_token(k) and k != selector_key and v != "REDACTED_SECRET"
     ]
     env = {e["name"]: e["value"] for e in pods[0]["spec"]["containers"][0]["env"]}
-    true_aliases = [spot_alias, dedicated_alias, tier_alias, env["ACME_REGION_HINT"], env["ACME_FEATURE_X"]]
+    true_aliases = [
+        spot_alias,
+        dedicated_alias,
+        tier_alias,
+        env["ACME_REGION_HINT"],
+        env["ACME_FEATURE_X"],
+    ]
     assert all(is_withheld_token(a) for a in true_aliases)
     assert len(set(true_aliases)) == 5
     # Within one key the alias is shared: every Node carries the same alias for gke-spot.
-    assert {n["metadata"]["labels"]["cloud.google.com/gke-spot"] for n in nodes_out} == {spot_alias}
+    assert {
+        n["metadata"]["labels"]["cloud.google.com/gke-spot"] for n in nodes_out
+    } == {spot_alias}
 
     # 4. A key and a value that are the same string never share an alias, and keys have
     #    their own marker.
@@ -285,7 +366,9 @@ def test_alias_tracks_a_withheld_value_under_its_key_and_says_nothing_across_key
     assert len(tenant_key_aliases) == 1
     tenant_key = tenant_key_aliases.pop()
     assert tenant_key.startswith("REDACTED_KEY.")
-    assert selector_key.startswith("REDACTED_KEY.") and selector_value.startswith("REDACTED_VALUE.")
+    assert selector_key.startswith("REDACTED_KEY.") and selector_value.startswith(
+        "REDACTED_VALUE."
+    )
 
     # 5. A toleration matches the taint it tolerates, and a nodeSelector or affinity term
     #    matches the Node label it selects: same key alias, same value alias.
@@ -293,24 +376,41 @@ def test_alias_tracks_a_withheld_value_under_its_key_and_says_nothing_across_key
         node = node_by_name[pod["spec"]["nodeName"]]
         taint = node["spec"]["taints"][0]
         toleration = pod["spec"]["tolerations"][0]
-        assert (toleration["key"], toleration["value"]) == (taint["key"], taint["value"])
-        assert toleration["operator"] == "Equal" and toleration["effect"] == "NoSchedule"
-        assert pod["spec"]["tolerations"][1] == {"operator": "Exists", "effect": "NoExecute", "tolerationSeconds": 300}
-        assert pod["spec"]["nodeSelector"][tenant_key] == node["metadata"]["labels"][tenant_key] == taint["value"]
-        term = pod["spec"]["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"][
-            0
+        assert (toleration["key"], toleration["value"]) == (
+            taint["key"],
+            taint["value"],
+        )
+        assert (
+            toleration["operator"] == "Equal" and toleration["effect"] == "NoSchedule"
+        )
+        assert pod["spec"]["tolerations"][1] == {
+            "operator": "Exists",
+            "effect": "NoExecute",
+            "tolerationSeconds": 300,
+        }
+        assert (
+            pod["spec"]["nodeSelector"][tenant_key]
+            == node["metadata"]["labels"][tenant_key]
+            == taint["value"]
+        )
+        term = pod["spec"]["affinity"]["nodeAffinity"][
+            "requiredDuringSchedulingIgnoredDuringExecution"
+        ]["nodeSelectorTerms"][0]
+        assert term["matchExpressions"] == [
+            {"key": tenant_key, "operator": "In", "values": [taint["value"]]}
         ]
-        assert term["matchExpressions"] == [{"key": tenant_key, "operator": "In", "values": [taint["value"]]}]
         # The annotation with the same key and value carries the same alias too.
         assert pod["metadata"]["annotations"][tenant_key] == taint["value"]
         # topologyKey and matchLabelKeys hold label keys: same rule, same alias.
         constraint = pod["spec"]["topologySpreadConstraints"][0]
         assert constraint["topologyKey"] == tenant_key
-        assert constraint["matchLabelKeys"][0].startswith("REDACTED_KEY.") and constraint["matchLabelKeys"][1].startswith(
+        assert constraint["matchLabelKeys"][0].startswith(
             "REDACTED_KEY."
-        )
+        ) and constraint["matchLabelKeys"][1].startswith("REDACTED_KEY.")
         assert (
-            pod["spec"]["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][0]["topologyKey"]
+            pod["spec"]["affinity"]["podAntiAffinity"][
+                "requiredDuringSchedulingIgnoredDuringExecution"
+            ][0]["topologyKey"]
             == "kubernetes.io/hostname"
         )
     # Two tenants, two aliases.
@@ -320,38 +420,72 @@ def test_alias_tracks_a_withheld_value_under_its_key_and_says_nothing_across_key
     for pod in pods:
         node = node_by_name[pod["spec"]["nodeName"]]
         labels = pod["metadata"]["labels"]
-        assert node["metadata"]["labels"]["kubernetes.io/hostname"] == node["metadata"]["name"] == pod["spec"]["nodeName"]
-        term = pod["spec"]["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"][
-            0
+        assert (
+            node["metadata"]["labels"]["kubernetes.io/hostname"]
+            == node["metadata"]["name"]
+            == pod["spec"]["nodeName"]
+        )
+        term = pod["spec"]["affinity"]["nodeAffinity"][
+            "requiredDuringSchedulingIgnoredDuringExecution"
+        ]["nodeSelectorTerms"][0]
+        assert term["matchFields"] == [
+            {
+                "key": "metadata.name",
+                "operator": "In",
+                "values": [node["metadata"]["name"]],
+            }
         ]
-        assert term["matchFields"] == [{"key": "metadata.name", "operator": "In", "values": [node["metadata"]["name"]]}]
         assert labels["statefulset.kubernetes.io/pod-name"] == pod["metadata"]["name"]
     job = objects_of(pub, "Job")[0]
-    assert {p["metadata"]["labels"]["batch.kubernetes.io/job-name"] for p in pods} == {job["metadata"]["name"]}
-    assert {p["metadata"]["labels"]["batch.kubernetes.io/controller-uid"] for p in pods} == {job["metadata"]["uid"]}
+    assert {p["metadata"]["labels"]["batch.kubernetes.io/job-name"] for p in pods} == {
+        job["metadata"]["name"]
+    }
+    assert {
+        p["metadata"]["labels"]["batch.kubernetes.io/controller-uid"] for p in pods
+    } == {job["metadata"]["uid"]}
     endpoint_slice = objects_of(pub, "EndpointSlice")[0]
-    assert endpoint_slice["metadata"]["labels"]["kubernetes.io/service-name"] == service["metadata"]["name"]
+    assert (
+        endpoint_slice["metadata"]["labels"]["kubernetes.io/service-name"]
+        == service["metadata"]["name"]
+    )
     service_account = objects_of(pub, "ServiceAccount")[0]
-    assert {p["spec"]["serviceAccountName"] for p in pods} == {service_account["metadata"]["name"]}
+    assert {p["spec"]["serviceAccountName"] for p in pods} == {
+        service_account["metadata"]["name"]
+    }
 
     # 7. Names a cluster administrator chose are pseudonymized. Names Kubernetes defines stay.
-    assert all(p["spec"]["priorityClassName"].startswith("priorityclass-") for p in pods)
+    assert all(
+        p["spec"]["priorityClassName"].startswith("priorityclass-") for p in pods
+    )
     assert all(p["spec"]["priority"] == 100000 for p in pods)
-    assert len({p["spec"]["schedulerName"] for p in pods}) == 1 and is_withheld_token(pods[0]["spec"]["schedulerName"])
+    assert len({p["spec"]["schedulerName"] for p in pods}) == 1 and is_withheld_token(
+        pods[0]["spec"]["schedulerName"]
+    )
 
     # 8. A secret gets no alias at all: a constant marker, on the label and on the env var.
-    assert [v for p in pods for v in p["metadata"]["labels"].values() if v == "REDACTED_SECRET"] == ["REDACTED_SECRET"] * 3
+    assert [
+        v
+        for p in pods
+        for v in p["metadata"]["labels"].values()
+        if v == "REDACTED_SECRET"
+    ] == ["REDACTED_SECRET"] * 3
     assert env["HF_TOKEN"] == "<REDACTED_ENV>"
 
     # 9. Every label key and value in the published record is valid under the Kubernetes
     #    label grammar, so standard selector libraries accept a scrubbed record.
     def _check_map(mapping: dict[str, Any], where: str) -> None:
         for key, value in mapping.items():
-            assert _LABEL_KEY_RE.fullmatch(key) and len(key.rpartition("/")[2]) <= 63, f"{where}: invalid key {key!r}"
-            assert _LABEL_VALUE_RE.fullmatch(value) and len(value) <= 63, f"{where}: invalid value {value!r}"
+            assert _LABEL_KEY_RE.fullmatch(key) and len(key.rpartition("/")[2]) <= 63, (
+                f"{where}: invalid key {key!r}"
+            )
+            assert _LABEL_VALUE_RE.fullmatch(value) and len(value) <= 63, (
+                f"{where}: invalid value {value!r}"
+            )
 
     for obj in pub.objects_at(-1):
-        _check_map((obj.get("metadata") or {}).get("labels") or {}, f"{obj['kind']} labels")
+        _check_map(
+            (obj.get("metadata") or {}).get("labels") or {}, f"{obj['kind']} labels"
+        )
     for pod in pods:
         _check_map(pod["spec"]["nodeSelector"], "nodeSelector")
         for tol in pod["spec"]["tolerations"]:
@@ -365,9 +499,19 @@ def test_alias_tracks_a_withheld_value_under_its_key_and_says_nothing_across_key
     #     a new key: no alias and no pseudonym is shared, while the stack hash is the same.
     again = raw.anonymize()
     assert again.stack_hash == pub.stack_hash == raw.stack_hash
-    alias_re = re.compile(r"(?:REDACTED_(?:VALUE|KEY)\.|<REDACTED_[A-Z_]+:|[a-z]+-)[0-9a-f]{12}\b")
-    first = {m.group(0) for s in all_strings(pub.model_dump(mode="json")) for m in alias_re.finditer(s)}
-    second = {m.group(0) for s in all_strings(again.model_dump(mode="json")) for m in alias_re.finditer(s)}
+    alias_re = re.compile(
+        r"(?:REDACTED_(?:VALUE|KEY)\.|<REDACTED_[A-Z_]+:|[a-z]+-)[0-9a-f]{12}\b"
+    )
+    first = {
+        m.group(0)
+        for s in all_strings(pub.model_dump(mode="json"))
+        for m in alias_re.finditer(s)
+    }
+    second = {
+        m.group(0)
+        for s in all_strings(again.model_dump(mode="json"))
+        for m in alias_re.finditer(s)
+    }
     # `run.uid` is the join key with the benchmark report. It is not an alias and stays the same.
     assert first & second == {pub.run.uid}
     assert len(first) > 30
@@ -421,9 +565,15 @@ def test_identifiers_share_one_alias_wherever_they_appear_and_secrets_get_none()
     assert argv_sp[1:3] == ["--download-dir", f"<REDACTED_ARG:{alias_of(argv_sp[2])}>"]
     assert alias_of(argv_eq[1]) == alias_of(argv_sp[2]) != alias_of(argv_other[1])
     # A secret flag: the constant marker in both forms, although the two keys differ.
-    assert argv_eq[2] == "--api-key=<REDACTED_ARG>" and argv_sp[3:5] == ["--api-key", "<REDACTED_ARG>"]
+    assert argv_eq[2] == "--api-key=<REDACTED_ARG>" and argv_sp[3:5] == [
+        "--api-key",
+        "<REDACTED_ARG>",
+    ]
     # The same bucket URI in two Pods' args, a different one in the third.
-    assert argv_eq[4:6] == ["--weights", f"<REDACTED_BUCKET_URI:{alias_of(argv_eq[5])}>"]
+    assert argv_eq[4:6] == [
+        "--weights",
+        f"<REDACTED_BUCKET_URI:{alias_of(argv_eq[5])}>",
+    ]
     assert argv_sp[5] == f"--weights=<REDACTED_BUCKET_URI:{alias_of(argv_sp[5])}>"
     assert alias_of(argv_eq[5]) == alias_of(argv_sp[5]) != alias_of(argv_other[2])
     # The Service address in its typed field, and the same address inside a flag value.
@@ -464,11 +614,20 @@ def test_namespace_and_object_names_are_rewritten_by_field_not_by_text_replaceme
         "kind": "ReferenceGrant",
         "metadata": {"name": "allow-routes", "namespace": "vllm", "uid": "uid-grant"},
         "spec": {
-            "from": [{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "namespace": "shared-infra"}],
+            "from": [
+                {
+                    "group": "gateway.networking.k8s.io",
+                    "kind": "HTTPRoute",
+                    "namespace": "shared-infra",
+                }
+            ],
             "to": [{"group": "", "kind": "Service", "name": "qwen3"}],
         },
     }
-    _raw, pub = _published([pod, service, grant], [_node("gke-acme-pool-a-1", zone="us-central1-a", tenant="blue-team")])
+    _raw, pub = _published(
+        [pod, service, grant],
+        [_node("gke-acme-pool-a-1", zone="us-central1-a", tenant="blue-team")],
+    )
     assert pub.validate() == []
     pod_out = objects_of(pub, "Pod")[0]
     svc_out = objects_of(pub, "Service")[0]
@@ -486,10 +645,16 @@ def test_namespace_and_object_names_are_rewritten_by_field_not_by_text_replaceme
     # A Kubernetes DNS name is rewritten label by label, with the pseudonyms the objects carry.
     svc_name = svc_out["metadata"]["name"]
     assert container["args"][1] == f"--endpoint={svc_name}.{ns}.svc.cluster.local:9002"
-    assert container["args"][2] == f"--peer={pod_out['metadata']['name']}.{svc_name}.{ns}.svc:8000"
+    assert (
+        container["args"][2]
+        == f"--peer={pod_out['metadata']['name']}.{svc_name}.{ns}.svc:8000"
+    )
     # A Service in a namespace that was not captured, behind a site-specific cluster domain.
     remote = container["args"][3]
-    assert re.fullmatch(r"--remote=service-[0-9a-f]{12}\.ns-[0-9a-f]{12}\.svc\.domain-[0-9a-f]{12}:443", remote)
+    assert re.fullmatch(
+        r"--remote=service-[0-9a-f]{12}\.ns-[0-9a-f]{12}\.svc\.domain-[0-9a-f]{12}:443",
+        remote,
+    )
     assert "acme" not in remote and "shared-infra" not in remote
     # A platform namespace is public vocabulary, so its service names stay readable.
     assert container["args"][4] == "--dns=kube-dns.kube-system.svc.cluster.local"
@@ -497,11 +662,16 @@ def test_namespace_and_object_names_are_rewritten_by_field_not_by_text_replaceme
     assert container["args"][5:7] == ["--namespace", ns]
     grant_out = objects_of(pub, "ReferenceGrant")[0]
     assert grant_out["spec"]["to"][0]["name"] == svc_name
-    assert grant_out["spec"]["from"][0]["namespace"].startswith("ns-") and grant_out["spec"]["from"][0]["namespace"] != ns
+    assert (
+        grant_out["spec"]["from"][0]["namespace"].startswith("ns-")
+        and grant_out["spec"]["from"][0]["namespace"] != ns
+    )
     assert "shared-infra" not in pub.model_dump_json()
 
 
-def test_two_values_never_share_an_alias_even_when_the_digest_is_cut_to_one_character(monkeypatch):
+def test_two_values_never_share_an_alias_even_when_the_digest_is_cut_to_one_character(
+    monkeypatch,
+):
     """A truncated digest can collide. A collision would state that two different values are
     equal, so the scrubber lengthens the later alias instead of publishing the collision.
     """
@@ -528,7 +698,14 @@ def test_two_values_never_share_an_alias_even_when_the_digest_is_cut_to_one_char
 # ---------------------------------------------------------------------------------------
 
 
-def _policy(kind: str, name: str, target_kind: str, target_name: str, *, group: str = "networking.gke.io") -> dict[str, Any]:
+def _policy(
+    kind: str,
+    name: str,
+    target_kind: str,
+    target_name: str,
+    *,
+    group: str = "networking.gke.io",
+) -> dict[str, Any]:
     return {
         "apiVersion": f"{group}/v1",
         "kind": kind,
@@ -536,7 +713,9 @@ def _policy(kind: str, name: str, target_kind: str, target_name: str, *, group: 
         "spec": {
             "default": {"timeoutSec": 300},
             "targetRef": {
-                "group": "inference.networking.k8s.io" if target_kind == "InferencePool" else "",
+                "group": "inference.networking.k8s.io"
+                if target_kind == "InferencePool"
+                else "",
                 "kind": target_kind,
                 "name": target_name,
             },
@@ -561,14 +740,20 @@ def _cluster_with_types_no_list_names() -> FakeApiServer:
             obj["metadata"]["labels"] = {"app": "jupyter"}
     objects += [
         # Gateway API policy attachment of kinds the collector has never heard of.
-        _policy("GCPBackendPolicy", "qwen3-backend-policy", "InferencePool", "qwen3-pool"),
+        _policy(
+            "GCPBackendPolicy", "qwen3-backend-policy", "InferencePool", "qwen3-pool"
+        ),
         _policy("HealthCheckPolicy", "qwen3-health", "Service", "qwen3-epp-svc"),
         # The same kind attached to another team's Service.
         _policy("GCPBackendPolicy", "jupyter-backend-policy", "Service", "jupyter"),
         {
             "apiVersion": "v1",
             "kind": "Service",
-            "metadata": {"name": "jupyter", "namespace": "llm-d-prod", "uid": "uid-svc-jupyter"},
+            "metadata": {
+                "name": "jupyter",
+                "namespace": "llm-d-prod",
+                "uid": "uid-svc-jupyter",
+            },
             "spec": {"selector": {"app": "jupyter"}},
         },
         _network_policy("decode-ingress", {"matchLabels": {"llm-d.ai/role": "decode"}}),
@@ -577,17 +762,36 @@ def _cluster_with_types_no_list_names() -> FakeApiServer:
         {
             "apiVersion": "policy/v1",
             "kind": "PodDisruptionBudget",
-            "metadata": {"name": "decode-pdb", "namespace": "llm-d-prod", "uid": "uid-pdb"},
-            "spec": {"minAvailable": 1, "selector": {"matchLabels": {"llm-d.ai/role": "decode"}}},
+            "metadata": {
+                "name": "decode-pdb",
+                "namespace": "llm-d-prod",
+                "uid": "uid-pdb",
+            },
+            "spec": {
+                "minAvailable": 1,
+                "selector": {"matchLabels": {"llm-d.ai/role": "decode"}},
+            },
         },
         {
             "apiVersion": "gateway.networking.k8s.io/v1",
             "kind": "GRPCRoute",
-            "metadata": {"name": "qwen3-grpc", "namespace": "llm-d-prod", "uid": "uid-grpcroute"},
+            "metadata": {
+                "name": "qwen3-grpc",
+                "namespace": "llm-d-prod",
+                "uid": "uid-grpcroute",
+            },
             "spec": {
                 "parentRefs": [{"name": "llm-d-gw", "namespace": "gateway-system"}],
                 "rules": [
-                    {"backendRefs": [{"group": "inference.networking.k8s.io", "kind": "InferencePool", "name": "qwen3-pool"}]}
+                    {
+                        "backendRefs": [
+                            {
+                                "group": "inference.networking.k8s.io",
+                                "kind": "InferencePool",
+                                "name": "qwen3-pool",
+                            }
+                        ]
+                    }
                 ],
             },
         },
@@ -595,34 +799,61 @@ def _cluster_with_types_no_list_names() -> FakeApiServer:
         {
             "apiVersion": "v1",
             "kind": "ResourceQuota",
-            "metadata": {"name": "gpu-quota", "namespace": "llm-d-prod", "uid": "uid-quota"},
+            "metadata": {
+                "name": "gpu-quota",
+                "namespace": "llm-d-prod",
+                "uid": "uid-quota",
+            },
             "spec": {"hard": {"requests.nvidia.com/gpu": "16"}},
         },
         {
             "apiVersion": "acme.example/v1",
             "kind": "LoraAdapter",
-            "metadata": {"name": "sql-adapter", "namespace": "llm-d-prod", "uid": "uid-lora"},
+            "metadata": {
+                "name": "sql-adapter",
+                "namespace": "llm-d-prod",
+                "uid": "uid-lora",
+            },
             "spec": {"baseModelName": "qwen3-32b", "rank": 16},
         },
         # Objects that must never be read, or that nothing uses.
         {
             "apiVersion": "v1",
             "kind": "Secret",
-            "metadata": {"name": "hf-token", "namespace": "llm-d-prod", "uid": "uid-secret"},
+            "metadata": {
+                "name": "hf-token",
+                "namespace": "llm-d-prod",
+                "uid": "uid-secret",
+            },
             "data": {"token": "aGZfU3VwZXJTZWNyZXQ="},
         },
         {
             "apiVersion": "coordination.k8s.io/v1",
             "kind": "Lease",
-            "metadata": {"name": "epp-leader", "namespace": "llm-d-prod", "uid": "uid-lease"},
-            "spec": {"holderIdentity": "qwen3-epp-0_8f3e", "renewTime": "2026-12-04T09:00:01.000000Z"},
+            "metadata": {
+                "name": "epp-leader",
+                "namespace": "llm-d-prod",
+                "uid": "uid-lease",
+            },
+            "spec": {
+                "holderIdentity": "qwen3-epp-0_8f3e",
+                "renewTime": "2026-12-04T09:00:01.000000Z",
+            },
         },
         {
             "apiVersion": "rbac.authorization.k8s.io/v1",
             "kind": "RoleBinding",
-            "metadata": {"name": "bench-admins", "namespace": "llm-d-prod", "uid": "uid-rb"},
+            "metadata": {
+                "name": "bench-admins",
+                "namespace": "llm-d-prod",
+                "uid": "uid-rb",
+            },
             "subjects": [{"kind": "User", "name": "someone@corp.example"}],
-            "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "admin"},
+            "roleRef": {
+                "apiGroup": "rbac.authorization.k8s.io",
+                "kind": "Role",
+                "name": "admin",
+            },
         },
         {
             "apiVersion": "metrics.k8s.io/v1beta1",
@@ -651,7 +882,13 @@ def _cluster_with_types_no_list_names() -> FakeApiServer:
                 True,
                 ("get", "list", "watch"),
             ),
-            "loraadapters.acme.example": ("LoraAdapter", "acme.example", "v1", True, ("get", "list", "watch")),
+            "loraadapters.acme.example": (
+                "LoraAdapter",
+                "acme.example",
+                "v1",
+                True,
+                ("get", "list", "watch"),
+            ),
             "referencegrants.gateway.networking.k8s.io": (
                 "ReferenceGrant",
                 "gateway.networking.k8s.io",
@@ -660,9 +897,21 @@ def _cluster_with_types_no_list_names() -> FakeApiServer:
                 ("get", "list", "watch"),
             ),
             # Cluster-scoped and not referenced by anything: never listed.
-            "clusterthings.acme.example": ("ClusterThing", "acme.example", "v1", False, ("get", "list", "watch")),
+            "clusterthings.acme.example": (
+                "ClusterThing",
+                "acme.example",
+                "v1",
+                False,
+                ("get", "list", "watch"),
+            ),
             # Served, but not listable.
-            "tokenreviews.acme.example": ("TokenReviewish", "acme.example", "v1", True, ("create",)),
+            "tokenreviews.acme.example": (
+                "TokenReviewish",
+                "acme.example",
+                "v1",
+                True,
+                ("create",),
+            ),
         },
     )
 
@@ -674,7 +923,12 @@ def test_reader_lists_what_discovery_reports_and_the_record_holds_kinds_no_list_
     """
     server = _cluster_with_types_no_list_names()
     reader = ApiServerReader(transport_factory=server)
-    raw = capture_once(namespaces=["llm-d-prod", "gateway-system"], target_ref=TARGET, reader=reader, scrub=False)
+    raw = capture_once(
+        namespaces=["llm-d-prod", "gateway-system"],
+        target_ref=TARGET,
+        reader=reader,
+        scrub=False,
+    )
     assert server.opened == 1 and server.closed == 1
 
     # What was asked for: discovery, then one list per listable namespaced type per namespace.
@@ -683,7 +937,13 @@ def test_reader_lists_what_discovery_reports_and_the_record_holds_kinds_no_list_
         for name, (_k, _g, _v, namespaced, verbs) in server.types.items()
         if namespaced
         and "list" in verbs
-        and name not in ("secrets", "leases.coordination.k8s.io", "events", "events.events.k8s.io")
+        and name
+        not in (
+            "secrets",
+            "leases.coordination.k8s.io",
+            "events",
+            "events.events.k8s.io",
+        )
     )
     lists = [
         r.resourceAttributes
@@ -697,14 +957,26 @@ def test_reader_lists_what_discovery_reports_and_the_record_holds_kinds_no_list_
             if a.get("namespace") == ns and a["resource"] != "events"
         )
         assert listed_here == listable, ns
-    assert not [path for path in server.requests if "/secrets" in path or "/leases" in path]
-    assert not [path for path in server.requests if "clusterthings" in path or "tokenreviews" in path]
-    assert [r.nonResourceAttributes["path"] for r in raw.kubernetes.observations[0].reads if r.nonResourceAttributes] == [
+    assert not [
+        path for path in server.requests if "/secrets" in path or "/leases" in path
+    ]
+    assert not [
+        path
+        for path in server.requests
+        if "clusterthings" in path or "tokenreviews" in path
+    ]
+    assert [
+        r.nonResourceAttributes["path"]
+        for r in raw.kubernetes.observations[0].reads
+        if r.nonResourceAttributes
+    ] == [
         "/version",
         "/api",
         "/apis",
     ]
-    assert len(server.requests) == len(raw.kubernetes.observations[0].reads)  # every request is in the read log
+    assert len(server.requests) == len(
+        raw.kubernetes.observations[0].reads
+    )  # every request is in the read log
 
     names = {(o["kind"], o["metadata"]["name"]) for o in raw.objects_at(-1)}
     # Kinds no list names, attached by a `{kind, name}` reference or by a Pod selector.
@@ -756,7 +1028,9 @@ def test_reader_lists_what_discovery_reports_and_the_record_holds_kinds_no_list_
     assert pub.stack_hash == raw.stack_hash
 
 
-def test_reader_records_the_servers_own_status_follows_pages_and_supports_unaggregated_discovery(monkeypatch):
+def test_reader_records_the_servers_own_status_follows_pages_and_supports_unaggregated_discovery(
+    monkeypatch,
+):
     monkeypatch.setattr(k8s_client, "LIST_PAGE_SIZE", 2)
     server = _cluster_with_types_no_list_names()
     server.forbidden = {"llm-d-prod/networkpolicies.networking.k8s.io", "nodes"}
@@ -768,15 +1042,24 @@ def test_reader_records_the_servers_own_status_follows_pages_and_supports_unaggr
     )
 
     # Three stack Pods plus one unrelated: two pages of two.
-    pod_pages = [p for p in server.requests if p.startswith("/api/v1/namespaces/llm-d-prod/pods?")]
+    pod_pages = [
+        p
+        for p in server.requests
+        if p.startswith("/api/v1/namespaces/llm-d-prod/pods?")
+    ]
     assert len(pod_pages) == 2 and "continue=2" in pod_pages[1]
     assert len(objects_of(raw, "Pod")) == 3
 
     # A refused read is logged with the Status object the API server returned, verbatim.
     reads = raw.kubernetes.observations[0].reads
     refused = [r for r in reads if r.status and r.status.get("status") == "Failure"]
-    assert sorted(r.resourceAttributes["resource"] for r in refused) == ["networkpolicies", "nodes"]
-    np_read = next(r for r in refused if r.resourceAttributes["resource"] == "networkpolicies")
+    assert sorted(r.resourceAttributes["resource"] for r in refused) == [
+        "networkpolicies",
+        "nodes",
+    ]
+    np_read = next(
+        r for r in refused if r.resourceAttributes["resource"] == "networkpolicies"
+    )
     assert np_read.status["reason"] == "Forbidden" and np_read.status["code"] == 403
     assert "bench-runner@corp.example" in np_read.status["message"]
     assert objects_of(raw, "NetworkPolicy") == [] and objects_of(raw, "Node") == []
@@ -785,9 +1068,16 @@ def test_reader_records_the_servers_own_status_follows_pages_and_supports_unaggr
     np_pub = next(
         r
         for r in pub.kubernetes.observations[0].reads
-        if r.resourceAttributes and r.resourceAttributes["resource"] == "networkpolicies"
+        if r.resourceAttributes
+        and r.resourceAttributes["resource"] == "networkpolicies"
     )
-    assert np_pub.status == {"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "Forbidden", "code": 403}
+    assert np_pub.status == {
+        "kind": "Status",
+        "apiVersion": "v1",
+        "status": "Failure",
+        "reason": "Forbidden",
+        "code": 403,
+    }
     assert "bench-runner" not in pub.model_dump_json()
 
     # An API server without aggregated discovery: one request per group version, same objects.
@@ -806,19 +1096,31 @@ def test_reader_records_the_servers_own_status_follows_pages_and_supports_unaggr
         reader=ApiServerReader(transport_factory=modern),
         scrub=False,
     )
-    key = lambda rec: sorted((o["apiVersion"], o["kind"], o["metadata"]["name"]) for o in rec.objects_at(-1))  # noqa: E731
+
+    def key(rec):
+        return sorted(
+            (o["apiVersion"], o["kind"], o["metadata"]["name"])
+            for o in rec.objects_at(-1)
+        )
+
     assert key(raw_legacy) == key(raw_modern)
     assert raw_legacy.stack_hash == raw_modern.stack_hash
     discovery_paths = [
-        r.nonResourceAttributes["path"] for r in raw_legacy.kubernetes.observations[0].reads if r.nonResourceAttributes
+        r.nonResourceAttributes["path"]
+        for r in raw_legacy.kubernetes.observations[0].reads
+        if r.nonResourceAttributes
     ]
-    assert "/apis/networking.gke.io/v1" in discovery_paths and "/api/v1" in discovery_paths
+    assert (
+        "/apis/networking.gke.io/v1" in discovery_paths and "/api/v1" in discovery_paths
+    )
 
     # An unreachable API server: one read, no Status, no objects, and no invented outcome.
     down = _cluster_with_types_no_list_names()
     down.unreachable = True
     snap = ApiServerReader(transport_factory=down).snapshot(namespaces=["llm-d-prod"])
-    assert [(r["nonResourceAttributes"]["path"], r["status"]) for r in snap.reads] == [("/version", None)]
+    assert [(r["nonResourceAttributes"]["path"], r["status"]) for r in snap.reads] == [
+        ("/version", None)
+    ]
     assert snap.objects == [] and snap.nodes is None
 
 
@@ -828,25 +1130,40 @@ def test_reader_falls_back_to_the_fixed_lists_when_the_connection_cannot_be_open
     """
 
     def _unavailable() -> Any:
-        raise TransportUnavailableError("unix sockets are not available on this platform")
+        raise TransportUnavailableError(
+            "unix sockets are not available on this platform"
+        )
 
     fallback = FakeKubectlReader(llmd_pd_objects() + [h100_node()])
     reader = ApiServerReader(transport_factory=_unavailable, fallback=fallback)
-    raw = capture_once(namespaces=["llm-d-prod", "gateway-system"], target_ref=TARGET, reader=reader, scrub=False)
+    raw = capture_once(
+        namespaces=["llm-d-prod", "gateway-system"],
+        target_ref=TARGET,
+        reader=reader,
+        scrub=False,
+    )
     assert objects_of(raw, "InferencePool") and len(objects_of(raw, "Pod")) == 3
     listed = {
         r.resourceAttributes["resource"]
         for r in raw.kubernetes.observations[0].reads
         if r.resourceAttributes and r.resourceAttributes["verb"] == "list"
     }
-    assert "networkpolicies" not in listed and "pods" in listed  # the fixed lists, visible in the read log
+    assert (
+        "networkpolicies" not in listed and "pods" in listed
+    )  # the fixed lists, visible in the read log
     with pytest.raises(TransportUnavailableError):
-        ApiServerReader(transport_factory=_unavailable).snapshot(namespaces=["llm-d-prod"])
+        ApiServerReader(transport_factory=_unavailable).snapshot(
+            namespaces=["llm-d-prod"]
+        )
 
 
 def test_attached_objects_are_not_followed_and_a_stack_scaled_to_zero_keeps_its_service():
     objects = llmd_pd_objects()
-    shared_cfg = next(o for o in objects if o["kind"] == "ConfigMap" and o["metadata"]["name"] == "vllm-serve-cfg")
+    shared_cfg = next(
+        o
+        for o in objects
+        if o["kind"] == "ConfigMap" and o["metadata"]["name"] == "vllm-serve-cfg"
+    )
     jupyter = next(o for o in objects if o["metadata"]["name"] == "unrelated-jupyter-0")
     jupyter["metadata"]["labels"] = {"app": "jupyter"}
     # The unrelated Pod mounts the same ConfigMap as the stack and is selected by the same policy.
@@ -855,47 +1172,80 @@ def test_attached_objects_are_not_followed_and_a_stack_scaled_to_zero_keeps_its_
     )
     objects.append(_network_policy("default-deny", {}))
     # A policy that points at the stack and also at another team's Service.
-    multi = _policy("BackendTrafficPolicy", "shared-policy", "InferencePool", "qwen3-pool", group="gateway.envoyproxy.io")
+    multi = _policy(
+        "BackendTrafficPolicy",
+        "shared-policy",
+        "InferencePool",
+        "qwen3-pool",
+        group="gateway.envoyproxy.io",
+    )
     multi["spec"]["extraTargets"] = [{"kind": "Service", "name": "jupyter"}]
     objects += [
         multi,
         {
             "apiVersion": "v1",
             "kind": "Service",
-            "metadata": {"name": "jupyter", "namespace": "llm-d-prod", "uid": "uid-svc-jupyter"},
+            "metadata": {
+                "name": "jupyter",
+                "namespace": "llm-d-prod",
+                "uid": "uid-svc-jupyter",
+            },
             "spec": {"selector": {"app": "jupyter"}},
         },
     ]
     anchored = discover_anchored_graph(objects, target_ref=TARGET)
     names = {(o["kind"], o["metadata"]["name"]) for o in anchored.objects}
-    assert ("NetworkPolicy", "default-deny") in names and ("BackendTrafficPolicy", "shared-policy") in names
+    assert ("NetworkPolicy", "default-deny") in names and (
+        "BackendTrafficPolicy",
+        "shared-policy",
+    ) in names
     assert anchored.edges["uid:uid-default-deny"] == "selects_stack_pods"
     assert anchored.edges["uid:uid-shared-policy"] == "reference_to_stack"
     # Neither the shared ConfigMap, nor the shared policy, nor the namespace-wide policy
     # pulls the other team's Pod or Service into the record.
-    assert ("Pod", "unrelated-jupyter-0") not in names and ("Service", "jupyter") not in names
+    assert ("Pod", "unrelated-jupyter-0") not in names and (
+        "Service",
+        "jupyter",
+    ) not in names
 
     # A stack whose only route is a GRPCRoute. Routes are recognised by `spec.parentRefs`,
     # not by kind, in both directions and when a URL is resolved.
     grpc_route = {
         "apiVersion": "gateway.networking.k8s.io/v1",
         "kind": "GRPCRoute",
-        "metadata": {"name": "qwen3-grpc", "namespace": "llm-d-prod", "uid": "uid-grpcroute"},
+        "metadata": {
+            "name": "qwen3-grpc",
+            "namespace": "llm-d-prod",
+            "uid": "uid-grpcroute",
+        },
         "spec": {
             "hostnames": ["grpc.bench.example"],
             "parentRefs": [{"name": "llm-d-gw", "namespace": "gateway-system"}],
             "rules": [
-                {"backendRefs": [{"group": "inference.networking.k8s.io", "kind": "InferencePool", "name": "qwen3-pool"}]}
+                {
+                    "backendRefs": [
+                        {
+                            "group": "inference.networking.k8s.io",
+                            "kind": "InferencePool",
+                            "name": "qwen3-pool",
+                        }
+                    ]
+                }
             ],
         },
     }
-    grpc_stack = [o for o in llmd_pd_objects() if o["kind"] != "HTTPRoute"] + [grpc_route]
+    grpc_stack = [o for o in llmd_pd_objects() if o["kind"] != "HTTPRoute"] + [
+        grpc_route
+    ]
     for target in (
         {"target_ref": "Gateway/gateway-system/llm-d-gw"},
         {"target_ref": TARGET},
         {"target_url": "https://grpc.bench.example"},
     ):
-        found = {(o["kind"], o["metadata"]["name"]) for o in discover_anchored_graph(grpc_stack, **target).objects}
+        found = {
+            (o["kind"], o["metadata"]["name"])
+            for o in discover_anchored_graph(grpc_stack, **target).objects
+        }
         assert {
             ("Gateway", "llm-d-gw"),
             ("GRPCRoute", "qwen3-grpc"),
@@ -909,18 +1259,29 @@ def test_attached_objects_are_not_followed_and_a_stack_scaled_to_zero_keeps_its_
         "apiVersion": "extensions.agents.x-k8s.io/v1alpha1",
         "kind": "SandboxTemplate",
         "metadata": {"name": "python-runtime", "namespace": "agents", "uid": "uid-tpl"},
-        "spec": {"podTemplate": {"spec": {"containers": [{"name": "runtime", "image": "python:3.12"}]}}},
+        "spec": {
+            "podTemplate": {
+                "spec": {"containers": [{"name": "runtime", "image": "python:3.12"}]}
+            }
+        },
     }
 
     def _claim(name: str) -> dict[str, Any]:
         return {
             "apiVersion": "extensions.agents.x-k8s.io/v1alpha1",
             "kind": "SandboxClaim",
-            "metadata": {"name": name, "namespace": "agents", "uid": f"uid-claim-{name}"},
+            "metadata": {
+                "name": name,
+                "namespace": "agents",
+                "uid": f"uid-claim-{name}",
+            },
             "spec": {"sandboxTemplateRef": {"name": "python-runtime"}},
         }
 
-    claims = discover_anchored_graph([template, _claim("mine"), _claim("theirs")], target_ref="SandboxClaim/agents/mine")
+    claims = discover_anchored_graph(
+        [template, _claim("mine"), _claim("theirs")],
+        target_ref="SandboxClaim/agents/mine",
+    )
     assert {(o["kind"], o["metadata"]["name"]) for o in claims.objects} == {
         ("SandboxClaim", "mine"),
         ("SandboxTemplate", "python-runtime"),
@@ -928,7 +1289,10 @@ def test_attached_objects_are_not_followed_and_a_stack_scaled_to_zero_keeps_its_
     assert claims.edges["uid:uid-tpl"] == "named_ref"
 
     # Without a target, every workload in the namespace is collected, so both stacks are.
-    whole = {(o["kind"], o["metadata"]["name"]) for o in discover_workload_graph(objects).objects}
+    whole = {
+        (o["kind"], o["metadata"]["name"])
+        for o in discover_workload_graph(objects).objects
+    }
     assert {
         ("Pod", "unrelated-jupyter-0"),
         ("Service", "jupyter"),
@@ -947,24 +1311,43 @@ def test_attached_objects_are_not_followed_and_a_stack_scaled_to_zero_keeps_its_
             "selector": {"matchLabels": {"app": "idle-model"}},
             "template": {
                 "metadata": {"labels": {"app": "idle-model"}},
-                "spec": {"containers": [{"name": "vllm", "image": "vllm/vllm-openai:v0.11.0"}]},
+                "spec": {
+                    "containers": [
+                        {"name": "vllm", "image": "vllm/vllm-openai:v0.11.0"}
+                    ]
+                },
             },
         },
     }
     idle_service = {
         "apiVersion": "v1",
         "kind": "Service",
-        "metadata": {"name": "idle-model", "namespace": "serving", "uid": "uid-idle-svc"},
+        "metadata": {
+            "name": "idle-model",
+            "namespace": "serving",
+            "uid": "uid-idle-svc",
+        },
         "spec": {"selector": {"app": "idle-model"}},
     }
     scaled_object = {
         "apiVersion": "keda.sh/v1alpha1",
         "kind": "ScaledObject",
-        "metadata": {"name": "idle-model", "namespace": "serving", "uid": "uid-idle-keda"},
+        "metadata": {
+            "name": "idle-model",
+            "namespace": "serving",
+            "uid": "uid-idle-keda",
+        },
         # KEDA's scaleTargetRef states no kind: the API defines Deployment as the default.
-        "spec": {"scaleTargetRef": {"name": "idle-model"}, "minReplicaCount": 0, "maxReplicaCount": 4},
+        "spec": {
+            "scaleTargetRef": {"name": "idle-model"},
+            "minReplicaCount": 0,
+            "maxReplicaCount": 4,
+        },
     }
-    idle = discover_anchored_graph([deployment, idle_service, scaled_object], target_ref="Deployment/serving/idle-model")
+    idle = discover_anchored_graph(
+        [deployment, idle_service, scaled_object],
+        target_ref="Deployment/serving/idle-model",
+    )
     assert {(o["kind"], o["metadata"]["name"]) for o in idle.objects} == {
         ("Deployment", "idle-model"),
         ("Service", "idle-model"),
@@ -982,16 +1365,27 @@ def test_attached_objects_are_not_followed_and_a_stack_scaled_to_zero_keeps_its_
             "name": "idle-model",
             "namespace": "serving",
             "uid": "uid-idle-monitor",
-            "ownerReferences": [{"apiVersion": "apps/v1", "kind": "Deployment", "name": "idle-model", "uid": "uid-idle"}],
+            "ownerReferences": [
+                {
+                    "apiVersion": "apps/v1",
+                    "kind": "Deployment",
+                    "name": "idle-model",
+                    "uid": "uid-idle",
+                }
+            ],
         },
-        "spec": {"selector": {"matchLabels": {"app": "idle-model"}}, "endpoints": [{"port": "metrics", "interval": "15s"}]},
+        "spec": {
+            "selector": {"matchLabels": {"app": "idle-model"}},
+            "endpoints": [{"port": "metrics", "interval": "15s"}],
+        },
     }
     other = copy.deepcopy(deployment)
     other["metadata"].update({"name": "other-model", "uid": "uid-other"})
     other["spec"]["selector"] = {"matchLabels": {"app": "other-model"}}
     other["spec"]["template"]["metadata"]["labels"] = {"app": "other-model"}
     cold = discover_anchored_graph(
-        [deployment, idle_service, scaled_object, monitor, other], target_ref="Service/serving/idle-model"
+        [deployment, idle_service, scaled_object, monitor, other],
+        target_ref="Service/serving/idle-model",
     )
     assert {(o["kind"], o["metadata"]["name"]) for o in cold.objects} == {
         ("Service", "idle-model"),
@@ -1009,8 +1403,14 @@ def _system_daemonset(name: str, image: str) -> dict[str, Any]:
     return {
         "apiVersion": "apps/v1",
         "kind": "DaemonSet",
-        "metadata": {"name": name, "namespace": "kube-system", "uid": f"uid-sys-{name}"},
-        "spec": {"template": {"spec": {"containers": [{"name": name, "image": image}]}}},
+        "metadata": {
+            "name": name,
+            "namespace": "kube-system",
+            "uid": f"uid-sys-{name}",
+        },
+        "spec": {
+            "template": {"spec": {"containers": [{"name": name, "image": image}]}}
+        },
     }
 
 
@@ -1030,16 +1430,28 @@ def test_registry_hosts_stay_whole_and_a_mirror_location_does_not_reach_the_stac
         node["metadata"]["labels"]["topology.kubernetes.io/region"] = location
         pod = _pod("qwen3-0", "gke-acme-pool-a-1", zone=zone)
         pod["spec"]["initContainers"] = [
-            {"name": "regional-gcr", "image": "us.gcr.io/acme-internal-proj/tools/fetch:1"},
+            {
+                "name": "regional-gcr",
+                "image": "us.gcr.io/acme-internal-proj/tools/fetch:1",
+            },
             {"name": "plain-gcr", "image": "gcr.io/acme-internal-proj/fetch:1"},
-            {"name": "artifact-registry", "image": "us-docker.pkg.dev/acme-internal-proj/repo/fetch:1"},
+            {
+                "name": "artifact-registry",
+                "image": "us-docker.pkg.dev/acme-internal-proj/repo/fetch:1",
+            },
             {"name": "gke-addon", "image": "gke.gcr.io/addon/sidecar:1"},
             {"name": "upstream", "image": "registry.k8s.io/pause:3.10"},
         ]
         netd = _system_daemonset(
-            "netd", f"{location}-artifactregistry.gcr.io/gke-release/gke-release/netd:{netd_tag}@{digest}"
+            "netd",
+            f"{location}-artifactregistry.gcr.io/gke-release/gke-release/netd:{netd_tag}@{digest}",
         )
-        snap = RawClusterSnapshot(cluster_id=f"cid-{location}", nodes=[node], objects=[pod], cluster_infra=[netd])
+        snap = RawClusterSnapshot(
+            cluster_id=f"cid-{location}",
+            nodes=[node],
+            objects=[pod],
+            cluster_infra=[netd],
+        )
         raw = build_k8s_stack_record(snap, scrub=False)
         return raw, raw.anonymize()
 
@@ -1052,25 +1464,46 @@ def test_registry_hosts_stay_whole_and_a_mirror_location_does_not_reach_the_stac
             assert private not in dumped, private
 
     # The mirror keeps its host and its public repository path. Only the location is withheld.
-    netd_image = objects_of(pub_us, "DaemonSet")[0]["spec"]["template"]["spec"]["containers"][0]["image"]
+    netd_image = objects_of(pub_us, "DaemonSet")[0]["spec"]["template"]["spec"][
+        "containers"
+    ][0]["image"]
     assert re.fullmatch(
         rf"<REDACTED_LOCATION:[0-9a-f]{{12}}>-artifactregistry\.gcr\.io/gke-release/gke-release/netd:v1\.2\.3@{digest}",
         netd_image,
     ), netd_image
 
-    images = {c["name"]: c["image"] for c in objects_of(pub_us, "Pod")[0]["spec"]["initContainers"]}
+    images = {
+        c["name"]: c["image"]
+        for c in objects_of(pub_us, "Pod")[0]["spec"]["initContainers"]
+    }
     # A host that names the owning project loses host and project together, never half a host.
-    assert re.fullmatch(r"<REDACTED_REGISTRY:[0-9a-f]{12}>/tools/fetch:1", images["regional-gcr"]), images
-    assert re.fullmatch(r"<REDACTED_REGISTRY:[0-9a-f]{12}>/fetch:1", images["plain-gcr"]), images
-    assert re.fullmatch(r"<REDACTED_REGISTRY:[0-9a-f]{12}>/repo/fetch:1", images["artifact-registry"]), images
+    assert re.fullmatch(
+        r"<REDACTED_REGISTRY:[0-9a-f]{12}>/tools/fetch:1", images["regional-gcr"]
+    ), images
+    assert re.fullmatch(
+        r"<REDACTED_REGISTRY:[0-9a-f]{12}>/fetch:1", images["plain-gcr"]
+    ), images
+    assert re.fullmatch(
+        r"<REDACTED_REGISTRY:[0-9a-f]{12}>/repo/fetch:1", images["artifact-registry"]
+    ), images
     # `gcr.io/` inside another host name is not a registry-and-project prefix.
     assert images["gke-addon"] == "gke.gcr.io/addon/sidecar:1"
     assert images["upstream"] == "registry.k8s.io/pause:3.10"
     # Three different private prefixes stay three different aliases.
-    assert len({images[k].split("/")[0] for k in ("regional-gcr", "plain-gcr", "artifact-registry")}) == 3
+    assert (
+        len(
+            {
+                images[k].split("/")[0]
+                for k in ("regional-gcr", "plain-gcr", "artifact-registry")
+            }
+        )
+        == 3
+    )
 
     # The same stack in two regions has one stack hash. A different system image still changes it.
-    assert raw_us.stack_hash == pub_us.stack_hash == raw_eu.stack_hash == pub_eu.stack_hash
+    assert (
+        raw_us.stack_hash == pub_us.stack_hash == raw_eu.stack_hash == pub_eu.stack_hash
+    )
     raw_newer, _pub_newer = _record("us-east1", netd_tag="v1.2.4")
     assert raw_newer.stack_hash != raw_us.stack_hash
 
@@ -1088,13 +1521,20 @@ def test_gke_labels_that_name_an_object_carry_that_objects_alias():
         "spec": {
             "selector": {"matchLabels": {"team": "blue"}},
             "targetPorts": [{"number": 8000}],
-            "endpointPickerRef": {"name": "acme-chat-pool-epp", "port": {"number": 9002}},
+            "endpointPickerRef": {
+                "name": "acme-chat-pool-epp",
+                "port": {"number": 9002},
+            },
         },
     }
     epp_service = {
         "apiVersion": "v1",
         "kind": "Service",
-        "metadata": {"name": "acme-chat-pool-epp", "namespace": NS, "uid": "uid-epp-svc"},
+        "metadata": {
+            "name": "acme-chat-pool-epp",
+            "namespace": NS,
+            "uid": "uid-epp-svc",
+        },
         "spec": {"selector": {"app": "epp"}, "ports": [{"port": 9002}]},
     }
     generated_service = {
@@ -1105,7 +1545,9 @@ def test_gke_labels_that_name_an_object_carry_that_objects_alias():
             "namespace": NS,
             "uid": "uid-gen-svc",
             "labels": {"networking.gke.io/inference-pool-name": "acme-chat-pool"},
-            "annotations": {"networking.gke.io/inference-extension-ref-name": "acme-chat-pool-epp"},
+            "annotations": {
+                "networking.gke.io/inference-extension-ref-name": "acme-chat-pool-epp"
+            },
             "ownerReferences": [
                 {
                     "apiVersion": "inference.networking.k8s.io/v1",
@@ -1155,13 +1597,24 @@ def test_gke_labels_that_name_an_object_carry_that_objects_alias():
     neg_out = objects_of(pub, "ServiceNetworkEndpointGroup")[0]
 
     # Each label can be followed to the object it names.
-    assert generated_out["metadata"]["labels"]["networking.gke.io/inference-pool-name"] == pool_out["metadata"]["name"]
     assert (
-        generated_out["metadata"]["annotations"]["networking.gke.io/inference-extension-ref-name"]
+        generated_out["metadata"]["labels"]["networking.gke.io/inference-pool-name"]
+        == pool_out["metadata"]["name"]
+    )
+    assert (
+        generated_out["metadata"]["annotations"][
+            "networking.gke.io/inference-extension-ref-name"
+        ]
         == epp_out["metadata"]["name"]
     )
     assert pool_out["spec"]["endpointPickerRef"]["name"] == epp_out["metadata"]["name"]
-    assert neg_out["metadata"]["labels"]["networking.gke.io/service-name"] == generated_out["metadata"]["name"]
+    assert (
+        neg_out["metadata"]["labels"]["networking.gke.io/service-name"]
+        == generated_out["metadata"]["name"]
+    )
     # Other labels of the same controller name no object and stay as written.
     assert neg_out["metadata"]["labels"]["networking.gke.io/service-port"] == "8000"
-    assert neg_out["metadata"]["labels"]["networking.gke.io/managed-by"] == "neg-controller"
+    assert (
+        neg_out["metadata"]["labels"]["networking.gke.io/managed-by"]
+        == "neg-controller"
+    )

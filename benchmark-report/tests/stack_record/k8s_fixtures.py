@@ -26,7 +26,10 @@ import json
 import urllib.parse
 from typing import Any
 
-from llmd_benchmark_report.artifacts.stack_record.collector.k8s_client import KubectlReader, RawClusterSnapshot
+from llmd_benchmark_report.artifacts.stack_record.collector.k8s_client import (
+    KubectlReader,
+    RawClusterSnapshot,
+)
 
 
 def h100_node(name: str = "gke-prod-h100-pool-01") -> dict[str, Any]:
@@ -68,16 +71,27 @@ def llmd_pd_objects() -> list[dict[str, Any]]:
     gw = {
         "apiVersion": "gateway.networking.k8s.io/v1",
         "kind": "Gateway",
-        "metadata": {"name": "llm-d-gw", "namespace": "gateway-system", "uid": "uid-gw-1"},
+        "metadata": {
+            "name": "llm-d-gw",
+            "namespace": "gateway-system",
+            "uid": "uid-gw-1",
+        },
         "spec": {
             "gatewayClassName": "gke-l7-rilb",
-            "listeners": [{"name": "http", "hostname": "qwen3.bench.internal", "port": 80}],
+            "listeners": [
+                {"name": "http", "hostname": "qwen3.bench.internal", "port": 80}
+            ],
         },
     }
     route = {
         "apiVersion": "gateway.networking.k8s.io/v1",
         "kind": "HTTPRoute",
-        "metadata": {"name": "qwen3-route", "namespace": "llm-d-prod", "uid": "uid-route-1", "generation": 1},
+        "metadata": {
+            "name": "qwen3-route",
+            "namespace": "llm-d-prod",
+            "uid": "uid-route-1",
+            "generation": 1,
+        },
         "spec": {
             "parentRefs": [{"name": "llm-d-gw", "namespace": "gateway-system"}],
             "hostnames": ["qwen3.bench.internal"],
@@ -98,7 +112,12 @@ def llmd_pd_objects() -> list[dict[str, Any]]:
     pool = {
         "apiVersion": "inference.networking.k8s.io/v1",
         "kind": "InferencePool",
-        "metadata": {"name": "qwen3-pool", "namespace": "llm-d-prod", "uid": "uid-pool-1", "generation": 1},
+        "metadata": {
+            "name": "qwen3-pool",
+            "namespace": "llm-d-prod",
+            "uid": "uid-pool-1",
+            "generation": 1,
+        },
         "spec": {
             "selector": {"llm-d.ai/model": "qwen3-32b", "llm-d.ai/role": "decode"},
             "endpointPickerRef": {"name": "qwen3-epp-svc", "port": {"number": 9002}},
@@ -107,7 +126,11 @@ def llmd_pd_objects() -> list[dict[str, Any]]:
     epp_svc = {
         "apiVersion": "v1",
         "kind": "Service",
-        "metadata": {"name": "qwen3-epp-svc", "namespace": "llm-d-prod", "uid": "uid-eppsvc-1"},
+        "metadata": {
+            "name": "qwen3-epp-svc",
+            "namespace": "llm-d-prod",
+            "uid": "uid-eppsvc-1",
+        },
         "spec": {"selector": {"app.kubernetes.io/component": "epp"}},
     }
     epp_cm = {
@@ -165,12 +188,19 @@ def llmd_pd_objects() -> list[dict[str, Any]]:
         },
         "status": {
             "phase": "Running",
-            "conditions": [{"type": "Ready", "status": "True", "lastTransitionTime": "2026-12-04T09:00:00Z"}],
+            "conditions": [
+                {
+                    "type": "Ready",
+                    "status": "True",
+                    "lastTransitionTime": "2026-12-04T09:00:00Z",
+                }
+            ],
             "containerStatuses": [
                 {
                     "name": "epp",
                     "restartCount": 0,
-                    "imageID": "ghcr.io/llm-d/llm-d-inference-scheduler@sha256:" + "e" * 64,
+                    "imageID": "ghcr.io/llm-d/llm-d-inference-scheduler@sha256:"
+                    + "e" * 64,
                 }
             ],
         },
@@ -185,9 +215,20 @@ def llmd_pd_objects() -> list[dict[str, Any]]:
             "uid": "uid-dset-1",
             "generation": 2,
             # Cyclic ownerRef pointing to itself (Argo CD #26783 regression trap).
-            "ownerReferences": [{"kind": "DisaggregatedSet", "name": "qwen3-pd-stack", "uid": "uid-dset-1"}],
+            "ownerReferences": [
+                {
+                    "kind": "DisaggregatedSet",
+                    "name": "qwen3-pd-stack",
+                    "uid": "uid-dset-1",
+                }
+            ],
         },
-        "spec": {"roles": [{"name": "prefill", "replicas": 1}, {"name": "decode", "replicas": 1}]},
+        "spec": {
+            "roles": [
+                {"name": "prefill", "replicas": 1},
+                {"name": "decode", "replicas": 1},
+            ]
+        },
     }
     vllm_cm = {
         "apiVersion": "v1",
@@ -269,7 +310,13 @@ def llmd_pd_objects() -> list[dict[str, Any]]:
         },
         "status": {
             "phase": "Running",
-            "conditions": [{"type": "Ready", "status": "True", "lastTransitionTime": "2026-12-04T09:00:00Z"}],
+            "conditions": [
+                {
+                    "type": "Ready",
+                    "status": "True",
+                    "lastTransitionTime": "2026-12-04T09:00:00Z",
+                }
+            ],
             "initContainerStatuses": [
                 {
                     "name": "sysctl-tuning",
@@ -318,14 +365,23 @@ def llmd_pd_objects() -> list[dict[str, Any]]:
                     "name": "vllm",
                     "image": "vllm/vllm-openai:v0.26.0",
                     "command": ["vllm", "serve", "Qwen/Qwen3-32B"],
-                    "args": ["--tensor-parallel-size=4", '--kv-transfer-config={"kv_role":"kv_producer"}'],
+                    "args": [
+                        "--tensor-parallel-size=4",
+                        '--kv-transfer-config={"kv_role":"kv_producer"}',
+                    ],
                     "resources": {"limits": {"nvidia.com/gpu": "4"}},
                 }
             ],
         },
         "status": {
             "phase": "Running",
-            "conditions": [{"type": "Ready", "status": "True", "lastTransitionTime": "2026-12-04T09:00:00Z"}],
+            "conditions": [
+                {
+                    "type": "Ready",
+                    "status": "True",
+                    "lastTransitionTime": "2026-12-04T09:00:00Z",
+                }
+            ],
             "containerStatuses": [
                 {
                     "name": "vllm",
@@ -338,7 +394,11 @@ def llmd_pd_objects() -> list[dict[str, Any]]:
     hpa = {
         "apiVersion": "autoscaling/v2",
         "kind": "HorizontalPodAutoscaler",
-        "metadata": {"name": "qwen3-hpa", "namespace": "llm-d-prod", "uid": "uid-hpa-1"},
+        "metadata": {
+            "name": "qwen3-hpa",
+            "namespace": "llm-d-prod",
+            "uid": "uid-hpa-1",
+        },
         "spec": {
             "scaleTargetRef": {
                 "apiVersion": "disaggregatedset.x-k8s.io/v1",
@@ -353,14 +413,26 @@ def llmd_pd_objects() -> list[dict[str, Any]]:
     unrelated_pod = {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {"name": "unrelated-jupyter-0", "namespace": "llm-d-prod", "uid": "uid-unrelated-1"},
-        "spec": {"containers": [{"name": "jupyter", "image": "jupyter/minimal-notebook:latest"}]},
+        "metadata": {
+            "name": "unrelated-jupyter-0",
+            "namespace": "llm-d-prod",
+            "uid": "uid-unrelated-1",
+        },
+        "spec": {
+            "containers": [
+                {"name": "jupyter", "image": "jupyter/minimal-notebook:latest"}
+            ]
+        },
         "status": {"phase": "Running"},
     }
     unrelated_cm = {
         "apiVersion": "v1",
         "kind": "ConfigMap",
-        "metadata": {"name": "unrelated-harness-script", "namespace": "llm-d-prod", "uid": "uid-unrelated-cm"},
+        "metadata": {
+            "name": "unrelated-harness-script",
+            "namespace": "llm-d-prod",
+            "uid": "uid-unrelated-cm",
+        },
         "data": {"agentx_micro.py": "print('unrelated script owned by bench-user')"},
     }
 
@@ -381,23 +453,36 @@ def llmd_pd_objects() -> list[dict[str, Any]]:
     ]
 
 
-def infra_baseline() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+def infra_baseline() -> tuple[
+    list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]
+]:
     """Return (nodes, objects, cluster_infra) for a GKE H100 llm-d P/D cluster with its
     cluster-scoped classes and system-namespace controller workloads."""
     node_a = h100_node("gke-prod-h100-pool-01")
     node_a["metadata"]["labels"]["cloud.google.com/gke-dpv2-enabled"] = "true"
     node_a["metadata"]["labels"]["cloud.google.com/gke-gvnic"] = "true"
-    node_a["metadata"]["labels"]["cloud.google.com/gke-boot-disk"] = "hyperdisk-balanced"
+    node_a["metadata"]["labels"]["cloud.google.com/gke-boot-disk"] = (
+        "hyperdisk-balanced"
+    )
 
     objs = llmd_pd_objects()
     for o in objs:
         if o.get("kind") == "Pod" and o["metadata"]["name"] == "qwen3-decode-0":
-            o["metadata"].setdefault("annotations", {})["gke-gcsfuse/memory-limit"] = "4Gi"
+            o["metadata"].setdefault("annotations", {})["gke-gcsfuse/memory-limit"] = (
+                "4Gi"
+            )
             o["metadata"]["annotations"]["cloud.google.com/custom-mtu"] = "1460"
-            o["spec"]["containers"][0]["env"].append({"name": "CUSTOM_SCHED_WINDOW", "value": "50"})
+            o["spec"]["containers"][0]["env"].append(
+                {"name": "CUSTOM_SCHED_WINDOW", "value": "50"}
+            )
 
     def _workload(
-        kind: str, name: str, namespace: str, container: str, image: str, args: list[str] | None = None
+        kind: str,
+        name: str,
+        namespace: str,
+        container: str,
+        image: str,
+        args: list[str] | None = None,
     ) -> dict[str, Any]:
         c: dict[str, Any] = {"name": container, "image": image}
         if args:
@@ -405,7 +490,11 @@ def infra_baseline() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[d
         return {
             "apiVersion": "apps/v1",
             "kind": kind,
-            "metadata": {"name": name, "namespace": namespace, "uid": f"uid-sys-{name}"},
+            "metadata": {
+                "name": name,
+                "namespace": namespace,
+                "uid": f"uid-sys-{name}",
+            },
             "spec": {"template": {"spec": {"containers": [c]}}},
         }
 
@@ -452,7 +541,13 @@ def infra_baseline() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[d
             "gcs-fuse-csi-driver",
             "gke.gcr.io/gcs-fuse-csi-driver:v1.8.0",
         ),
-        _workload("DaemonSet", "anetd", "kube-system", "cilium-agent", "gke.gcr.io/anetd:v1.32.2"),
+        _workload(
+            "DaemonSet",
+            "anetd",
+            "kube-system",
+            "cilium-agent",
+            "gke.gcr.io/anetd:v1.32.2",
+        ),
     ]
     return [node_a], objs, cluster_infra
 
@@ -485,14 +580,20 @@ def tpu_v6e_snapshot() -> RawClusterSnapshot:
         },
         "spec": {
             "providerID": "gce://proj-shared-ai-dev/us-east5-a/gke-tpu-node-1",
-            "taints": [{"key": "google.com/tpu", "value": "present", "effect": "NoSchedule"}],
+            "taints": [
+                {"key": "google.com/tpu", "value": "present", "effect": "NoSchedule"}
+            ],
         },
         "status": {
             "capacity": {"google.com/tpu": "4", "cpu": "192"},
             "allocatable": {"google.com/tpu": "4", "cpu": "190"},
             "addresses": [{"type": "InternalIP", "address": "10.128.44.99"}],
             "images": [
-                {"names": ["us-docker.pkg.dev/internal-corp-proj/secret-internal-img:latest"]},
+                {
+                    "names": [
+                        "us-docker.pkg.dev/internal-corp-proj/secret-internal-img:latest"
+                    ]
+                },
                 {"names": ["r1a-pod1-ctlrack1-mach1:5000/inference/vllm-tpu:nightly"]},
             ],
             "conditions": [
@@ -546,7 +647,8 @@ def tpu_v6e_snapshot() -> RawClusterSnapshot:
             "containers": [
                 {
                     "name": "vllm-tpu",
-                    "image": "r1a-pod1-ctlrack1-mach1:5000/inference/vllm-tpu:v0.11@sha256:" + "a" * 64,
+                    "image": "r1a-pod1-ctlrack1-mach1:5000/inference/vllm-tpu:v0.11@sha256:"
+                    + "a" * 64,
                     "args": [
                         "vllm",
                         "serve",
@@ -563,7 +665,10 @@ def tpu_v6e_snapshot() -> RawClusterSnapshot:
                         },
                         {"name": "MODEL_IMPL_TYPE", "value": "vllm"},
                         {"name": "MAX_TOKENS", "value": "8192"},
-                        {"name": "PRIVATE_BUCKET", "value": "gs://bench-logs/private-run-99"},
+                        {
+                            "name": "PRIVATE_BUCKET",
+                            "value": "gs://bench-logs/private-run-99",
+                        },
                     ],
                     "resources": {"limits": {"google.com/tpu": "4"}},
                 }
@@ -575,7 +680,8 @@ def tpu_v6e_snapshot() -> RawClusterSnapshot:
             "containerStatuses": [
                 {
                     "name": "vllm-tpu",
-                    "imageID": "r1a-pod1-ctlrack1-mach1:5000/inference/vllm-tpu@sha256:" + "a" * 64,
+                    "imageID": "r1a-pod1-ctlrack1-mach1:5000/inference/vllm-tpu@sha256:"
+                    + "a" * 64,
                 }
             ],
         },
@@ -588,13 +694,22 @@ def tpu_v6e_snapshot() -> RawClusterSnapshot:
     secret = {
         "apiVersion": "v1",
         "kind": "Secret",
-        "metadata": {"name": "hf-secret", "namespace": "tpu-bench-ns", "uid": "sec-uid-1"},
+        "metadata": {
+            "name": "hf-secret",
+            "namespace": "tpu-bench-ns",
+            "uid": "sec-uid-1",
+        },
         "data": {"HF_TOKEN": "hf_SuperSecretToken1234567890"},
     }
 
     return RawClusterSnapshot(
         cluster_id="kube-sys-uid-tpu-v6e-slice-99",
-        server_version={"major": "1", "minor": "34", "gitVersion": "v1.34.1-gke.100", "platform": "linux/amd64"},
+        server_version={
+            "major": "1",
+            "minor": "34",
+            "gitVersion": "v1.34.1-gke.100",
+            "platform": "linux/amd64",
+        },
         nodes=[node, node_b],
         objects=[pod, pod_b, secret],
     )
@@ -607,7 +722,9 @@ class SequenceReader:
         self._snaps = list(snapshots)
         self.calls = 0
 
-    def snapshot(self, *, namespaces: list[str], label_selector: str | None = None) -> RawClusterSnapshot:
+    def snapshot(
+        self, *, namespaces: list[str], label_selector: str | None = None
+    ) -> RawClusterSnapshot:
         snap = self._snaps[min(self.calls, len(self._snaps) - 1)]
         self.calls += 1
         out = copy.deepcopy(snap)
@@ -628,11 +745,31 @@ FAKE_API_RESOURCES: dict[str, tuple[str, str, str, bool]] = {
     "statefulsets.apps": ("StatefulSet", "apps", "apps/v1", True),
     "daemonsets.apps": ("DaemonSet", "apps", "apps/v1", True),
     "jobs.batch": ("Job", "batch", "batch/v1", True),
-    "endpointslices.discovery.k8s.io": ("EndpointSlice", "discovery.k8s.io", "discovery.k8s.io/v1", True),
-    "horizontalpodautoscalers.autoscaling": ("HorizontalPodAutoscaler", "autoscaling", "autoscaling/v2", True),
+    "endpointslices.discovery.k8s.io": (
+        "EndpointSlice",
+        "discovery.k8s.io",
+        "discovery.k8s.io/v1",
+        True,
+    ),
+    "horizontalpodautoscalers.autoscaling": (
+        "HorizontalPodAutoscaler",
+        "autoscaling",
+        "autoscaling/v2",
+        True,
+    ),
     "events.events.k8s.io": ("Event", "events.k8s.io", "events.k8s.io/v1", True),
-    "gateways.gateway.networking.k8s.io": ("Gateway", "gateway.networking.k8s.io", "gateway.networking.k8s.io/v1", True),
-    "httproutes.gateway.networking.k8s.io": ("HTTPRoute", "gateway.networking.k8s.io", "gateway.networking.k8s.io/v1", True),
+    "gateways.gateway.networking.k8s.io": (
+        "Gateway",
+        "gateway.networking.k8s.io",
+        "gateway.networking.k8s.io/v1",
+        True,
+    ),
+    "httproutes.gateway.networking.k8s.io": (
+        "HTTPRoute",
+        "gateway.networking.k8s.io",
+        "gateway.networking.k8s.io/v1",
+        True,
+    ),
     "inferencepools.inference.networking.k8s.io": (
         "InferencePool",
         "inference.networking.k8s.io",
@@ -657,8 +794,18 @@ FAKE_API_RESOURCES: dict[str, tuple[str, str, str, bool]] = {
         "gateway.networking.k8s.io/v1",
         False,
     ),
-    "storageclasses.storage.k8s.io": ("StorageClass", "storage.k8s.io", "storage.k8s.io/v1", False),
-    "runtimeclasses.node.k8s.io": ("RuntimeClass", "node.k8s.io", "node.k8s.io/v1", False),
+    "storageclasses.storage.k8s.io": (
+        "StorageClass",
+        "storage.k8s.io",
+        "storage.k8s.io/v1",
+        False,
+    ),
+    "runtimeclasses.node.k8s.io": (
+        "RuntimeClass",
+        "node.k8s.io",
+        "node.k8s.io/v1",
+        False,
+    ),
 }
 
 
@@ -699,21 +846,46 @@ class FakeKubectlReader(KubectlReader):
     def _run(self, args: list[str]) -> tuple[int, str, str]:
         self.calls.append(list(args))
         if self.unreachable:
-            return 1, "", "The connection to the server 10.0.0.1 was refused - did you specify the right host or port?"
+            return (
+                1,
+                "",
+                "The connection to the server 10.0.0.1 was refused - did you specify the right host or port?",
+            )
         if args[:1] == ["version"]:
-            return 0, json.dumps({"clientVersion": {"gitVersion": "v1.32.0"}, "serverVersion": self.server_version}), ""
+            return (
+                0,
+                json.dumps(
+                    {
+                        "clientVersion": {"gitVersion": "v1.32.0"},
+                        "serverVersion": self.server_version,
+                    }
+                ),
+                "",
+            )
         if args[:3] == ["get", "namespace", "kube-system"]:
             return (
                 0,
                 json.dumps(
-                    {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "kube-system", "uid": self.kube_system_uid}}
+                    {
+                        "apiVersion": "v1",
+                        "kind": "Namespace",
+                        "metadata": {
+                            "name": "kube-system",
+                            "uid": self.kube_system_uid,
+                        },
+                    }
                 ),
                 "",
             )
         if args[:1] == ["api-resources"]:
             lines = [
                 f"{res.split('.', 1)[0]}   {api_version}   {'true' if namespaced else 'false'}   {kind}   get,list,watch"
-                for res, (kind, _group, api_version, namespaced) in FAKE_API_RESOURCES.items()
+                for res, (
+                    kind,
+                    _group,
+                    api_version,
+                    namespaced,
+                ) in FAKE_API_RESOURCES.items()
             ]
             return 0, "\n".join(lines) + "\n", ""
         if args[:1] == ["get"]:
@@ -735,12 +907,23 @@ class FakeKubectlReader(KubectlReader):
                     f'Error from server (Forbidden): {short} is forbidden: User "bench-runner" cannot list resource "{short}"',
                 )
             if resource not in FAKE_API_RESOURCES:
-                return 1, "", f'error: the server doesn\'t have a resource type "{resource.split(".", 1)[0]}"'
+                return (
+                    1,
+                    "",
+                    f'error: the server doesn\'t have a resource type "{resource.split(".", 1)[0]}"',
+                )
             kind, group, _api_version, _namespaced = FAKE_API_RESOURCES[resource]
-            wanted = dict(pair.split("=", 1) for pair in selector.split(",")) if selector else {}
+            wanted = (
+                dict(pair.split("=", 1) for pair in selector.split(","))
+                if selector
+                else {}
+            )
             items = []
             for obj in self.objects:
-                if obj.get("kind") != kind or str(obj.get("apiVersion") or "").rpartition("/")[0] != group:
+                if (
+                    obj.get("kind") != kind
+                    or str(obj.get("apiVersion") or "").rpartition("/")[0] != group
+                ):
                     continue
                 meta = obj.get("metadata") or {}
                 if namespace and meta.get("namespace") != namespace:
@@ -749,7 +932,11 @@ class FakeKubectlReader(KubectlReader):
                 if any(labels.get(k) != v for k, v in wanted.items()):
                     continue
                 items.append(copy.deepcopy(obj))
-            return 0, json.dumps({"apiVersion": "v1", "kind": "List", "items": items}), ""
+            return (
+                0,
+                json.dumps({"apiVersion": "v1", "kind": "List", "items": items}),
+                "",
+            )
         return 1, "", f"error: unknown command {args!r}"
 
 
@@ -762,12 +949,36 @@ EXTRA_FAKE_API_TYPES: dict[str, tuple[str, str, str, bool, tuple[str, ...]]] = {
     "resourcequotas": ("ResourceQuota", "", "v1", True, _RW),
     "namespaces": ("Namespace", "", "v1", False, _RW),
     "leases.coordination.k8s.io": ("Lease", "coordination.k8s.io", "v1", True, _RW),
-    "rolebindings.rbac.authorization.k8s.io": ("RoleBinding", "rbac.authorization.k8s.io", "v1", True, _RW),
-    "networkpolicies.networking.k8s.io": ("NetworkPolicy", "networking.k8s.io", "v1", True, _RW),
+    "rolebindings.rbac.authorization.k8s.io": (
+        "RoleBinding",
+        "rbac.authorization.k8s.io",
+        "v1",
+        True,
+        _RW,
+    ),
+    "networkpolicies.networking.k8s.io": (
+        "NetworkPolicy",
+        "networking.k8s.io",
+        "v1",
+        True,
+        _RW,
+    ),
     "poddisruptionbudgets.policy": ("PodDisruptionBudget", "policy", "v1", True, _RW),
     "controllerrevisions.apps": ("ControllerRevision", "apps", "v1", True, _RW),
-    "pods.metrics.k8s.io": ("PodMetrics", "metrics.k8s.io", "v1beta1", True, ("get", "list")),
-    "grpcroutes.gateway.networking.k8s.io": ("GRPCRoute", "gateway.networking.k8s.io", "v1", True, _RW),
+    "pods.metrics.k8s.io": (
+        "PodMetrics",
+        "metrics.k8s.io",
+        "v1beta1",
+        True,
+        ("get", "list"),
+    ),
+    "grpcroutes.gateway.networking.k8s.io": (
+        "GRPCRoute",
+        "gateway.networking.k8s.io",
+        "v1",
+        True,
+        _RW,
+    ),
 }
 
 
@@ -785,7 +996,8 @@ class FakeApiServer:
         self,
         objects: list[dict[str, Any]],
         *,
-        extra_types: dict[str, tuple[str, str, str, bool, tuple[str, ...]]] | None = None,
+        extra_types: dict[str, tuple[str, str, str, bool, tuple[str, ...]]]
+        | None = None,
         aggregated: bool = True,
         server_version: dict[str, Any] | None = None,
         kube_system_uid: str = "kube-system-uid-fake",
@@ -793,7 +1005,12 @@ class FakeApiServer:
         self.objects = objects
         self.types: dict[str, tuple[str, str, str, bool, tuple[str, ...]]] = {
             name: (kind, group, api_version.rpartition("/")[2], namespaced, _RW)
-            for name, (kind, group, api_version, namespaced) in FAKE_API_RESOURCES.items()
+            for name, (
+                kind,
+                group,
+                api_version,
+                namespaced,
+            ) in FAKE_API_RESOURCES.items()
         }
         self.types.update(EXTRA_FAKE_API_TYPES)
         self.types.update(extra_types or {})
@@ -847,17 +1064,32 @@ class FakeApiServer:
                             "resources": [
                                 {
                                     "resource": name.split(".", 1)[0],
-                                    "responseKind": {"group": group, "version": version, "kind": self.types[name][0]},
-                                    "scope": "Namespaced" if self.types[name][3] else "Cluster",
+                                    "responseKind": {
+                                        "group": group,
+                                        "version": version,
+                                        "kind": self.types[name][0],
+                                    },
+                                    "scope": "Namespaced"
+                                    if self.types[name][3]
+                                    else "Cluster",
                                     "verbs": list(self.types[name][4]),
-                                    "subresources": [{"subresource": "status", "verbs": ["get", "patch", "update"]}],
+                                    "subresources": [
+                                        {
+                                            "subresource": "status",
+                                            "verbs": ["get", "patch", "update"],
+                                        }
+                                    ],
                                 }
                                 for name in sorted(names)
                             ],
                         }
                     )
                 items.append({"metadata": {"name": group}, "versions": versions})
-            return {"kind": "APIGroupDiscoveryList", "apiVersion": "apidiscovery.k8s.io/v2", "items": items}
+            return {
+                "kind": "APIGroupDiscoveryList",
+                "apiVersion": "apidiscovery.k8s.io/v2",
+                "items": items,
+            }
         if root == "/api":
             return {"kind": "APIVersions", "versions": ["v1"]}
         groups = sorted({g for g, _v in by_gv if g})
@@ -867,9 +1099,15 @@ class FakeApiServer:
             "groups": [
                 {
                     "name": group,
-                    "versions": [{"groupVersion": f"{group}/{v}", "version": v} for g, v in sorted(by_gv) if g == group],
+                    "versions": [
+                        {"groupVersion": f"{group}/{v}", "version": v}
+                        for g, v in sorted(by_gv)
+                        if g == group
+                    ],
                     "preferredVersion": next(
-                        {"groupVersion": f"{group}/{v}", "version": v} for g, v in sorted(by_gv) if g == group
+                        {"groupVersion": f"{group}/{v}", "version": v}
+                        for g, v in sorted(by_gv)
+                        if g == group
                     ),
                 }
                 for group in groups
@@ -881,9 +1119,27 @@ class FakeApiServer:
         for name in sorted(self._by_group_version().get((group, version), [])):
             kind, _g, _v, namespaced, verbs = self.types[name]
             plural = name.split(".", 1)[0]
-            resources.append({"name": plural, "namespaced": namespaced, "kind": kind, "verbs": list(verbs)})
-            resources.append({"name": f"{plural}/status", "namespaced": namespaced, "kind": kind, "verbs": ["get"]})
-        return {"kind": "APIResourceList", "groupVersion": f"{group}/{version}" if group else version, "resources": resources}
+            resources.append(
+                {
+                    "name": plural,
+                    "namespaced": namespaced,
+                    "kind": kind,
+                    "verbs": list(verbs),
+                }
+            )
+            resources.append(
+                {
+                    "name": f"{plural}/status",
+                    "namespaced": namespaced,
+                    "kind": kind,
+                    "verbs": ["get"],
+                }
+            )
+        return {
+            "kind": "APIResourceList",
+            "groupVersion": f"{group}/{version}" if group else version,
+            "resources": resources,
+        }
 
     def get(self, path: str, *, accept: str = "application/json") -> tuple[int, bytes]:
         self.requests.append(path)
@@ -897,7 +1153,11 @@ class FakeApiServer:
         if url.path in ("/api", "/apis"):
             return 200, json.dumps(self._discovery(url.path, accept)).encode()
         if url.path == "/api/v1/namespaces/kube-system":
-            ns = {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "kube-system", "uid": self.kube_system_uid}}
+            ns = {
+                "apiVersion": "v1",
+                "kind": "Namespace",
+                "metadata": {"name": "kube-system", "uid": self.kube_system_uid},
+            }
             return 200, json.dumps(ns).encode()
         if parts[:1] == ["api"]:
             group, rest = "", parts[1:]
@@ -905,7 +1165,13 @@ class FakeApiServer:
             group, rest = parts[1], parts[2:]
         else:
             return 404, json.dumps(
-                {"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "NotFound", "code": 404}
+                {
+                    "kind": "Status",
+                    "apiVersion": "v1",
+                    "status": "Failure",
+                    "reason": "NotFound",
+                    "code": 404,
+                }
             ).encode()
         version, rest = rest[0], rest[1:]
         if not rest:
@@ -918,7 +1184,13 @@ class FakeApiServer:
         name = f"{plural}.{group}" if group else plural
         if name not in self.types or self.types[name][2] != version:
             return 404, json.dumps(
-                {"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "NotFound", "code": 404}
+                {
+                    "kind": "Status",
+                    "apiVersion": "v1",
+                    "status": "Failure",
+                    "reason": "NotFound",
+                    "code": 404,
+                }
             ).encode()
         scoped = f"{namespace}/{name}" if namespace else name
         if name in self.forbidden or scoped in self.forbidden:
@@ -934,7 +1206,11 @@ class FakeApiServer:
             }
             return 403, json.dumps(status).encode()
         kind = self.types[name][0]
-        wanted = dict(pair.split("=", 1) for pair in query["labelSelector"].split(",")) if query.get("labelSelector") else {}
+        wanted = (
+            dict(pair.split("=", 1) for pair in query["labelSelector"].split(","))
+            if query.get("labelSelector")
+            else {}
+        )
         matched = []
         for obj in self.objects:
             api_version = str(obj.get("apiVersion") or "")
@@ -984,7 +1260,13 @@ def string_pointers(node: Any, wanted: str, prefix: str = "") -> list[str]:
     out: list[str] = []
     if isinstance(node, dict):
         for k, v in node.items():
-            out.extend(string_pointers(v, wanted, f"{prefix}/{str(k).replace('~', '~0').replace('/', '~1')}"))
+            out.extend(
+                string_pointers(
+                    v,
+                    wanted,
+                    f"{prefix}/{str(k).replace('~', '~0').replace('/', '~1')}",
+                )
+            )
     elif isinstance(node, list):
         for i, item in enumerate(node):
             out.extend(string_pointers(item, wanted, f"{prefix}/{i}"))

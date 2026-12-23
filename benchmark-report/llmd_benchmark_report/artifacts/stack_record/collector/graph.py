@@ -76,7 +76,9 @@ class AnchorSpec:
             return cls(kind=parts[0], namespace=parts[1], name=parts[2])
         if len(parts) == 2:
             return cls(kind=parts[0], name=parts[1])
-        raise ValueError(f"Invalid target_ref {ref!r}; expected 'Kind/namespace/name' or 'Kind/name'")
+        raise ValueError(
+            f"Invalid target_ref {ref!r}; expected 'Kind/namespace/name' or 'Kind/name'"
+        )
 
 
 @dataclass
@@ -182,7 +184,9 @@ def _resolve_target_url_anchors(
             if name == svc_name and (svc_ns is None or ns == svc_ns):
                 _add(obj)
             # Also match LoadBalancer IP/hostname in status.loadBalancer.ingress.
-            lb = ((obj.get("status") or {}).get("loadBalancer") or {}).get("ingress") or []
+            lb = ((obj.get("status") or {}).get("loadBalancer") or {}).get(
+                "ingress"
+            ) or []
             for ing in lb:
                 if isinstance(ing, dict) and host in (
                     str(ing.get("ip") or "").lower(),
@@ -198,10 +202,16 @@ def _resolve_target_url_anchors(
             for listener in spec.get("listeners") or []:
                 if isinstance(listener, dict):
                     hn_l = str(listener.get("hostname") or "").lower()
-                    if hn_l and (hn_l == host or (hn_l.startswith("*.") and host.endswith(hn_l[1:]))):
+                    if hn_l and (
+                        hn_l == host
+                        or (hn_l.startswith("*.") and host.endswith(hn_l[1:]))
+                    ):
                         _add(obj)
             for addr in (obj.get("status") or {}).get("addresses") or []:
-                if isinstance(addr, dict) and str(addr.get("value") or "").lower() == host:
+                if (
+                    isinstance(addr, dict)
+                    and str(addr.get("value") or "").lower() == host
+                ):
                     _add(obj)
 
     return matched
@@ -275,7 +285,15 @@ def _typed_refs(obj: dict[str, Any]) -> list[tuple[str, str | None, str]]:
                     kind = _DEFAULT_REF_KINDS.get(field_name)
                 if kind:
                     ref_ns = node.get("namespace")
-                    refs.append((str(kind), str(ref_ns) if isinstance(ref_ns, str) and ref_ns else own_ns, name))
+                    refs.append(
+                        (
+                            str(kind),
+                            str(ref_ns)
+                            if isinstance(ref_ns, str) and ref_ns
+                            else own_ns,
+                            name,
+                        )
+                    )
             for key, value in node.items():
                 if key in _ROUTE_REF_FIELDS:
                     continue
@@ -381,14 +399,22 @@ def discover_anchored_graph(
     if not (target_ref or target_url):
         raise ValueError("discover_anchored_graph requires target_ref or target_url")
 
-    valid_objects = [o for o in objects if isinstance(o, dict) and o.get("kind") != "Secret"]
+    valid_objects = [
+        o for o in objects if isinstance(o, dict) and o.get("kind") != "Secret"
+    ]
     if target_ref:
         anchors = _resolve_explicit_ref(valid_objects, AnchorSpec.parse_ref(target_ref))
     else:
         anchors = _resolve_target_url_anchors(valid_objects, str(target_url))
     if not anchors:
         return AnchoredGraphResult(anchor_resolved=False)
-    return _walk(valid_objects, seeds=anchors, seed_edge="anchor", anchors=anchors, follow_attached=False)
+    return _walk(
+        valid_objects,
+        seeds=anchors,
+        seed_edge="anchor",
+        anchors=anchors,
+        follow_attached=False,
+    )
 
 
 def discover_workload_graph(objects: list[dict[str, Any]]) -> AnchoredGraphResult:
@@ -398,9 +424,17 @@ def discover_workload_graph(objects: list[dict[str, Any]]) -> AnchoredGraphResul
     the same references as the anchored walk. Objects that point at or select a collected
     object are followed too, so Services, routes, and Gateways in front of the Pods are found.
     """
-    valid_objects = [o for o in objects if isinstance(o, dict) and o.get("kind") != "Secret"]
+    valid_objects = [
+        o for o in objects if isinstance(o, dict) and o.get("kind") != "Secret"
+    ]
     seeds = [o for o in valid_objects if o.get("kind") == "Pod" or _pod_templates(o)]
-    return _walk(valid_objects, seeds=seeds, seed_edge="workload", anchors=[], follow_attached=True)
+    return _walk(
+        valid_objects,
+        seeds=seeds,
+        seed_edge="workload",
+        anchors=[],
+        follow_attached=True,
+    )
 
 
 def unreferenced_objects(
@@ -464,7 +498,9 @@ def _walk(
             if ouid:
                 children_by_owner_uid.setdefault(ouid, []).append(obj)
             if okind and oname:
-                children_by_owner_kn.setdefault((okind, ns.lower(), oname), []).append(obj)
+                children_by_owner_kn.setdefault((okind, ns.lower(), oname), []).append(
+                    obj
+                )
                 if ns:
                     # A namespaced object may be owned by a cluster-scoped object.
                     children_by_owner_kn.setdefault((okind, "", oname), []).append(obj)
@@ -533,19 +569,28 @@ def _walk(
                 (
                     obj,
                     str(_obj_meta(obj).get("namespace") or ""),
-                    [{"metadata": {"labels": (_obj_meta(t).get("labels") or {})}} for t in templates],
+                    [
+                        {"metadata": {"labels": (_obj_meta(t).get("labels") or {})}}
+                        for t in templates
+                    ],
                 )
             )
 
-    def _select_pods(selector: dict[str, Any], ns: str, pod_edge: str) -> list[dict[str, Any]]:
+    def _select_pods(
+        selector: dict[str, Any], ns: str, pod_edge: str
+    ) -> list[dict[str, Any]]:
         """Pods in `ns` the selector matches, and workloads whose Pod template it matches."""
         found: list[dict[str, Any]] = []
         for p in all_pods:
-            if str(_obj_meta(p).get("namespace") or "") == ns and _matches_selector(p, selector):
+            if str(_obj_meta(p).get("namespace") or "") == ns and _matches_selector(
+                p, selector
+            ):
                 if _add(p, pod_edge):
                     found.append(p)
         for workload, w_ns, label_sets in workloads:
-            if w_ns == ns and any(_matches_selector(labels, selector) for labels in label_sets):
+            if w_ns == ns and any(
+                _matches_selector(labels, selector) for labels in label_sets
+            ):
                 if _add(workload, f"{pod_edge}_template"):
                     found.append(workload)
         return found
@@ -622,14 +667,18 @@ def _walk(
                     es_labels = es_meta.get("labels") or {}
                     if (
                         str(es_meta.get("namespace") or "") == ns
-                        and str(es_labels.get("kubernetes.io/service-name") or "") == name
+                        and str(es_labels.get("kubernetes.io/service-name") or "")
+                        == name
                     ):
                         _add(es, "service_endpointslice")
                         for ep in es.get("endpoints") or []:
                             if not isinstance(ep, dict):
                                 continue
                             tref = ep.get("targetRef") or {}
-                            if isinstance(tref, dict) and str(tref.get("kind") or "") == "Pod":
+                            if (
+                                isinstance(tref, dict)
+                                and str(tref.get("kind") or "") == "Pod"
+                            ):
                                 tpod = _lookup_object(
                                     "Pod",
                                     str(tref.get("namespace") or ns),
@@ -654,7 +703,9 @@ def _walk(
         # ownerReferences UP. Each object is expanded once, so the walk terminates on any
         # input, including reference cycles.
         up_queue: list[tuple[dict[str, Any], frozenset[str]]] = [
-            (obj, frozenset({_obj_key(obj)})) for obj in _followed() if _obj_key(obj) not in up_expanded
+            (obj, frozenset({_obj_key(obj)}))
+            for obj in _followed()
+            if _obj_key(obj) not in up_expanded
         ]
         while up_queue:
             cur, lineage = up_queue.pop(0)
@@ -685,7 +736,9 @@ def _walk(
 
         # ownerReferences DOWN from every followed object (sibling Pods of a shared owner,
         # objects a Gateway or Service controller generated, ResourceClaims generated for a Pod).
-        down_queue: list[dict[str, Any]] = [obj for obj in _followed() if _obj_key(obj) not in down_expanded]
+        down_queue: list[dict[str, Any]] = [
+            obj for obj in _followed() if _obj_key(obj) not in down_expanded
+        ]
         while down_queue:
             cur = down_queue.pop(0)
             cur_key = _obj_key(cur)
@@ -731,7 +784,9 @@ def _walk(
         # Bypasses any Pod label selector (Velero #8816 fix).
         mounted_refs = find_mounted_configmap_refs(_followed())
         for obj in valid_objects:
-            if obj.get("kind") == "ConfigMap" and is_configmap_mounted(obj, mounted_refs):
+            if obj.get("kind") == "ConfigMap" and is_configmap_mounted(
+                obj, mounted_refs
+            ):
                 _add(obj, "mounted_configmap")
 
         # What other objects may point at: the traffic path and the workloads, but not
@@ -741,13 +796,18 @@ def _walk(
         pointable = [
             o
             for k, o in discovered.items()
-            if k not in attached and (follow_attached or edges.get(k) not in _DEPENDENCY_EDGES)
+            if k not in attached
+            and (follow_attached or edges.get(k) not in _DEPENDENCY_EDGES)
         ]
         pointable_names = {_name_key(o) for o in pointable}
 
         # Routes of any kind that reference a collected Service or InferencePool, and their
         # parent Gateways. The route's other backends are not followed.
-        backend_names = {_name_key(o) for o in pointable if o.get("kind") in ("Service", "InferencePool")}
+        backend_names = {
+            _name_key(o)
+            for o in pointable
+            if o.get("kind") in ("Service", "InferencePool")
+        }
         if backend_names:
             for route in all_routes:
                 rns = str(_obj_meta(route).get("namespace") or "")
@@ -788,7 +848,11 @@ def _walk(
             if _obj_key(obj) in discovered:
                 continue
             for rkind, rns, rname in _typed_refs(obj):
-                if (rkind.lower(), (rns or "").lower(), rname.lower()) in pointable_names:
+                if (
+                    rkind.lower(),
+                    (rns or "").lower(),
+                    rname.lower(),
+                ) in pointable_names:
                     _attach(obj, "reference_to_stack")
                     break
 
@@ -802,7 +866,13 @@ def _walk(
                 label_sets.setdefault(ns, []).append(obj)
             else:
                 for template in _pod_templates(obj):
-                    label_sets.setdefault(ns, []).append({"metadata": {"labels": (_obj_meta(template).get("labels") or {})}})
+                    label_sets.setdefault(ns, []).append(
+                        {
+                            "metadata": {
+                                "labels": (_obj_meta(template).get("labels") or {})
+                            }
+                        }
+                    )
         if label_sets:
             for obj in valid_objects:
                 if _obj_key(obj) in discovered:
@@ -811,7 +881,9 @@ def _walk(
                 if not candidates:
                     continue
                 for selector, empty_selects_all in _pod_selectors(obj):
-                    if (not selector and empty_selects_all) or any(_matches_selector(c, selector) for c in candidates):
+                    if (not selector and empty_selects_all) or any(
+                        _matches_selector(c, selector) for c in candidates
+                    ):
                         _attach(obj, "selects_stack_pods")
                         break
 

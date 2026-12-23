@@ -46,10 +46,22 @@ from llmd_benchmark_report.artifacts.stack_record import (
 )
 
 GOLDEN_DIR = Path(__file__).parent / "fixtures" / "stack_record_golden"
-RL_POLICY_PATH = Path(__file__).resolve().parents[1] / "llmd_benchmark_report" / "artifacts" / "stack_record" / "policies" / "rl_publication_policy.yaml"
+RL_POLICY_PATH = (
+    Path(__file__).resolve().parents[1]
+    / "llmd_benchmark_report"
+    / "artifacts"
+    / "stack_record"
+    / "policies"
+    / "rl_publication_policy.yaml"
+)
 FIXED_TIME = datetime.datetime(2026, 12, 7, 12, 0, 0, tzinfo=datetime.timezone.utc)
 FIXED_SALT = "golden-example-salt"
-SERVER_VERSION = {"major": "1", "minor": "32", "gitVersion": "v1.32.2-gke.1297000", "platform": "linux/amd64"}
+SERVER_VERSION = {
+    "major": "1",
+    "minor": "32",
+    "gitVersion": "v1.32.2-gke.1297000",
+    "platform": "linux/amd64",
+}
 
 
 @dataclass(frozen=True)
@@ -95,7 +107,11 @@ def _build_record(case: GoldenCase) -> Any:
     case_dir = GOLDEN_DIR / case.name
     if case.platform == "kubernetes":
         docs = [
-            doc for doc in yaml.safe_load_all((case_dir / "input.yaml").read_text(encoding="utf-8")) if isinstance(doc, dict)
+            doc
+            for doc in yaml.safe_load_all(
+                (case_dir / "input.yaml").read_text(encoding="utf-8")
+            )
+            if isinstance(doc, dict)
         ]
         nodes = [d for d in docs if d.get("kind") == "Node"]
         objects = [d for d in docs if d.get("kind") != "Node"]
@@ -138,7 +154,10 @@ def _build_record(case: GoldenCase) -> Any:
     for entry in raw.get("out_of_band", []):
         item = dict(entry)
         if "target" not in item and snap.containers:
-            item["target"] = {"kind": "DockerContainer", **docker_container_reference(snap.containers[0])}
+            item["target"] = {
+                "kind": "DockerContainer",
+                **docker_container_reference(snap.containers[0]),
+            }
         oob.append(item)
     return build_docker_stack_record(
         snap,
@@ -156,7 +175,11 @@ def test_golden_deployment_matches_expected_stack_record(case: GoldenCase) -> No
     rec = _build_record(case)
     assert rec.validate() == [], rec.validate()
 
-    pub_policy = PublicationPolicy.load(case.publication_policy_path) if case.publication_policy_path is not None else None
+    pub_policy = (
+        PublicationPolicy.load(case.publication_policy_path)
+        if case.publication_policy_path is not None
+        else None
+    )
     assert evaluate_publication(rec, pub_policy=pub_policy) == []
 
     actual_text = rec.model_dump_json(indent=2, exclude_none=True) + "\n"
@@ -165,6 +188,8 @@ def test_golden_deployment_matches_expected_stack_record(case: GoldenCase) -> No
     if os.environ.get("UPDATE_GOLDENS") == "1":
         expected_path.write_text(actual_text, encoding="utf-8")
 
-    assert expected_path.exists(), f"Missing golden file {expected_path}; run with UPDATE_GOLDENS=1"
+    assert expected_path.exists(), (
+        f"Missing golden file {expected_path}; run with UPDATE_GOLDENS=1"
+    )
     expected_text = expected_path.read_text(encoding="utf-8")
     assert actual_text == expected_text

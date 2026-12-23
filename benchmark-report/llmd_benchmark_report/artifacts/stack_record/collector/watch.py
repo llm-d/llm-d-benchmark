@@ -102,7 +102,9 @@ class InClusterPodWatchStream:
         self.timeout_sec = timeout_sec
         self.use_tls = use_tls
         self._ssl_context = ssl_context or (
-            ssl.create_default_context(cafile=ca_path) if use_tls and os.path.isfile(ca_path) else None
+            ssl.create_default_context(cafile=ca_path)
+            if use_tls and os.path.isfile(ca_path)
+            else None
         )
         self._lock = threading.Lock()
         self._conn: http.client.HTTPConnection | None = None
@@ -125,10 +127,15 @@ class InClusterPodWatchStream:
 
         if self.use_tls:
             conn: http.client.HTTPConnection = http.client.HTTPSConnection(
-                self.host, self.port, timeout=self.timeout_sec, context=self._ssl_context
+                self.host,
+                self.port,
+                timeout=self.timeout_sec,
+                context=self._ssl_context,
             )
         else:
-            conn = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout_sec)
+            conn = http.client.HTTPConnection(
+                self.host, self.port, timeout=self.timeout_sec
+            )
         with self._lock:
             self._conn = conn
 
@@ -144,7 +151,9 @@ class InClusterPodWatchStream:
             resp = conn.getresponse()
             if resp.status in (401, 403):
                 body = resp.read().decode("utf-8", "replace").strip()
-                raise WatchForbiddenError(body or f"HTTP {resp.status} watching pods in {namespace}")
+                raise WatchForbiddenError(
+                    body or f"HTTP {resp.status} watching pods in {namespace}"
+                )
             if resp.status != 200:
                 body = resp.read().decode("utf-8", "replace").strip()
                 raise RuntimeError(f"Pod watch HTTP {resp.status}: {body}")
@@ -166,9 +175,18 @@ class InClusterPodWatchStream:
                 obj = payload.get("object") or {}
                 if not isinstance(obj, dict):
                     obj = {}
-                rv = str((obj.get("metadata") or {}).get("resourceVersion") or "") or None
-                code = int(obj.get("code")) if etype == "ERROR" and obj.get("code") else None
-                yield WatchFrame(event_type=etype, obj=obj, resource_version=rv, status_code=code)
+                rv = (
+                    str((obj.get("metadata") or {}).get("resourceVersion") or "")
+                    or None
+                )
+                code = (
+                    int(obj.get("code"))
+                    if etype == "ERROR" and obj.get("code")
+                    else None
+                )
+                yield WatchFrame(
+                    event_type=etype, obj=obj, resource_version=rv, status_code=code
+                )
         finally:
             with self._lock:
                 if self._conn is conn:
@@ -257,9 +275,18 @@ class KubectlPodWatchStream:
                     obj = payload.get("object") or {}
                     if not isinstance(obj, dict):
                         obj = {}
-                    rv = str((obj.get("metadata") or {}).get("resourceVersion") or "") or None
-                    code = int(obj.get("code")) if etype == "ERROR" and obj.get("code") else None
-                    yield WatchFrame(event_type=etype, obj=obj, resource_version=rv, status_code=code)
+                    rv = (
+                        str((obj.get("metadata") or {}).get("resourceVersion") or "")
+                        or None
+                    )
+                    code = (
+                        int(obj.get("code"))
+                        if etype == "ERROR" and obj.get("code")
+                        else None
+                    )
+                    yield WatchFrame(
+                        event_type=etype, obj=obj, resource_version=rv, status_code=code
+                    )
         finally:
             stderr_text = ""
             if proc.stderr is not None:
@@ -299,19 +326,31 @@ def _extract_pod_edge_state(pod: dict[str, Any]) -> _PodEdgeState:
     meta = pod.get("metadata") or {}
     status = pod.get("status") or {}
     restarts: dict[str, int] = {}
-    for cs in (status.get("containerStatuses") or []) + (status.get("initContainerStatuses") or []):
+    for cs in (status.get("containerStatuses") or []) + (
+        status.get("initContainerStatuses") or []
+    ):
         if isinstance(cs, dict) and cs.get("name"):
             restarts[str(cs["name"])] = int(cs.get("restartCount") or 0)
     ready_status = None
     ready_ts = None
     for cond in status.get("conditions") or []:
         if isinstance(cond, dict) and cond.get("type") == "Ready":
-            ready_status = str(cond.get("status")) if cond.get("status") is not None else None
-            ready_ts = str(cond.get("lastTransitionTime")) if cond.get("lastTransitionTime") else None
+            ready_status = (
+                str(cond.get("status")) if cond.get("status") is not None else None
+            )
+            ready_ts = (
+                str(cond.get("lastTransitionTime"))
+                if cond.get("lastTransitionTime")
+                else None
+            )
             break
     node_name = str((pod.get("spec") or {}).get("nodeName") or "") or None
     owner_uids = tuple(
-        sorted(str(o.get("uid") or "") for o in (meta.get("ownerReferences") or []) if isinstance(o, dict) and o.get("uid"))
+        sorted(
+            str(o.get("uid") or "")
+            for o in (meta.get("ownerReferences") or [])
+            if isinstance(o, dict) and o.get("uid")
+        )
     )
     pod_ip = str(status.get("podIP") or "") or None
     deletion_timestamp = str(meta.get("deletionTimestamp") or "") or None
@@ -402,7 +441,9 @@ class PodWatchController:
             return "pod_terminating"
         return None
 
-    def _dispatch_single_flight(self, reason: str, *, synchronous: bool = False) -> None:
+    def _dispatch_single_flight(
+        self, reason: str, *, synchronous: bool = False
+    ) -> None:
         """Zero-timer single-flight coalescer.
 
         When running asynchronously (start()), signals the dedicated worker thread so the
@@ -502,10 +543,15 @@ class PodWatchController:
             except Exception as exc:
                 failure = str(exc) or type(exc).__name__
                 self.resync_count += 1
-                self._dispatch_single_flight("watch_exception_resync", synchronous=False)
+                self._dispatch_single_flight(
+                    "watch_exception_resync", synchronous=False
+                )
 
             if frames_seen == 0 and previous_connection_empty:
-                self.last_error = failure or "watch connection ended twice in a row without delivering a frame"
+                self.last_error = (
+                    failure
+                    or "watch connection ended twice in a row without delivering a frame"
+                )
                 return
             previous_connection_empty = frames_seen == 0
 
