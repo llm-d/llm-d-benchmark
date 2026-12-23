@@ -828,6 +828,29 @@ decode:
 
 When `resource` is set to `"auto"`, the cluster resource resolver detects the accelerator resource name from cluster nodes at plan time (requires cluster connectivity).
 
+#### Hardware model for benchmark reports
+
+`accelerator.model` is an optional display label recorded in BR0.2 reports as
+`scenario.stack[].standardized.accelerator.model`. It does not affect
+scheduling. Set it when the hardware cannot be inferred from an accelerator
+node label, especially for CPU-only deployments:
+
+```yaml
+common:
+  accelerator:
+    count: 0
+    model: "CPU"
+```
+
+Override it with the exact SKU when known:
+
+```bash
+--set common.accelerator.model="Intel(R) Xeon(R) 6767P"
+```
+
+For GPU deployments the label remains optional: when it is unset, the report
+falls back to the accelerator node label.
+
 ---
 
 ## Model ID Label

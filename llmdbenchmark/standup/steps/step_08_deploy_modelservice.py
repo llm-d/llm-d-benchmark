@@ -13,6 +13,7 @@ from llmdbenchmark.utilities.endpoint import resolve_direct_service_namespace
 from llmdbenchmark.utilities.kube_helpers import wait_for_epp
 from llmdbenchmark.utilities.podstate import observe_pods
 from llmdbenchmark.utilities.standup_parameters import (
+    accelerator_model_for_report,
     write as write_standup_parameters,
 )
 
@@ -1006,9 +1007,13 @@ class DeployModelserviceStep(Step):
             )
 
             # Accelerator model + per-role parallelism, so the benchmark report
-            # can identify the hardware and topology instead of assuming.
-            accel = plan_config.get("decode", {}).get("acceleratorType", {}) or {}
-            params["accelerator_model"] = accel.get("labelValue", "")
+            # can identify the hardware and topology instead of assuming. An
+            # explicit ``accelerator.model`` wins over the node-selector label;
+            # the latter is a scheduling value (e.g. "linux") for CPU-only
+            # scenarios and is not a hardware name.
+            params["accelerator_model"] = accelerator_model_for_report(
+                plan_config, "decode"
+            )
             for role in ("prefill", "decode"):
                 par = plan_config.get(role, {}).get("parallelism", {}) or {}
                 for cm_key, cfg_key in (
