@@ -294,6 +294,33 @@ class TestInstallKedaForNamespace:
         )
         assert secret_idx < ta_idx < so_idx
 
+    def test_bearer_secret_empty_secret_name_uses_default(self, tmp_path: Path) -> None:
+        """secretName "" (the defaults.yaml value) mints the Secret as prometheus-auth."""
+        stack = _write_stack(
+            tmp_path,
+            "s1",
+            cfg={
+                "keda": {
+                    "prometheus": {"authMode": "bearer-secret", "secretName": ""},
+                    "scaledObjects": [{"name": "x"}],
+                },
+            },
+        )
+        _write_ta_template(stack, "test-ns", "prometheus-auth")
+        _write_so_template(stack)
+        cmd = _TokenMintingStubCmd()
+        errors: list = []
+
+        install_keda_for_namespace(
+            cmd, _StubContext(), stack, "test-ns", errors, prom_ca_cert="FAKE-CA-CERT"
+        )
+
+        assert errors == []
+        secret_calls = [
+            a for a in cmd.kube_calls if a[:3] == ("create", "secret", "generic")
+        ]
+        assert secret_calls and secret_calls[0][3] == "prometheus-auth"
+
     def test_bearer_secret_without_ca_cert_warns_and_skips_mint(
         self, tmp_path: Path
     ) -> None:
