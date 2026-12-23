@@ -38,8 +38,8 @@ from typing import Any
 import yaml
 
 from llmd_benchmark_report.artifacts.stack_record import (
-    K8sStackRecord,
     RawClusterSnapshot,
+    StackRecord,
     build_k8s_stack_record,
     evaluate_publication,
     non_resource_read,
@@ -122,7 +122,7 @@ def _to_reader_output(
 
 def _records(
     inputs: list[ClusterSnapshotInput], *, scrub: bool = True, salt: str | None = None
-) -> list[K8sStackRecord]:
+) -> list[StackRecord]:
     """One record per cluster. A multi-cluster deployment is a set of records."""
     out = []
     for cin in inputs:
@@ -133,7 +133,7 @@ def _records(
     return out
 
 
-def _fingerprint(records: list[K8sStackRecord]) -> str:
+def _fingerprint(records: list[StackRecord]) -> str:
     """Identity-free signature computed from published records only: each cluster's stack
     hash, which kinds changed during the run, and which reads failed (without namespaces)."""
     parts = []
@@ -280,7 +280,7 @@ def test_blind_1_to_1_disambiguation_across_adversarial_twins_from_published_rec
     assert matched == set(unambiguous)
 
     # What distinguishes a few of them, read from the native objects.
-    def _single(name: str) -> K8sStackRecord:
+    def _single(name: str) -> StackRecord:
         return _records(corpus[name])[0]
 
     baseline_pod = objects_of(_single("01_single_vllm_baseline"), "Pod")[0]

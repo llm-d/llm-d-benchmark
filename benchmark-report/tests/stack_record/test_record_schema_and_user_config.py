@@ -38,7 +38,6 @@ from llmd_benchmark_report.artifacts.stack_record import (
     DockerRead,
     DockerSection,
     HttpRequest,
-    K8sStackRecord,
     KubernetesSection,
     Observation,
     OutOfBand,
@@ -244,7 +243,7 @@ def _user_config_snapshot() -> RawClusterSnapshot:
     )
 
 
-def _pod(record: K8sStackRecord, raw_name: str, salt: str) -> dict[str, Any]:
+def _pod(record: StackRecord, raw_name: str, salt: str) -> dict[str, Any]:
     uid = (
         pseudonymize("uid", f"uid-{raw_name}", salt)
         if record.anonymized
@@ -772,7 +771,7 @@ def test_withheld_values_cannot_be_confirmed_by_guessing_but_a_change_is_visible
             objects=[_deployment(window)],
         )
 
-    def _token(rec: K8sStackRecord, index: int) -> str:
+    def _token(rec: StackRecord, index: int) -> str:
         dep = next(o for o in rec.objects_at(index) if o["kind"] == "Deployment")
         return dep["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"]
 

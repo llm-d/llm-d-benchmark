@@ -18,7 +18,7 @@
   "anonymized": true,
   "scrub_policy": {
     "version": "0.3",
-    "digest": "sha256:fe4f8af8470450c64bdc47500df4eb13948a0bffa61f47291b7cb51910a09363",
+    "digest": "sha256:f85c66b34b669da7f4ab2c5074f2e86eeb9b895e01434f6758b95e491a6d401f",
     "profile": "public"
   },
   "kubernetes": {

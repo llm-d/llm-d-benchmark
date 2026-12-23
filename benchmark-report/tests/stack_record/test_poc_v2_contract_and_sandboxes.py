@@ -30,7 +30,6 @@ import yaml
 from llmd_benchmark_report.artifacts.stack_record import (
     DockerObservation,
     DockerSection,
-    K8sStackRecord,
     PublicationPolicy,
     RawClusterSnapshot,
     Run,
@@ -162,7 +161,7 @@ def test_tpu_v6e_native_node_projection_and_seeded_identifiers_do_not_leak():
 
     assert rec.validate() == []
     reloaded = load_artifact(rec.model_dump(mode="json"))
-    assert isinstance(reloaded, K8sStackRecord)
+    assert isinstance(reloaded, StackRecord)
     assert reloaded.stack_hash == rec.stack_hash
     assert reloaded.model_dump(mode="json") == rec.model_dump(mode="json")
 
@@ -212,7 +211,7 @@ def test_base_json_schema_validates_k8s_and_bare_vm_records_and_unreleased_hardw
     k8s_rec = build_k8s_stack_record(tpu_v6e_snapshot(), scrub=True)
 
     with pytest.raises(pydantic.ValidationError):
-        K8sStackRecord.model_validate(
+        StackRecord.model_validate(
             {**k8s_rec.model_dump(mode="json"), "surprise_field": 123}
         )
 
@@ -528,8 +527,11 @@ def test_llmd_plus_agent_substrate_real_upstream_manifests_with_verbatim_ateapi_
     )
     # The record does not claim that an ateapi exists. A consumer that knows Agent Substrate
     # keeps part of its configuration outside Kubernetes requires the payload by policy.
+    substrate_policy = PublicationPolicy.load().with_overrides(
+        kinds_requiring_out_of_band={"WorkerPool.ate.dev"}
+    )
     assert "publication-missing-out-of-band" in _rules(
-        evaluate_publication(rec_k8s_only)
+        evaluate_publication(rec_k8s_only, pub_policy=substrate_policy)
     )
 
     # 2. With the ateapi payload, recorded verbatim. The preferred and the observed snapshot
@@ -558,7 +560,7 @@ def test_llmd_plus_agent_substrate_real_upstream_manifests_with_verbatim_ateapi_
     rec_full = build_k8s_stack_record(snap, out_of_band=out_of_band, scrub=True)
     assert rec_full.validate() == []
     assert "publication-missing-out-of-band" not in _rules(
-        evaluate_publication(rec_full)
+        evaluate_publication(rec_full, pub_policy=substrate_policy)
     )
     response = rec_full.out_of_band[0].response
     assert response["observed_restore_fidelity"] == "SNAPSHOT_FIDELITY_ROOTFS"
@@ -1306,7 +1308,7 @@ def test_dynamo_frontend_and_worker_pods_are_recorded_natively_without_classific
         "spec": {},
     }
 
-    def _by_type(rec: K8sStackRecord) -> dict[str, dict[str, Any]]:
+    def _by_type(rec: StackRecord) -> dict[str, dict[str, Any]]:
         return {
             p["metadata"]["labels"]["nvidia.com/dynamo-component-type"]: p
             for p in objects_of(rec, "Pod")
