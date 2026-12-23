@@ -1,0 +1,42 @@
+load:
+  type: trace_session_replay
+  stages:
+    - concurrent_sessions: 64
+      num_sessions: 576
+  worker_max_concurrency: 10000
+  base_seed: 42
+api:
+  type: chat
+  streaming: true
+  session_id_header_key: x-llm-d-inference-fairness-id
+server:
+  type: vllm
+  model_name: REPLACE_ENV_LLMDBENCH_DEPLOY_CURRENT_MODEL
+  base_url: REPLACE_ENV_LLMDBENCH_HARNESS_STACK_ENDPOINT_URL
+  ignore_eos: true
+tokenizer:
+  pretrained_model_name_or_path: REPLACE_ENV_LLMDBENCH_DEPLOY_CURRENT_MODEL
+data:
+  type: otel_trace_replay
+  otel_trace_replay:
+    trace_files:
+      - REPLACE_ENV_LLMDBENCH_RUN_DATASET_DIR/REPLACE_ENV_LLMDBENCH_RUN_DATASET_FILE
+    use_static_model: true
+    static_model_name: REPLACE_ENV_LLMDBENCH_DEPLOY_CURRENT_MODEL
+    include_errors: false
+    duplicate_sessions_target: 576
+    inject_random_session_id: true
+    max_wait_ms: 2000
+    predecessor_wait_timeout_sec: 0
+report:
+  request_lifecycle:
+    summary: true
+    per_stage: true
+    per_request: false
+  session_lifecycle:
+    summary: true
+    per_stage: true
+    per_session: false
+storage:
+  local_storage:
+    path: /workspace
