@@ -76,6 +76,24 @@ class TestBaseCollector(unittest.TestCase):
         self.assertEqual(parsed["flags"]["gpu-memory-utilization"], "0.95")
         self.assertEqual(parsed["flags"]["enable-prefix-caching"], True)
 
+    def test_parse_command_args_equals_form(self):
+        """--flag=value is one flag with its value, not a boolean flag."""
+        parsed = self.collector.parse_command_args(
+            ["vllm"],
+            [
+                "serve",
+                "m",
+                "--tensor-parallel-size=8",
+                '--kv-transfer-config={"a":"b=c"}',
+                "--v",
+                "4",
+            ],
+        )
+        self.assertEqual(parsed["flags"]["tensor-parallel-size"], "8")
+        self.assertEqual(parsed["flags"]["kv-transfer-config"], '{"a":"b=c"}')
+        self.assertEqual(parsed["flags"]["v"], "4")
+        self.assertEqual(parsed["positional"], ["serve", "m"])
+
 
 class TestVLLMCollector(unittest.TestCase):
     """Test VLLMCollector functionality."""
@@ -235,6 +253,130 @@ class TestVLLMCollector(unittest.TestCase):
         self.assertIsNone(config["max_model_len"])
         self.assertIsNone(config["max_num_seqs"])
         self.assertIsNone(config["max_num_batched_tokens"])
+
+
+class TestVLLMCollectorServeArgs(unittest.TestCase):
+    """vLLM flags read from the shell-script form llm-d-benchmark deploys."""
+
+    # The form config/templates/jinja/_macros.j2 renders for standalone and
+    # modelservice pods: a preprocess step, then vllm serve with $VAR values.
+    SCRIPT = (
+        "python3 /setup/preprocess/set_llmdbench_environment.py; "
+        "source $HOME/llmdbench_env.sh; "
+        "vllm serve /model-cache/models/Qwen/Qwen3-32B \\\n"
+        "  --host 0.0.0.0 \\\n"
+        "  --served-model-name Qwen/Qwen3-32B \\\n"
+        "  --port $VLLM_INFERENCE_PORT \\\n"
+        "  --max-model-len $VLLM_MAX_MODEL_LEN \\\n"
+        "  --tensor-parallel-size ${VLLM_TENSOR_PARALLELISM} \\\n"
+        "  --gpu-memory-utilization $VLLM_ACCELERATOR_MEM_UTIL \\\n"
+        "  --max-num-seqs $VLLM_MAX_NUM_SEQS \\\n"
+        "  --enable-prefix-caching\n"
+    )
+
+    def setUp(self):
+        self.collector = VLLMCollector(Mock())
+
+    @staticmethod
+    def _env(tp="4"):
+        return [
+            {"name": "VLLM_INFERENCE_PORT", "value": "8200"},
+            {"name": "VLLM_MAX_MODEL_LEN", "value": "16384"},
+            {"name": "VLLM_TENSOR_PARALLELISM", "value": tp},
+            {"name": "VLLM_ACCELERATOR_MEM_UTIL", "value": "0.9"},
+            {"name": "VLLM_MAX_NUM_SEQS", "value": "<REDACTED>"},
+        ]
+
+    def _pod(self, command, args, tp="4", name="decode-0"):
+        pod = Mock()
+        pod.kind = "Pod"
+        pod.name = name
+        container = {
+            "name": "vllm",
+            "image": "vllm/vllm-openai:v0.11.0",
+            "command": command,
+            "env": self._env(tp),
+            "resources": {"requests": {"nvidia.com/gpu": tp}},
+        }
+        if args is not None:
+            container["args"] = args
+        pod.obj = {
+            "metadata": {"name": name, "namespace": "bench", "labels": {}},
+            "spec": {"containers": [container]},
+        }
+        return pod
+
+    def _config(self, command, args):
+        pod_info = {"command": command, "args": args, "env": self._env()}
+        parsed = self.collector._parse_serve_args(pod_info)
+        return self.collector._extract_vllm_config(parsed, pod_info, Mock())
+
+    def test_shell_script_args(self):
+        config = self._config(["/bin/bash", "-c"], [self.SCRIPT])
+        self.assertEqual(config["model"], "Qwen/Qwen3-32B")
+        self.assertEqual(config["tensor_parallel_size"], 4)
+        self.assertEqual(config["port"], 8200)
+        self.assertEqual(config["max_model_len"], 16384)
+        self.assertEqual(config["gpu_memory_utilization"], 0.9)
+        self.assertTrue(config["enable_prefix_caching"])
+
+    def test_redacted_reference_stays_unresolved(self):
+        config = self._config(["/bin/bash", "-c"], [self.SCRIPT])
+        self.assertIsNone(config["max_num_seqs"])
+
+    def test_shell_script_in_command(self):
+        config = self._config(["/bin/sh", "-c", self.SCRIPT], [])
+        self.assertEqual(config["tensor_parallel_size"], 4)
+        self.assertEqual(config["max_model_len"], 16384)
+
+    def test_token_list_env_reference(self):
+        config = self._config(
+            ["vllm", "serve"],
+            ["Qwen/Qwen3-32B", "--tensor-parallel-size", "$VLLM_TENSOR_PARALLELISM"],
+        )
+        self.assertEqual(config["tensor_parallel_size"], 4)
+
+    def test_equals_form(self):
+        config = self._config(
+            ["vllm", "serve"],
+            [
+                "Qwen/Qwen3-32B",
+                "--tensor-parallel-size=2",
+                "--max-model-len=8192",
+                "--enforce-eager",
+            ],
+        )
+        self.assertEqual(config["tensor_parallel_size"], 2)
+        self.assertEqual(config["max_model_len"], 8192)
+
+    def test_report_parallelism_and_grouping(self):
+        """A TP4 and a TP2 pod report their own tp and are not one group."""
+        # pylint: disable=import-outside-toplevel
+        from llm_d_stack_discovery.models.components import DiscoveryResult
+        from llm_d_stack_discovery.output.benchmark_report import (
+            discovery_to_stack_components,
+        )
+
+        components = [
+            self.collector.collect(
+                self._pod(["/bin/bash", "-c"], [self.SCRIPT], tp=tp, name=f"p-{tp}")
+            )
+            for tp in ("4", "2")
+        ]
+        result = DiscoveryResult(
+            url="http://example.com/v1", timestamp="t", components=components
+        )
+        engines = [
+            c["standardized"]
+            for c in discovery_to_stack_components(result)
+            if c["standardized"]["kind"] == "inference_engine"
+        ]
+        self.assertEqual(
+            sorted(
+                (e["accelerator"]["parallelism"]["tp"], e["replicas"]) for e in engines
+            ),
+            [(2, 1), (4, 1)],
+        )
 
 
 if __name__ == "__main__":
