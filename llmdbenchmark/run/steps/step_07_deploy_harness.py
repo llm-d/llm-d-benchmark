@@ -2658,8 +2658,9 @@ class DeployHarnessStep(Step):
         )
 
         # Propagate dataset URL so harness scripts can download from S3/etc.
+        # Quoted: an S3 key may hold a space, and a query string holds "&".
         if dataset_url:
-            parts.append(f"export LLMDBENCH_RUN_DATASET_URL={dataset_url}")
+            parts.append(f"export LLMDBENCH_RUN_DATASET_URL={shlex.quote(dataset_url)}")
 
         # Quoted: these come from user-authored YAML and are spliced into a
         # shell command.
