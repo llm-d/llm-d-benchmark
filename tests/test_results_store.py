@@ -2,13 +2,19 @@ import pytest
 import argparse
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from llmdbenchmark.results_store.store import StoreManager, StoreNotFound
 from llmdbenchmark.results_store.config import ConfigManager
 from llmdbenchmark.results_store.workspace import WorkspaceManager
 from llmdbenchmark.interface import results
+from llmdbenchmark.results_store.client import get_fallback_client, get_storage_client
 from llmdbenchmark.results_store.client.gcs import GCSClient, parse_gcs_uri
+from llmdbenchmark.results_store.client.gcs_proxy import GCSProxyClient
+from llmdbenchmark.results_store.client.s3 import S3Client, parse_s3_uri
+
+REMOTE_URIS = ["gs://bucket/team", "s3://bucket/team"]
 
 
 def test_store_initialization(tmp_path):
@@ -265,35 +271,198 @@ def test_cli_add_interactive_empty_abort(mock_root, tmp_path):
                             mock_add.assert_not_called()
 
 
-def test_parse_gcs_uri():
-    bucket, prefix = parse_gcs_uri("gs://my-bucket/some/path")
+class FakeGCSBucket:
+    """In-memory stand-in for a google-cloud-storage bucket."""
+
+    def __init__(self, store):
+        self.store = store
+
+    def blob(self, name):
+        return SimpleNamespace(
+            name=name,
+            upload_from_filename=lambda path: self.store.update(
+                {name: Path(path).read_bytes()}
+            ),
+            download_to_filename=lambda path: Path(path).write_bytes(self.store[name]),
+        )
+
+    def list_blobs(self, prefix="", max_results=None):
+        names = sorted(n for n in self.store if n.startswith(prefix))
+        return [self.blob(n) for n in names[:max_results]]
+
+
+class FakeS3Bucket:
+    """In-memory stand-in for a boto3 S3 bucket resource."""
+
+    def __init__(self, store):
+        self.store = store
+        self.objects = SimpleNamespace(filter=self._filter)
+
+    def _filter(self, Prefix=""):
+        keys = sorted(k for k in self.store if k.startswith(Prefix))
+        return [SimpleNamespace(key=k) for k in keys]
+
+    def upload_file(self, path, key):
+        self.store[key] = Path(path).read_bytes()
+
+    def download_file(self, key, path):
+        Path(path).write_bytes(self.store[key])
+
+
+@pytest.fixture(params=["gs", "s3"])
+def backend(request):
+    """Runs a test once per storage backend, each on an empty in-memory bucket."""
+    store = {}
+    if request.param == "gs":
+        with patch("google.cloud.storage.Client") as mock_storage:
+            mock_storage.return_value.bucket.return_value = FakeGCSBucket(store)
+            yield SimpleNamespace(
+                scheme="gs://",
+                parse_uri=parse_gcs_uri,
+                client=GCSClient,
+                fallback=GCSProxyClient,
+                store=store,
+            )
+    else:
+        with patch("boto3.resource") as mock_resource:
+            mock_resource.return_value.Bucket.return_value = FakeS3Bucket(store)
+            yield SimpleNamespace(
+                scheme="s3://",
+                parse_uri=parse_s3_uri,
+                client=S3Client,
+                fallback=type(None),
+                store=store,
+            )
+
+
+def test_parse_uri(backend):
+    bucket, prefix = backend.parse_uri(f"{backend.scheme}my-bucket/some/path")
     assert bucket == "my-bucket"
     assert prefix == "some/path"
 
-    bucket, prefix = parse_gcs_uri("gs://my-bucket")
+    bucket, prefix = backend.parse_uri(f"{backend.scheme}my-bucket")
     assert bucket == "my-bucket"
     assert prefix == ""
 
+    with pytest.raises(ValueError):
+        backend.parse_uri("other://my-bucket")
 
-@patch("google.cloud.storage.Client")
-def test_gcs_client_push(mock_storage, tmp_path):
-    mock_bucket = MagicMock()
-    mock_storage.return_value.bucket.return_value = mock_bucket
-    mock_blob = MagicMock()
-    mock_bucket.blob.return_value = mock_blob
 
+def test_get_storage_client(backend):
+    client = get_storage_client(f"{backend.scheme}bucket/prefix")
+    assert isinstance(client, backend.client)
+
+
+def test_get_storage_client_unsupported():
+    with pytest.raises(ValueError):
+        get_storage_client("oci://registry/repo")
+
+
+def test_get_fallback_client(backend):
+    fallback = get_fallback_client(backend.client())
+    assert isinstance(fallback, backend.fallback)
+
+
+def test_client_push(backend, tmp_path):
     report_file = tmp_path / "benchmark_report_v0.2_dummy.yaml"
     report_file.touch()
 
-    client = GCSClient()
-    full_uri = "gs://bucket/default/test/test/test/123"
+    client = backend.client()
+    full_uri = f"{backend.scheme}bucket/default/test/test/test/123"
 
     uploaded_count = client.push(full_uri, str(tmp_path))
     assert uploaded_count == 1
-    mock_blob.upload_from_filename.assert_called_with(str(report_file))
+    assert list(backend.store) == [
+        "default/test/test/test/123/benchmark_report_v0.2_dummy.yaml"
+    ]
 
 
-def test_cli_results_push():
+def test_client_push_root(backend, tmp_path):
+    (tmp_path / "report_v0.2.yaml").touch()
+
+    assert backend.client().push(f"{backend.scheme}bucket", str(tmp_path)) == 1
+    assert list(backend.store) == ["report_v0.2.yaml"]
+
+
+def test_client_push_not_found(backend, tmp_path):
+    with pytest.raises(ValueError):
+        backend.client().push(f"{backend.scheme}bucket/run", str(tmp_path / "missing"))
+
+
+def test_client_ls_exists(backend):
+    backend.store["team/default/run/report_v0.2.yaml"] = b"report"
+    backend.store["team/default/run/logs/harness.log"] = b"log"
+    backend.store["other/file.txt"] = b"other"
+
+    client = backend.client()
+    assert client.ls(f"{backend.scheme}bucket/team") == [
+        "team/default/run/logs/harness.log",
+        "team/default/run/report_v0.2.yaml",
+    ]
+    assert len(client.ls(f"{backend.scheme}bucket")) == 3
+    assert client.exists(f"{backend.scheme}bucket/team/default/run") is True
+    assert client.exists(f"{backend.scheme}bucket/team/default/missing") is False
+    # A URI that names one file exists.
+    file_uri = f"{backend.scheme}bucket/team/default/run/report_v0.2.yaml"
+    assert client.exists(file_uri) is True
+
+
+def test_client_pull(backend, tmp_path):
+    source = tmp_path / "source"
+    (source / "logs").mkdir(parents=True)
+    (source / "report_v0.2.yaml").write_text("report")
+    (source / "logs" / "harness.log").write_text("log")
+
+    client = backend.client()
+    full_uri = f"{backend.scheme}bucket/team/default/run"
+    assert client.push(full_uri, str(source)) == 2
+
+    dest = tmp_path / "dest"
+    assert client.pull(full_uri, str(dest)) == 2
+    assert (dest / "report_v0.2.yaml").read_text() == "report"
+    assert (dest / "logs" / "harness.log").read_text() == "log"
+
+
+@patch("boto3.resource")
+def test_s3_client_exists(mock_resource, tmp_path):
+    store = {"default/run-10/report_v0.2.yaml": b"report"}
+    mock_resource.return_value.Bucket.return_value = FakeS3Bucket(store)
+
+    client = S3Client()
+    assert client.exists("s3://bucket/default/run-10") is True
+    assert client.exists("s3://bucket/default/run-1") is False
+    assert client.pull("s3://bucket/default/run-1", str(tmp_path)) == 0
+    # The bucket root and a URI with a trailing slash are folders too.
+    assert client.exists("s3://bucket") is True
+    assert client.exists("s3://bucket/default/run-10/") is True
+
+
+@patch("boto3.resource")
+def test_s3_client_pull_file(mock_resource, tmp_path):
+    store = {"default/run/report_v0.2.yaml": b"report", "default/run/other.log": b"x"}
+    mock_resource.return_value.Bucket.return_value = FakeS3Bucket(store)
+
+    client = S3Client()
+    assert client.pull("s3://bucket/default/run/report_v0.2.yaml", str(tmp_path)) == 1
+    assert (tmp_path / "report_v0.2.yaml").read_text() == "report"
+
+
+@patch("boto3.resource")
+def test_s3_client_pull_folders(mock_resource, tmp_path):
+    store = {
+        "default/run/": b"",
+        "default/run/logs/": b"",
+        "default/run/logs/harness.log": b"log",
+    }
+    mock_resource.return_value.Bucket.return_value = FakeS3Bucket(store)
+
+    assert S3Client().pull("s3://bucket/default/run", str(tmp_path)) == 1
+    assert (tmp_path / "logs" / "harness.log").read_text() == "log"
+
+
+@pytest.mark.parametrize("remote_uri", REMOTE_URIS)
+def test_cli_results_push(remote_uri, monkeypatch):
+    monkeypatch.setattr(ConfigManager, "get_remote", lambda self, name: remote_uri)
     args = argparse.Namespace(
         results_command="push", remote="prod", path=None, group="default"
     )
@@ -322,6 +491,9 @@ def test_cli_results_push():
                 ):
                     results.execute(args, logger)
 
+    pushed_uri = mock_client.push.call_args.args[0]
+    assert pushed_uri == f"{remote_uri}/default/missing/missing/missing/123"
+
 
 @patch(
     "llmdbenchmark.results_store.store.StoreManager.find_store_root",
@@ -346,7 +518,63 @@ def test_cli_results_pull(mock_root):
         results.execute(args, logger)
 
 
-def test_cli_push_already_exists_abort():
+@pytest.mark.parametrize("remote_uri", REMOTE_URIS)
+@patch(
+    "llmdbenchmark.results_store.store.StoreManager.find_store_root",
+    return_value=Path("/tmp"),
+)
+def test_cli_results_pull_prefix(mock_root, remote_uri, monkeypatch):
+    monkeypatch.setattr(ConfigManager, "get_remote", lambda self, name: remote_uri)
+    args = argparse.Namespace(
+        results_command="pull", remote="prod", run_uid="123", dest="/tmp/dest"
+    )
+    logger = DummyLogger()
+
+    mock_client = MagicMock()
+    mock_client.ls.return_value = [
+        "team/default/scenario/model/hardware/123/report_v0.2.yaml"
+    ]
+    mock_client.pull.return_value = 1
+
+    with patch(
+        "llmdbenchmark.results_store.commands.pull.get_storage_client",
+        return_value=mock_client,
+    ):
+        with patch("sys.stdout.isatty", return_value=False):
+            results.execute(args, logger)
+
+    pulled_uri, pulled_dest = mock_client.pull.call_args.args
+    assert pulled_uri == f"{remote_uri}/default/scenario/model/hardware/123"
+    # The workspace is named after the group, which is "default" and not "team".
+    assert "prod_default_123" in pulled_dest
+
+
+@pytest.mark.parametrize("remote_uri", REMOTE_URIS)
+def test_cli_results_ls(remote_uri, monkeypatch, capsys):
+    monkeypatch.setattr(ConfigManager, "get_remote", lambda self, name: remote_uri)
+    args = argparse.Namespace(
+        results_command="ls", remote="prod", model=None, hardware=None
+    )
+
+    mock_client = MagicMock()
+    mock_client.ls.return_value = [
+        "team/default/scenario/model/hardware/123/report_v0.2.yaml"
+    ]
+
+    with patch(
+        "llmdbenchmark.results_store.commands.ls.get_storage_client",
+        return_value=mock_client,
+    ):
+        results.execute(args, DummyLogger())
+
+    output = capsys.readouterr().out
+    assert "[default]" in output
+    assert "[team]" not in output
+
+
+@pytest.mark.parametrize("remote_uri", REMOTE_URIS)
+def test_cli_push_already_exists_abort(remote_uri, monkeypatch):
+    monkeypatch.setattr(ConfigManager, "get_remote", lambda self, name: remote_uri)
     args = argparse.Namespace(
         results_command="push", remote="prod", path=None, group="default"
     )
