@@ -72,6 +72,29 @@ def test_lws_pin_stays_in_sync_with_defaults_and_doc():
     assert _doc_pin_for("lws") == lws_pin
 
 
+def test_inference_sim_pin_stays_in_sync_with_defaults_and_doc():
+    defaults = yaml.safe_load(DEFAULTS_PATH.read_text(encoding="utf-8"))
+    sim_scenario = yaml.safe_load(
+        (PROJECT_ROOT / "config" / "scenarios" / "examples" / "sim.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    sim_pin = defaults["_anchors"]["llm-d-inference-sim_version"]
+
+    assert defaults["images"]["inferenceSim"]["tag"] == sim_pin
+    assert _doc_pin_for("inferenceSim") == sim_pin
+    assert sim_scenario["scenario"], "No scenarios defined in sim.yaml"
+    for scenario in sim_scenario["scenario"]:
+        for image in ("vllm", "vllmOpenai"):
+            assert scenario["common"]["images"][image]["repository"] == (
+                "${images.inferenceSim.repository}"
+            )
+            assert scenario["common"]["images"][image]["tag"] == (
+                "${images.inferenceSim.tag}"
+            )
+
+
 def test_llm_d_router_pins_stay_in_sync_with_defaults_and_doc():
     defaults = yaml.safe_load(DEFAULTS_PATH.read_text(encoding="utf-8"))
 
