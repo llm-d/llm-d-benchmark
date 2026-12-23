@@ -871,6 +871,20 @@ class BaseSmoketest:
             if self._is_stack_target(t, plan_config, context)
         ]
 
+    def _can_scale_to_zero_targets(
+        self,
+        cmd: CommandExecutor,
+        context: ExecutionContext,
+        namespace: str,
+        plan_config: dict,
+    ) -> list[ScaleTarget]:
+        """This stack's autoscaled workloads that can scale to zero."""
+        return [
+            t
+            for t in self._stack_scale_targets(cmd, context, namespace, plan_config)
+            if t.min_replicas == 0
+        ]
+
     def _scaled_to_zero_targets(
         self,
         cmd: CommandExecutor,
