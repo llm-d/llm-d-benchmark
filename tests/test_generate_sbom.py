@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 
@@ -271,6 +272,29 @@ def test_tool_version_for_is_authoritative(
 
     assert by_name["curl"].pin == "8_21_0"
     assert "tool_version_for" in by_name["curl"].location
+
+
+@pytest.mark.parametrize(
+    ("installed", "satisfies_pin"),
+    [("8.21.0", False), ("8.22.0", False), ("8.23.0", True), ("8.24.0", True)],
+)
+def test_installer_curl_minimum_version(installed: str, satisfies_pin: bool) -> None:
+    script = (_REPO_ROOT / "install.sh").read_text(encoding="utf-8")
+    functions = []
+    for name in ("tool_version_for", "version_gte"):
+        body = script.split(f"{name}() {{\n", 1)[1].split("\n}\n", 1)[0]
+        functions.append(f"{name}() {{\n{body}\n}}")
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            "\n".join(functions) + '\nversion_gte "$1" "$(tool_version_for curl)"',
+            "bash",
+            installed,
+        ],
+        check=False,
+    )
+    assert (result.returncode == 0) is satisfies_pin
 
 
 def test_tool_version_for_overrides_install_fn_scrape(
