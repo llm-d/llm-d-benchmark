@@ -12,12 +12,25 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Consumer-side publication gate for Kubernetes stack records.
+"""Consumer-side publication check for Kubernetes and Docker stack records.
 
 The record carries facts only. Whether a run is acceptable for a results store is a
 consumer decision, and this module is one such consumer: it reads the native objects in
 the record and applies a `PublicationPolicy` (a versioned data file) to them. Nothing here
 is written back into the record.
+
+When both `kubernetes` and `docker` sections are present, both are checked independently.
+Docker checks cover a non-empty first observation, successful Docker reads,
+`State.OOMKilled`, `RestartCount` increases across observations (respecting
+`allow_container_restarts` and `ignored_container_names`; pre-run restarts in the first
+observation are allowed, matching Kubernetes), and resolved `sha256:` image digests.
+Kubernetes-only rules (Node hardware label allowlists, readiness transitions, config-edit
+diffs, container additions/deletions, and private-image `out_of_band` requirements) are
+not applied to Docker records.
+
+Hardware label allowlists are read from `ScrubPolicy.public_node_label_values`, which
+defaults to GKE Node labels. See `default_scrub_policy.yaml` for how to extend those
+labels on other clouds or on-prem clusters.
 """
 
 from __future__ import annotations
@@ -223,6 +236,42 @@ def _read_access_denied(status: dict[str, Any] | None) -> bool:
     return reason in ("Forbidden", "Unauthorized") or code in (401, 403)
 
 
+def _docker_container_key(container: dict[str, Any]) -> str:
+    """Identity of a Docker container across observations: its Id, else stripped Name."""
+    cid = str(container.get("Id") or "")
+    if cid:
+        return f"id:{cid}"
+    name = str(container.get("Name") or "").lstrip("/")
+    return f"name:{name}" if name else ""
+
+
+def _docker_container_label(container: dict[str, Any]) -> str:
+    return (
+        str(container.get("Name") or "").lstrip("/")
+        or str(container.get("Id") or "")
+        or "<unnamed>"
+    )
+
+
+def _docker_has_resolved_image_digest(
+    container: dict[str, Any],
+    repo_digest_ids: set[str],
+    repo_digest_tags: set[str],
+) -> bool:
+    image_id = str(container.get("Image") or "")
+    if (
+        image_id.startswith("sha256:") and len(image_id) > len("sha256:")
+    ) or "@sha256:" in image_id:
+        return True
+    if image_id and image_id in repo_digest_ids:
+        return True
+    cfg = container.get("Config")
+    cfg_image = str(cfg.get("Image") or "") if isinstance(cfg, dict) else ""
+    if "@sha256:" in cfg_image:
+        return True
+    return bool(cfg_image and cfg_image in repo_digest_tags)
+
+
 def evaluate_publication(
     record: StackRecord,
     pub_policy: PublicationPolicy | None = None,
@@ -249,24 +298,79 @@ def evaluate_publication(
             "the record was produced with a different scrub policy than the one this consumer trusts",
         )
 
-    if record.kubernetes is None:
-        if record.docker is not None:
-            dk_obs = record.docker.observations
-            if not dk_obs or not dk_obs[0].containers:
-                add(
-                    "publication-no-containers",
-                    "docker.observations[0]",
-                    "the first docker observation contains no container",
-                )
-            for oi, obs in enumerate(dk_obs):
-                for ri, read in enumerate(obs.reads):
-                    if not read.ok:
+    if record.docker is not None:
+        dk_obs = record.docker.observations
+        if not dk_obs or not dk_obs[0].containers:
+            add(
+                "publication-no-containers",
+                "docker.observations[0]",
+                "the first docker observation contains no container",
+            )
+        prev_restarts: dict[str, int] = {}
+        checked_containers: set[str] = set()
+        for oi, obs in enumerate(dk_obs):
+            for ri, read in enumerate(obs.reads):
+                if not read.ok:
+                    add(
+                        "publication-read-failed",
+                        f"docker.observations[{oi}].reads[{ri}]",
+                        f"docker read {read.path} did not succeed"
+                        + (f" ({read.error})" if read.error else ""),
+                    )
+            repo_digest_ids: set[str] = set()
+            repo_digest_tags: set[str] = set()
+            for img in obs.images:
+                if not isinstance(img, dict):
+                    continue
+                if not any(
+                    "@sha256:" in str(d) for d in (img.get("RepoDigests") or [])
+                ):
+                    continue
+                if img.get("Id"):
+                    repo_digest_ids.add(str(img["Id"]))
+                for tag in img.get("RepoTags") or []:
+                    if tag:
+                        repo_digest_tags.add(str(tag))
+            for ci, ctr in enumerate(obs.containers):
+                if not isinstance(ctr, dict):
+                    continue
+                ctr_path = f"docker.observations[{oi}].containers[{ci}]"
+                label = _docker_container_label(ctr)
+                ctr_state = ctr.get("State")
+                if isinstance(ctr_state, dict) and ctr_state.get("OOMKilled") is True:
+                    add(
+                        "publication-container-oom-killed",
+                        f"{ctr_path}.State.OOMKilled",
+                        f"docker container {label!r} was OOM-killed",
+                    )
+                ckey = _docker_container_key(ctr)
+                if ckey:
+                    now = int(ctr.get("RestartCount") or 0)
+                    if (
+                        not pub.allow_container_restarts
+                        and label not in pub.ignored_container_names
+                        and ckey in prev_restarts
+                        and now > prev_restarts[ckey]
+                    ):
                         add(
-                            "publication-read-failed",
-                            f"docker.observations[{oi}].reads[{ri}]",
-                            f"docker read {read.path} did not succeed"
-                            + (f" ({read.error})" if read.error else ""),
+                            "publication-container-restarted",
+                            f"{ctr_path}.RestartCount",
+                            f"docker container {label!r} restarted ({prev_restarts[ckey]} -> {now})",
                         )
+                    prev_restarts[ckey] = now
+                if oi == 0 or not ckey or ckey not in checked_containers:
+                    if not _docker_has_resolved_image_digest(
+                        ctr, repo_digest_ids, repo_digest_tags
+                    ):
+                        add(
+                            "publication-missing-image-digest",
+                            f"{ctr_path}.Image",
+                            f"docker container {label!r} has no resolved image digest",
+                        )
+                    if ckey:
+                        checked_containers.add(ckey)
+
+    if record.kubernetes is None:
         return issues
 
     k8s_observations = record.kubernetes.observations
@@ -274,12 +378,29 @@ def evaluate_publication(
     # -- what the collector could read ---------------------------------------------------
     system_read_ok = False
     for oi, obs in enumerate(k8s_observations):
+        events_list_ok_namespaces = {
+            str(read.resourceAttributes.get("namespace") or "")
+            for read in obs.reads
+            if read.resourceAttributes
+            and _read_ok(read.status)
+            and read.resourceAttributes.get("resource") == "events"
+            and read.resourceAttributes.get("verb") == "list"
+        }
         for ri, read in enumerate(obs.reads):
             attrs = read.resourceAttributes or read.nonResourceAttributes or {}
             in_system_ns = attrs.get("namespace") in pol.public_system_namespaces
             if _read_ok(read.status):
                 if in_system_ns and attrs.get("verb") == "list":
                     system_read_ok = True
+                continue
+            if (
+                read.resourceAttributes
+                and attrs.get("resource") == "events"
+                and attrs.get("verb") == "list"
+                and str(attrs.get("namespace") or "") in events_list_ok_namespaces
+            ):
+                # Tolerate a failed events.k8s.io list when core/v1 events (or another group)
+                # succeeded in the same observation and namespace.
                 continue
             if any(
                 all(attrs.get(k) == v for k, v in matcher.items())
@@ -334,11 +455,13 @@ def evaluate_publication(
                     f"Node label {key}={labels[key]!r} is not on the public hardware list",
                 )
 
-    def check_pod(pod: dict[str, Any], path: str) -> None:
+    def check_pod(
+        pod: dict[str, Any], path: str, node_index: dict[str, dict[str, Any]]
+    ) -> None:
         spec = pod.get("spec") or {}
         status = pod.get("status") or {}
         node_name = spec.get("nodeName")
-        node = nodes_by_name().get(str(node_name)) if node_name else None
+        node = node_index.get(str(node_name)) if node_name else None
         if node_name and node is None:
             add(
                 "publication-missing-node",
@@ -572,6 +695,7 @@ def evaluate_publication(
             obj = ev.get("object")
             if isinstance(obj, dict):
                 state[object_key(obj)] = obj
+        node_index = nodes_by_name()
         for ei, ev in enumerate(k8s_observations[0].events):
             obj = ev.get("object")
             if not isinstance(obj, dict):
@@ -580,7 +704,7 @@ def evaluate_publication(
             if obj.get("kind") == "Node":
                 check_node(obj, path)
             elif obj.get("kind") == "Pod":
-                check_pod(obj, path)
+                check_pod(obj, path, node_index)
 
     if not any(o.get("kind") == "Pod" for o in state.values()):
         add(
@@ -675,10 +799,16 @@ def evaluate_publication(
                 state.pop(key, None)
             else:
                 state[key] = obj
-        for obj, path in added_here:
-            if obj.get("kind") == "Node":
-                check_node(obj, path)
-            else:
-                check_pod(obj, path)
+        if added_here:
+            node_index = (
+                nodes_by_name()
+                if any(obj.get("kind") == "Pod" for obj, _ in added_here)
+                else {}
+            )
+            for obj, path in added_here:
+                if obj.get("kind") == "Node":
+                    check_node(obj, path)
+                else:
+                    check_pod(obj, path, node_index)
 
     return issues

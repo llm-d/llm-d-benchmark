@@ -58,12 +58,16 @@ require_system_controllers: false
 
 # Kinds (as Kind.group) whose effective configuration is partly held outside the Kubernetes
 # API. A record containing one of them must carry at least one out_of_band payload.
-# Agent Substrate keeps ActorTemplates and EgressPolicies in its own API (ateapi).
-kinds_requiring_out_of_band:
-  - WorkerPool.ate.dev
+# Empty in the shared default; add project-specific kinds in a consumer policy (for example,
+# `WorkerPool.ate.dev`).
+kinds_requiring_out_of_band: []
 
 # Failed reads that do not block publication. Each entry is matched as a subset of the
-# read's authorization.k8s.io/v1 ResourceAttributes.
+# read's authorization.k8s.io/v1 ResourceAttributes. Failed `list` reads on `events` are
+# only ignored when another API group for `events` (such as core/v1 after an `events.k8s.io`
+# failure) succeeded in the same observation and namespace.
+#
+# Hardware label allowlists live in `ScrubPolicy.public_node_label_values` (defaulting to
+# GKE Node labels; see `default_scrub_policy.yaml` for how to extend them).
 tolerated_read_failures:
   - verb: watch
-  - resource: events

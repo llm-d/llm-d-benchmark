@@ -70,9 +70,6 @@ from ..scrub import (
     pseudonymize,
 )
 
-USING_LLMD_REPORT_BASE = True
-
-
 # meta/v1 WatchEvent.type values the record uses (BOOKMARK and ERROR never appear).
 WATCH_EVENT_TYPES = ("ADDED", "MODIFIED", "DELETED")
 
@@ -1239,7 +1236,3 @@ class StackRecord(StackRecordBase):
         from .publication import evaluate_publication
 
         return evaluate_publication(self, pub_policy=pub_policy, scrub_policy=policy)
-
-
-# Backwards-compatible alias while callers migrate to `StackRecord`.
-K8sStackRecord = StackRecord

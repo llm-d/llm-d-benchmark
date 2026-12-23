@@ -3,7 +3,8 @@
 # Unlike static serving benchmarks, RL runs legitimately spawn and tear down ephemeral
 # sandbox/environment Pods and adjust warm-pool replica counts while running. Real failure
 # signals (container restarts, OOMKills, CrashLoopBackOff, readiness loss on long-lived
-# workers, private images without /server_info, unreleased hardware) remain disqualifying.
+# workers, private images without out-of-band runtime config such as an engine info
+# endpoint, and unreleased hardware) remain disqualifying.
 policy_version: "0.1-rl"
 
 allow_pod_added: true
@@ -36,9 +37,7 @@ disqualifying_event_reasons:
 require_runtime_config_for_private_images: true
 require_system_controllers: false
 
-kinds_requiring_out_of_band:
-  - WorkerPool.ate.dev
+kinds_requiring_out_of_band: []
 
 tolerated_read_failures:
   - verb: watch
-  - resource: events
