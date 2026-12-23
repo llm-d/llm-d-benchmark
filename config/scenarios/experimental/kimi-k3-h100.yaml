@@ -149,7 +149,7 @@ scenario:
           pluginsConfigFile: "kimi-k3-h100-plugins.yaml"
           pluginsCustomConfig:
             kimi-k3-h100-plugins.yaml: |
-              apiVersion: llm-d.ai/v1alpha1
+              apiVersion: llm-d.ai/v1
               kind: EndpointPickerConfig
               plugins:
               - type: label-selector-filter

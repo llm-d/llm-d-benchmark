@@ -159,13 +159,9 @@ class VerifyModelStep(Step):
         when the response names the model: the caller then skips the probe,
         as the stack may scale down before it.
         """
-        targets = [
-            t
-            for t in BaseSmoketest()._stack_scale_targets(
-                cmd, context, context.namespace, plan_config
-            )
-            if t.min_replicas == 0
-        ]
+        targets = BaseSmoketest()._can_scale_to_zero_targets(
+            cmd, context, context.namespace, plan_config
+        )
         if not targets:
             return False
         timeout = BaseSmoketest._resolve_wait_setting(
@@ -178,14 +174,22 @@ class VerifyModelStep(Step):
             f"Can scale to zero: {'; '.join(t.describe() for t in targets)}. "
             f"Sending one inference request (timeout {timeout}s) to scale up..."
         )
-        body, err = BaseSmoketest._curl_post(
-            cmd,
-            namespace,
-            f"{endpoint_url}/v1/completions",
-            {"model": model_name, "prompt": "Hello", "max_tokens": 1},
-            plan_config,
-            timeout,
-        )
+
+        def post():
+            return BaseSmoketest._curl_post(
+                cmd,
+                namespace,
+                f"{endpoint_url}/v1/completions",
+                {"model": model_name, "prompt": "Hello", "max_tokens": 1},
+                plan_config,
+                timeout,
+            )
+
+        body, err = post()
+        # A running stack may have been scaling down; the retry then queues.
+        if err and not all(t.scaled_to_zero for t in targets):
+            context.logger.log_warning(f"Retrying failed request: {err[:200]}")
+            body, err = post()
         if err:
             context.logger.log_warning(f"Scale-from-zero request failed: {err[:200]}")
             return False
