@@ -242,7 +242,4 @@ later slice, or is documentation-only sufficient for the MVP?
 `tests/test_agent_score.py` are offline, exercise only the public API, and
 pass under `python -m pytest tests/test_agent_*.py -q`. They do not
 exercise a live cluster, a GPU, or a model endpoint, and none of that is
-claimed. `python -m pytest tests/ -x -q` does not currently complete on
-this checkout for reasons unrelated to this package
-(`tests/test_kube_helpers_pod_failures.py` hangs after #1630); this PR
-does not attempt to fix that.
+claimed.

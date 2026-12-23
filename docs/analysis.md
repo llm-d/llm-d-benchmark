@@ -12,8 +12,6 @@ Analysis always runs; there is no flag to turn it on.
 2. **Run summary** (eval-containers only) -- One extra pod per treatment rolls all its tasks up into one run-level report. See [Run summary](#run-summary-eval-containers).
 3. **Driver fallback** -- Step 12 (`analyze_results`) rebuilds the reports of a result set the pod did not analyze (for example an older image, or a pod killed after the load finished). A set that already holds the pod's reports is left as it is. It has no converter for aiperf or lm-eval, and for inference-perf, vllm-benchmark or inferencemax it cannot convert raw results that are only inside a set's archive; it warns in that case. It is skipped under `--data-collect skip`, which leaves nothing local.
 
-`--analyze` (and `LLMDBENCH_RUN_EXPERIMENT_ANALYZE_LOCALLY`) is still accepted for old scripts, but it only logs a warning.
-
 ## In-Container Analysis
 
 The harness entrypoint script (`llm-d-benchmark.sh` by default) orchestrates in-container analysis after the load generator finishes. The flow is:

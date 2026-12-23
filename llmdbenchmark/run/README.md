@@ -182,7 +182,7 @@ the results are collected, so they land on the workload PVC and collection is a 
 transfer. Step 12 is only the fallback for a result set the pod did not analyse -- an older
 image, or a pod killed after the load finished. It cannot rebuild aiperf or lm-eval reports,
 nor, for inference-perf, vllm-benchmark or inferencemax, convert raw results that are only inside a set's archive. A failure
-there is a warning, not an error. `--analyze` is still accepted, but it only logs a warning.
+there is a warning, not an error.
 
 `eval-containers` tasks run in their own image (`harness.evalImage`), which cannot build
 reports. So each task pod also runs a `report` sidecar on `images.benchmark`: it waits for the
@@ -326,8 +326,6 @@ rather than being mistaken for a missing file.
 `skip` refuses combinations it cannot honour: `--no-pvc` (results would live only in a pod's `emptyDir` and die with it), and `-z`
 (which exists to collect from the PVC). With `-r gs://…` it warns that nothing will
 be uploaded and proceeds. Steps 09 (collect), 10 (upload) and 12 (analyze) skip.
-
-`--fast-collect` still works as a deprecated alias for `--data-collect fast`.
 
 ### Running without a PVC (`--no-pvc`)
 

@@ -14,11 +14,8 @@ from pathlib import Path
 import pytest
 from _toolchain import requires_compress_tools
 
-from llmdbenchmark.cli import (
-    _resolve_data_collect,
-    _validate_data_collect,
-    _warn_deprecated_analyze,
-)
+from llmdbenchmark.cli import _resolve_data_collect, _validate_data_collect
+from llmdbenchmark.interface import experiment as experiment_interface
 from llmdbenchmark.interface import run as run_interface
 from llmdbenchmark.utilities.archive import (
     RemoteReader,
@@ -57,26 +54,38 @@ def _resolve(argv: list[str]) -> tuple[str, _Logger]:
     return _resolve_data_collect(_parse(argv), logger), logger
 
 
-def test_deprecated_flag_maps_to_fast_and_warns() -> None:
-    mode, logger = _resolve(["run", "--fast-collect"])
-    assert mode == "fast"
-    assert any("deprecated" in w for w in logger.warnings)
-
-
-def test_explicit_mode_wins_over_deprecated_flag_and_env(monkeypatch) -> None:
+def test_explicit_mode_wins_over_env(monkeypatch) -> None:
     monkeypatch.setenv("LLMDBENCH_DATA_COLLECT", "results")
-    mode, logger = _resolve(["run", "--fast-collect", "--data-collect", "skip"])
+    mode, logger = _resolve(["run", "--data-collect", "skip"])
     assert mode == "skip"
     assert logger.warnings == []
 
 
-def test_resolving_twice_warns_once() -> None:
-    """The experiment loop's shape: one Namespace, one _do_run per treatment."""
-    args = _parse(["run", "--fast-collect"])
-    logger = _Logger()
-    _resolve_data_collect(args, logger)
-    _resolve_data_collect(args, logger)
-    assert len(logger.warnings) == 1
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["run", "--fast-collect"],
+        ["run", "--analyze"],
+        ["experiment", "-e", "experiment.yaml", "--fast-collect"],
+    ],
+)
+def test_removed_flags_are_rejected(argv, capsys) -> None:
+    parser = argparse.ArgumentParser()
+    subparsers = parser.add_subparsers(dest="command")
+    run_interface.add_subcommands(subparsers, parents=[])
+    experiment_interface.add_subcommands(subparsers, parents=[])
+    with pytest.raises(SystemExit):
+        parser.parse_args(argv)
+    assert f"unrecognized arguments: {argv[-1]}" in capsys.readouterr().err
+
+
+def test_removed_env_vars_leave_the_default_mode(monkeypatch) -> None:
+    monkeypatch.delenv("LLMDBENCH_DATA_COLLECT", raising=False)
+    monkeypatch.setenv("LLMDBENCH_FAST_COLLECT", "1")
+    monkeypatch.setenv("LLMDBENCH_RUN_EXPERIMENT_ANALYZE_LOCALLY", "1")
+    mode, logger = _resolve(["run"])
+    assert mode == "default"
+    assert logger.warnings == []
 
 
 @pytest.mark.parametrize("extra", [["--no-pvc"], ["-z"]])
@@ -86,35 +95,6 @@ def test_skip_refuses_what_it_cannot_honour(extra) -> None:
     _resolve_data_collect(args, logger)
     with pytest.raises(SystemExit):
         _validate_data_collect(args, logger)
-
-
-def test_analyze_is_ignored_with_a_warning(monkeypatch) -> None:
-    monkeypatch.delenv("LLMDBENCH_RUN_EXPERIMENT_ANALYZE_LOCALLY", raising=False)
-    args = _parse(["run", "--data-collect", "skip", "--analyze"])
-    logger = _Logger()
-    _resolve_data_collect(args, logger)
-    _validate_data_collect(args, logger)
-    _warn_deprecated_analyze(args, logger)
-    assert any("--analyze" in w for w in logger.warnings)
-
-    quiet = _Logger()
-    _warn_deprecated_analyze(_parse(["run"]), quiet)
-    assert quiet.warnings == []
-
-
-def test_analyze_env_var_is_ignored_with_a_warning(monkeypatch) -> None:
-    monkeypatch.setenv("LLMDBENCH_RUN_EXPERIMENT_ANALYZE_LOCALLY", "1")
-    logger = _Logger()
-    _warn_deprecated_analyze(_parse(["run"]), logger)
-    assert len(logger.warnings) == 1
-
-
-def test_analyze_is_hidden_from_help() -> None:
-    parser = argparse.ArgumentParser()
-    subparsers = parser.add_subparsers(dest="command")
-    run_interface.add_subcommands(subparsers, parents=[])
-    run_parser = subparsers.choices["run"]
-    assert "--analyze" not in run_parser.format_help()
 
 
 def test_skip_with_cloud_output_warns_but_proceeds() -> None:
