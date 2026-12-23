@@ -6,6 +6,7 @@ import json
 import runpy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -292,6 +293,74 @@ def test_embedded_time_series_splits_kv_offload_by_direction(tmp_path: Path) -> 
     assert [p.value for p in decode.kv_offload_load_time.series] == [0.5, 1.0]
     assert decode.kv_offload_store_bytes.units == "bytes"
     assert decode.kv_offload_store_time.units == "s"
+
+
+def _kv_offload_time_series(tmp_path: Path, extra: list[str]) -> Any:
+    """Embed two scrapes of the flat KV-offload counters plus *extra* lines."""
+    from llmdbenchmark.analysis.benchmark_report.schema_v0_2_1 import Observability
+
+    metrics_dir = tmp_path / "metrics"
+    raw_dir = metrics_dir / "raw"
+    processed_dir = metrics_dir / "processed"
+    raw_dir.mkdir(parents=True)
+    processed_dir.mkdir()
+    for ts, store_bytes, load_bytes, store_time, load_time in (
+        ("2026-07-14T00:00:00Z", "1000", "10", "1.5", "0.5"),
+        ("2026-07-14T00:00:30Z", "4000", "40", "3.0", "1.0"),
+    ):
+        _write_scrape(
+            raw_dir,
+            "qwen-decode-abc",
+            ts,
+            [
+                f'vllm:kv_offload_store_bytes_total{{engine="0"}} {store_bytes}',
+                f'vllm:kv_offload_load_bytes_total{{engine="0"}} {load_bytes}',
+                f'vllm:kv_offload_store_time_total{{engine="0"}} {store_time}',
+                f'vllm:kv_offload_load_time_total{{engine="0"}} {load_time}',
+                *extra,
+            ],
+        )
+    (processed_dir / "metrics_summary.json").write_text(
+        json.dumps({"qwen-decode-abc": {"metrics": {}}}), encoding="utf-8"
+    )
+
+    report = add_metrics_to_benchmark_report({}, str(metrics_dir))
+    observability = Observability(**report["results"]["observability"])
+    return observability.components[0].time_series
+
+
+def test_embedded_time_series_reads_flat_kv_offload_names(tmp_path: Path) -> None:
+    """vLLM's flat per-direction counters fill the kv_offload_* series."""
+    decode = _kv_offload_time_series(tmp_path, [])
+
+    assert [p.value for p in decode.kv_offload_store_bytes.series] == [1000.0, 4000.0]
+    assert [p.value for p in decode.kv_offload_load_bytes.series] == [10.0, 40.0]
+    assert [p.value for p in decode.kv_offload_store_time.series] == [1.5, 3.0]
+    assert [p.value for p in decode.kv_offload_load_time.series] == [0.5, 1.0]
+    assert decode.kv_offload_store_bytes.units == "bytes"
+    assert decode.kv_offload_store_time.units == "s"
+
+
+def test_embedded_time_series_prefers_flat_kv_offload_names(tmp_path: Path) -> None:
+    """With both names exposed the flat counter wins, and nothing is summed.
+
+    A non-CPU offloading spec (e.g. vLLM's FSOffloadingSpec) still exposes the
+    transfer_type counters, but at 0.
+    """
+    decode = _kv_offload_time_series(
+        tmp_path,
+        [
+            'vllm:kv_offload_total_bytes_total{engine="0",transfer_type="GPU_to_CPU"} 0',
+            'vllm:kv_offload_total_bytes_total{engine="0",transfer_type="CPU_to_GPU"} 0',
+            'vllm:kv_offload_total_time_total{engine="0",transfer_type="GPU_to_CPU"} 0',
+            'vllm:kv_offload_total_time_total{engine="0",transfer_type="CPU_to_GPU"} 0',
+        ],
+    )
+
+    assert [p.value for p in decode.kv_offload_store_bytes.series] == [1000.0, 4000.0]
+    assert [p.value for p in decode.kv_offload_load_bytes.series] == [10.0, 40.0]
+    assert [p.value for p in decode.kv_offload_store_time.series] == [1.5, 3.0]
+    assert [p.value for p in decode.kv_offload_load_time.series] == [0.5, 1.0]
 
 
 def _metrics_dir_with(tmp_path: Path, lines: list[str]) -> Path:
