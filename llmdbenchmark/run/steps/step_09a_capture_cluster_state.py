@@ -16,6 +16,10 @@ from urllib.parse import quote
 
 from llmdbenchmark.executor.context import ExecutionContext
 from llmdbenchmark.executor.step import Phase, Step, StepResult
+from llmdbenchmark.run.autoscaling_efficiency import (
+    deployment_accelerators,
+    write_efficiency,
+)
 from llmdbenchmark.run.autoscaling_sizing import STEP_SECONDS, write_sizing
 
 # Kubelet/API-server transient errors when the
@@ -476,6 +480,31 @@ class CaptureClusterStateStep(Step):
                         ):
                             context.logger.log_info(f"sizing: {text}")
 
+        # 8b. Idle accelerator-minutes and overshoot against the offered load. Read
+        # from the reports, so it needs no Thanos and covers every strategy.
+        capacity = self._resolve(
+            plan_config, "eppKedaSaturation.scaledObject.servingCapacity"
+        )
+        if capacity:
+            try:
+                captured += self._write_efficiency(
+                    context,
+                    deploy_ns,
+                    exp_ids or [exp_id],
+                    out_dir,
+                    float(capacity),
+                    # The label the harness pod filters controllers by (20_harness_pod).
+                    self._resolve(plan_config, "harness.stackName", "model_id_label"),
+                )
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                # A diagnostic: it must not cost the run its other captures.
+                warnings.append(f"autoscaling efficiency not measured: {exc}")
+        else:
+            context.logger.log_info(
+                "efficiency: not measured, servingCapacity is not set for this run "
+                "(docs/serving-capacity.md)"
+            )
+
         # 9. Pod logs for controllers and serving pods. Iterate over every pod
         # in deploy_ns (and the WVA ns if it differs) and dump --tail=5000 per container.
         log_namespaces = {deploy_ns}
@@ -544,3 +573,49 @@ class CaptureClusterStateStep(Step):
             message=f"Captured {', '.join(captured)} to cluster-state/{stack_name}/",
             stack_name=stack_name,
         )
+
+    @staticmethod
+    def _write_efficiency(
+        context: ExecutionContext,
+        namespace: str,
+        exp_ids: list[str],
+        out_dir: Path,
+        capacity: float,
+        model: str | None,
+    ) -> list[str]:
+        """Write autoscaling-efficiency.{json,txt} and log its headline."""
+        result = context.require_cmd().kube(
+            "get",
+            "deployments,statefulsets",
+            "--namespace",
+            namespace,
+            "-o",
+            "json",
+            check=False,
+        )
+        counts = (
+            deployment_accelerators(json.loads(result.stdout)["items"])
+            if result.success
+            else {}
+        )
+
+        def accelerators(_pool: str, controllers: list[str]) -> int | None:
+            # R assumes replicas of one size, so a mix has no single answer.
+            found = {counts.get(name) for name in controllers}
+            return found.pop() if len(found) == 1 else None
+
+        written = write_efficiency(
+            context.run_results_dir(),
+            exp_ids,
+            out_dir,
+            capacity,
+            accelerators,
+            model,
+        )
+        summary = (out_dir / "autoscaling-efficiency.txt").read_text("utf-8")
+        for line in summary.splitlines():
+            if line.strip().startswith(
+                ("Overshoot", "Idle", "Short", "!", "not measured")
+            ):
+                context.logger.log_info(f"efficiency: {line.strip()}")
+        return written
