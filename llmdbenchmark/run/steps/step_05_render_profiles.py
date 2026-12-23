@@ -103,6 +103,10 @@ def _parse_cli_overrides(context: ExecutionContext) -> dict[str, Any]:
     return overrides
 
 
+# server.type values inference-perf has a model-server client for.
+INFERENCE_PERF_SERVER_TYPES = ("vllm", "sglang", "tgi")
+
+
 class RenderProfilesStep(Step):
     """Render .yaml.in workload profiles with runtime values."""
 
@@ -228,6 +232,7 @@ class RenderProfilesStep(Step):
             plan_config=plan_config,
             runtime_values=runtime_values,
         )
+        engine = getattr(context, "deployed_engines", {}).get(stack_name)
         if dataset_file_override is not None:
             env_map["LLMDBENCH_RUN_DATASET_FILE"] = dataset_file_override
 
@@ -289,6 +294,7 @@ class RenderProfilesStep(Step):
                     )
                 else:
                     render_profile_file(source_file, dest_file, env_map)
+                    self._apply_engine_type(dest_file, harness_name, engine, context)
                     s3_error = self._apply_s3_dataset(dest_file, harness_name, context)
                     if s3_error:
                         errors.append(s3_error)
@@ -338,6 +344,7 @@ class RenderProfilesStep(Step):
 
                 render_profile_file(source_file, dest_file, env_map)
                 # Before the treatment overrides, so an override still wins.
+                self._apply_engine_type(dest_file, harness_name, engine, context)
                 s3_error = self._apply_s3_dataset(dest_file, harness_name, context)
                 if s3_error:
                     errors.append(s3_error)
@@ -410,6 +417,39 @@ class RenderProfilesStep(Step):
             message=f"Profiles rendered for {stack_name}",
             stack_name=stack_name,
         )
+
+    @staticmethod
+    def _apply_engine_type(
+        dest_file: Path,
+        harness_name: str,
+        engine: str | None,
+        context: ExecutionContext,
+    ) -> None:
+        """Point inference-perf's server-side metrics at the stack's engine.
+
+        Profiles carry ``server.type: vllm``. When step 03 read another engine
+        from the model servers' ``llm-d.ai/engine-type`` label, the rendered
+        profile names that engine, if inference-perf has a client for it.
+        A profile that names another type keeps it.
+        """
+        if harness_name != "inference-perf" or not engine or engine == "vllm":
+            return
+        try:
+            profile = yaml.safe_load(dest_file.read_text(encoding="utf-8"))
+        except OSError, yaml.YAMLError:
+            return
+        server = profile.get("server") if isinstance(profile, dict) else None
+        if not isinstance(server, dict) or server.get("type") != "vllm":
+            return
+        if engine not in INFERENCE_PERF_SERVER_TYPES:
+            context.logger.log_warning(
+                f"{dest_file.name}: inference-perf has no server.type {engine}; "
+                f"its server-side metrics stay on vllm"
+            )
+            return
+        server["type"] = engine
+        dest_file.write_text(yaml.safe_dump(profile, sort_keys=False), encoding="utf-8")
+        context.logger.log_info(f"{dest_file.name}: server.type {engine}")
 
     @staticmethod
     def _can_scale_to_zero(
