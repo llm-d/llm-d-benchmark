@@ -123,6 +123,10 @@ class FakeCluster:
             if not self.curl_ok:
                 return self._result(False, stderr="curl: (28) Operation timed out")
             self.after_curl(self.resources.get("deployments,statefulsets", []))
+            return self._result()
+        if args[:2] == ("get", "pod"):
+            return self._result(stdout="Succeeded")
+        if args[0] == "logs":
             return self._result(stdout=f"{COMPLETION}\n200")
         if args[0] == "get" and args[1] == "pods":
             return self._result(stdout=self._pods(args))

@@ -7,16 +7,13 @@ from llmdbenchmark.executor.step import Step, StepResult, Phase
 from llmdbenchmark.executor.context import ExecutionContext
 from llmdbenchmark.executor.command import CommandExecutor
 from llmdbenchmark.utilities.endpoint import (
-    _rand_suffix,
-    _build_overrides,
-    _ephemeral_label_args,
-    CURL_IMAGE,
     cleanup_ephemeral_pods,
     find_standalone_endpoint,
     find_gateway_endpoint,
     find_epponly_endpoint,
     find_direct_modelservice_endpoint,
     resolve_direct_service_namespace,
+    run_ephemeral_pod,
     test_model_serving,
 )
 
@@ -311,9 +308,6 @@ class SmoketestStep(Step):
         """
         protocol = "https" if str(port) == "443" else "http"
         url = f"{protocol}://{host}:{port}/health"
-        curl_image = CURL_IMAGE
-        override_args = _build_overrides(plan_config)
-
         context.logger.log_info(
             f"Health check: verifying vLLM is listening at {host}:{port}/health..."
         )
@@ -329,27 +323,17 @@ class SmoketestStep(Step):
                 )
 
             attempt += 1
-            pod_name = f"healthcheck-{_rand_suffix()}"
             curl_cmd = f"'curl -sk --max-time 10 -o /dev/null -w %{{http_code}} {url}'"
 
-            kubectl_args = (
-                [
-                    "run",
-                    pod_name,
-                    "--rm",
-                    "--attach",
-                    "--quiet",
-                    "--restart=Never",
-                    "--namespace",
-                    namespace,
-                    f"--image={curl_image}",
-                ]
-                + _ephemeral_label_args()
-                + override_args
-                + ["--command", "--", "sh", "-c", curl_cmd]
+            result = run_ephemeral_pod(
+                cmd,
+                namespace,
+                "healthcheck",
+                ["sh", "-c", curl_cmd],
+                plan_config=plan_config,
+                run_timeout=60,
+                max_pod_attempts=1,
             )
-
-            result = cmd.kube(*kubectl_args, check=False)
 
             if result.dry_run:
                 return None  # Command logged, skip polling

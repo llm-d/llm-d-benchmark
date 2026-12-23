@@ -29,10 +29,12 @@ asks the registry for every pod, and that lookup fails often enough
 to kill runs.
 """
 
-# kubectl run --attach gave up before the pod started. --quiet hides
-# the pull events, so this timeout is the only failure marker that
-# reaches us.
-POD_START_FAILURE_INDICATORS = ("timed out waiting for the condition",)
+# Ephemeral pod failed to leave Pending before the start timeout elapsed
+# (most commonly a transient image pull failure).
+POD_START_FAILURE_INDICATORS = (
+    "timed out waiting for the condition",
+    "timed out waiting for pod",
+)
 
 
 def is_pod_start_failure(text: str) -> bool:
@@ -40,6 +42,176 @@ def is_pod_start_failure(text: str) -> bool:
     if not text:
         return False
     return any(indicator in text for indicator in POD_START_FAILURE_INDICATORS)
+
+
+def _wait_for_ephemeral_pod(
+    cmd: CommandExecutor,
+    namespace: str,
+    pod_name: str,
+    pod_start_timeout: int,
+    run_timeout: int,
+    poll_interval: float,
+) -> tuple[str | None, str | None, bool]:
+    """Poll *pod_name* phase until ``Succeeded`` or ``Failed``.
+
+    Returns ``(phase, error, is_start_timeout)``.
+    """
+    created_at = time.monotonic()
+    started_at: float | None = None
+
+    while True:
+        res = cmd.kube(
+            "get",
+            "pod",
+            pod_name,
+            "--namespace",
+            namespace,
+            "-o",
+            "jsonpath={.status.phase}",
+            check=False,
+        )
+        if res.success:
+            phase = res.stdout.strip()
+        else:
+            if "NotFound" in (res.stderr or ""):
+                return (
+                    None,
+                    f"ephemeral pod {pod_name} not found: {res.stderr[:200]}",
+                    False,
+                )
+            phase = ""
+
+        if phase in ("Succeeded", "Failed"):
+            return phase, None, False
+
+        now = time.monotonic()
+        if phase == "Running" and started_at is None:
+            started_at = now
+
+        if started_at is None:
+            if now - created_at >= pod_start_timeout:
+                return (
+                    None,
+                    f"timed out waiting for pod {pod_name} to start "
+                    f"(phase={phase or 'Pending'})",
+                    True,
+                )
+        elif now - started_at >= run_timeout:
+            return (
+                None,
+                f"timed out waiting for pod {pod_name} to finish after {run_timeout}s",
+                False,
+            )
+
+        time.sleep(poll_interval)
+
+
+def run_ephemeral_pod(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    cmd: CommandExecutor,
+    namespace: str,
+    pod_prefix: str,
+    command_args: list[str],
+    plan_config: dict | None = None,
+    service_account: str | None = None,
+    image: str = CURL_IMAGE,
+    pod_start_timeout: int = 60,
+    run_timeout: int = 120,
+    max_pod_attempts: int = 3,
+    retry_delay: int = 15,
+    poll_interval: float = 0.5,
+    logger=None,
+) -> CommandResult:
+    """Run a one-shot pod without ``--attach`` and read its logs once.
+
+    ``kubectl run --rm --attach`` in kubectl >= 1.36 prints a fast-exiting
+    pod's stdout twice (existing logs before attach, then a full log dump
+    when attach fails). Creating the pod detached, polling until it
+    terminates, reading ``kubectl logs`` once, and deleting the pod in a
+    ``finally`` block avoids that race for every caller.
+
+    Retries up to *max_pod_attempts* times with a fresh pod when a pod never
+    leaves ``Pending`` before *pod_start_timeout* (e.g. transient image pull
+    failure on one node).
+    """
+    override_args = _build_overrides(plan_config, service_account=service_account)
+    log = logger or getattr(cmd, "logger", None)
+    last_result: CommandResult | None = None
+
+    for attempt in range(1, max_pod_attempts + 1):
+        pod_name = f"{pod_prefix}-{_rand_suffix()}"
+        kubectl_args = (
+            [
+                "run",
+                pod_name,
+                "--restart=Never",
+                "--namespace",
+                namespace,
+                f"--image={image}",
+            ]
+            + _ephemeral_label_args()
+            + override_args
+            + ["--command", "--"]
+            + command_args
+        )
+
+        create_res = cmd.kube(*kubectl_args, check=False)
+        if create_res.dry_run or not create_res.success:
+            return create_res
+
+        try:
+            phase, wait_err, is_start_timeout = _wait_for_ephemeral_pod(
+                cmd,
+                namespace,
+                pod_name,
+                pod_start_timeout=pod_start_timeout,
+                run_timeout=run_timeout,
+                poll_interval=poll_interval,
+            )
+            if wait_err is not None:
+                last_result = CommandResult(
+                    command=getattr(create_res, "command", ""),
+                    exit_code=1,
+                    stderr=wait_err,
+                )
+                if is_start_timeout and attempt < max_pod_attempts:
+                    if log:
+                        log.log_info(
+                            f"Attempt {attempt}/{max_pod_attempts}: curl pod "
+                            f"never started, retrying in {retry_delay}s..."
+                        )
+                    time.sleep(retry_delay)
+                    continue
+                return last_result
+
+            logs_res = cmd.kube("logs", pod_name, "--namespace", namespace, check=False)
+            if not logs_res.success:
+                return CommandResult(
+                    command=getattr(logs_res, "command", ""),
+                    exit_code=getattr(logs_res, "exit_code", 1) or 1,
+                    stdout=logs_res.stdout,
+                    stderr=logs_res.stderr,
+                )
+
+            return CommandResult(
+                command=getattr(logs_res, "command", ""),
+                exit_code=0 if phase == "Succeeded" else 1,
+                stdout=logs_res.stdout,
+                stderr=logs_res.stderr,
+            )
+        finally:
+            cmd.kube(
+                "delete",
+                "pod",
+                pod_name,
+                "--namespace",
+                namespace,
+                "--ignore-not-found",
+                "--wait=false",
+                check=False,
+            )
+
+    assert last_result is not None
+    return last_result
 
 
 def resolve_direct_service_namespace(
@@ -847,8 +1019,6 @@ def test_model_serving(
     # runs before the harness pods that need the Role.
     ensure_service_account(cmd, namespace, plan_config, service_account, with_rbac=True)
 
-    override_args = _build_overrides(plan_config, service_account=service_account)
-    curl_image = CURL_IMAGE
     last_error: str | None = None
 
     for attempt in range(1, max_retries + 1):
@@ -857,53 +1027,18 @@ def test_model_serving(
             f"--retry-all-errors --max-time 30 {url} 2>&1'"
         )
 
-        # A failed pull is often transient; a new pod may land on a
-        # node that already has the image.
-        max_pod_attempts = 3
-        result = None
-        for pod_attempt in range(1, max_pod_attempts + 1):
-            pod_name = f"smoketest-{_rand_suffix()}"
+        result = run_ephemeral_pod(
+            cmd,
+            namespace,
+            "smoketest",
+            ["sh", "-c", curl_cmd],
+            plan_config=plan_config,
+            service_account=service_account,
+            run_timeout=150,
+        )
 
-            kubectl_args = (
-                [
-                    "run",
-                    pod_name,
-                    "--rm",
-                    "--attach",
-                    "--quiet",
-                    "--restart=Never",
-                    "--namespace",
-                    namespace,
-                    f"--image={curl_image}",
-                ]
-                + _ephemeral_label_args()
-                + override_args
-                + [
-                    "--command",
-                    "--",
-                    "sh",
-                    "-c",
-                    curl_cmd,
-                ]
-            )
-
-            result = cmd.kube(*kubectl_args, check=False)
-
-            if result.dry_run:
-                return None  # Command logged, skip retries
-
-            if result.success:
-                break
-
-            detail = result.stderr[:200] or result.stdout[:200]
-            if is_pod_start_failure(detail) and pod_attempt < max_pod_attempts:
-                cmd.logger.log_info(
-                    f"Attempt {pod_attempt}/{max_pod_attempts}: curl pod "
-                    f"never started, retrying in 15s..."
-                )
-                time.sleep(15)
-                continue
-            break
+        if result.dry_run:
+            return None  # Command logged, skip retries
 
         if not result.success:
             detail = result.stderr[:200] or result.stdout[:200]
@@ -1081,10 +1216,8 @@ def reset_caches_pods(
         )
         return warnings
 
-    override_args = _build_overrides(plan_config)
     # Fresh namespaces have no SA until the run phase creates it.
     ensure_service_account(cmd, namespace, plan_config)
-    curl_image = CURL_IMAGE
 
     def _run_curl_pod(ips: list[str], endpoints: tuple[str, ...]) -> CommandResult:
         # Batch every pod IP x endpoint into a single ephemeral curl pod.
@@ -1107,51 +1240,15 @@ def reset_caches_pods(
         )
         curl_cmd = f"'{inner}'"
 
-        # A failed pull is often transient; a new pod may land on a node
-        # that already has the image. reset_caches_required makes any
-        # warning here fatal, so the strict path must not trip on one.
-        max_pod_attempts = 3
-        result = None
-        for attempt in range(1, max_pod_attempts + 1):
-            pod_name = f"reset-caches-{_rand_suffix()}"
-
-            kubectl_args = (
-                [
-                    "run",
-                    pod_name,
-                    "--rm",
-                    "--attach",
-                    "--quiet",
-                    "--restart=Never",
-                    "--namespace",
-                    namespace,
-                    f"--image={curl_image}",
-                ]
-                + _ephemeral_label_args()
-                + override_args
-                + ["--command", "--", "sh", "-c", curl_cmd]
-            )
-            result = cmd.kube(*kubectl_args, check=False)
-
-            if result.dry_run:
-                return result
-
-            if result.success:
-                break
-
-            detail = result.stderr[:200] or result.stdout[:200]
-            if is_pod_start_failure(detail) and attempt < max_pod_attempts:
-                if logger:
-                    logger.log_info(
-                        f"reset_caches: curl pod never started "
-                        f"(attempt {attempt}/{max_pod_attempts}), "
-                        f"retrying in 15s..."
-                    )
-                time.sleep(15)
-                continue
-            break
-
-        return result
+        return run_ephemeral_pod(
+            cmd,
+            namespace,
+            "reset-caches",
+            ["sh", "-c", curl_cmd],
+            plan_config=plan_config,
+            run_timeout=max(120, timeout_seconds * len(ips) * len(endpoints) + 30),
+            logger=logger,
+        )
 
     result = _run_curl_pod(pod_ips, _CACHE_RESET_ENDPOINTS)
 
