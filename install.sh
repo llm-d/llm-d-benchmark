@@ -76,11 +76,10 @@ tool_version_for() {
     case "$1" in
         curl)      echo "8_21_0"  ;;
         helmfile)  echo "1.5.1"   ;;
-        helm)      echo "v3.19.0" ;;
-        helm-diff) echo "v3.13.0" ;;
-        # helm-diff build compatible with Helm 4's plugin SDK; selected at
-        # install time when an on-PATH helm is already major version 4+.
-        helm-diff-v4) echo "v3.15.7" ;;
+        helm)      echo "v4.3.3"  ;;
+        helm-diff) echo "v3.15.7" ;;
+        # Older helm-diff build for an on-PATH Helm 3 installation.
+        helm-diff-v3) echo "v3.13.0" ;;
         oc)        echo "4.18.0"  ;;
         *)         echo ""        ;;
     esac
@@ -731,17 +730,16 @@ done
 # ---------------------------------------------------------------------------
 helm_diff_url="https://github.com/databus23/helm-diff"
 # The helm-diff pin depends on the Helm major version actually on PATH:
-# helm's own pin is enforced as a minimum (version_gte), so an existing
-# Helm 4 install is left in place even though the default pin below is
-# Helm 3.x. Match the plugin build to whichever Helm is really installed.
+# helm's own pin is enforced as a minimum (version_gte). Match the plugin
+# build to whichever Helm is really installed.
 helm_major=0
 if command -v helm &>/dev/null; then
     helm_major=$(helm version --short 2>/dev/null | sed -n 's/^v\([0-9][0-9]*\).*/\1/p')
 fi
 if [[ "${helm_major:-0}" -ge 4 ]]; then
-    helm_diff_version=$(tool_version_for helm-diff-v4)
-else
     helm_diff_version=$(tool_version_for helm-diff)
+else
+    helm_diff_version=$(tool_version_for helm-diff-v3)
 fi
 
 _install_helm_diff() {
