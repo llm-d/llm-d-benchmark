@@ -4,6 +4,7 @@ from pathlib import Path
 
 from llmdbenchmark.executor.step import Step, StepResult, Phase
 from llmdbenchmark.executor.context import ExecutionContext, is_fma_only_mode
+from llmdbenchmark.kustomize.guides import guide_label_name
 from llmdbenchmark.utilities.endpoint import (
     find_standalone_endpoint,
     find_fma_endpoint,
@@ -109,10 +110,9 @@ class DetectEndpointStep(Step):
             gateway_port = 0
         elif is_kustomize:
             guide_name = self._resolve(plan_config, "kustomize.guideName", default="")
-            if guide_name:
-                guide_name = guide_name.split("/")[-1]
+            epp_label = guide_label_name(guide_name) if guide_name else ""
             context.logger.log_info(
-                f"Kustomize deployment -- looking for service '{guide_name}-epp'",
+                f"Kustomize deployment -- looking for service '{epp_label}-epp'",
             )
             if guide_name:
                 service_ip, service_name, gateway_port = find_kustomize_endpoint(
