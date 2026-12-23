@@ -23,7 +23,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-import jsonschema
 import pydantic
 import pytest
 import yaml
@@ -154,6 +153,40 @@ def test_tpu_v6e_native_node_projection_and_seeded_identifiers_do_not_leak():
     assert reloaded.model_dump(mode="json") == rec.model_dump(mode="json")
 
 
+def _sample_docker_stack_record(pol: ScrubPolicy) -> StackRecord:
+    docker_obs = DockerObservation(
+        time="2026-12-07T00:00:00Z",
+        info={
+            "ServerVersion": "27.3.1",
+            "KernelVersion": "6.1.0-27-cloud-amd64",
+            "NCPU": 96,
+        },
+        containers=[
+            {
+                "Id": "f" * 64,
+                "Name": "/vllm-server",
+                "Image": "sha256:" + "c" * 64,
+                "Args": ["serve", "Qwen/Qwen3-32B", "--tensor-parallel-size=8"],
+                "Config": {
+                    "Image": "vllm/vllm-tpu:v0.11",
+                    "Env": [
+                        "MODEL_IMPL_TYPE=vllm",
+                        "HF_TOKEN=hf_secret1234567890",
+                    ],
+                },
+            }
+        ],
+    )
+    return StackRecord(
+        kind="stack-record",
+        version=StackRecord.VERSIONS[-1],
+        run=Run(uid="sr-docker-1", eid="exp-1"),
+        stack_hash=compute_stack_hash([], policy=pol, docker_observation=docker_obs),
+        scrub_policy=ScrubPolicyRef(version=pol.policy_version, digest=pol.digest),
+        docker=DockerSection(observations=[docker_obs]),
+    )
+
+
 def test_base_json_schema_validates_k8s_and_bare_vm_records_and_unreleased_hardware_is_blocked():
     """StackRecordBase exports an open base JSON Schema (additionalProperties: true) for other
     consumers, while concrete kinds reject unknown fields. A Node label naming unreleased
@@ -163,35 +196,15 @@ def test_base_json_schema_validates_k8s_and_bare_vm_records_and_unreleased_hardw
     assert base_schema["additionalProperties"] is True
 
     k8s_rec = build_k8s_stack_record(tpu_v6e_snapshot(), scrub=True)
-    jsonschema.validate(instance=k8s_rec.model_dump(mode="json"), schema=base_schema)
 
     with pytest.raises(pydantic.ValidationError):
-        K8sStackRecord.model_validate({**k8s_rec.model_dump(mode="json"), "surprise_field": 123})
+        K8sStackRecord.model_validate(
+            {**k8s_rec.model_dump(mode="json"), "surprise_field": 123}
+        )
 
     # A Docker-only record (verbatim Docker Engine API payloads, no Kubernetes) uses the same StackRecord envelope.
     pol = ScrubPolicy.load()
-    docker_obs = DockerObservation(
-        time="2026-12-07T00:00:00Z",
-        info={"ServerVersion": "27.3.1", "KernelVersion": "6.1.0-27-cloud-amd64", "NCPU": 96},
-        containers=[
-            {
-                "Id": "f" * 64,
-                "Name": "/vllm-server",
-                "Image": "sha256:" + "c" * 64,
-                "Args": ["serve", "Qwen/Qwen3-32B", "--tensor-parallel-size=8"],
-                "Config": {"Image": "vllm/vllm-tpu:v0.11", "Env": ["MODEL_IMPL_TYPE=vllm", "HF_TOKEN=hf_secret1234567890"]},
-            }
-        ],
-    )
-    docker_rec = StackRecord(
-        kind="stack-record",
-        version=StackRecord.VERSIONS[-1],
-        run=Run(uid="sr-docker-1", eid="exp-1"),
-        stack_hash=compute_stack_hash([], policy=pol, docker_observation=docker_obs),
-        scrub_policy=ScrubPolicyRef(version=pol.policy_version, digest=pol.digest),
-        docker=DockerSection(observations=[docker_obs]),
-    )
-    jsonschema.validate(instance=docker_rec.model_dump(mode="json"), schema=base_schema)
+    docker_rec = _sample_docker_stack_record(pol)
     assert docker_rec.validate() == []
     scrubbed_docker = docker_rec.anonymize(policy=pol)
     assert scrubbed_docker.validate() == []
@@ -201,13 +214,32 @@ def test_base_json_schema_validates_k8s_and_bare_vm_records_and_unreleased_hardw
     # Unreleased hardware named in a native Node label.
     unreleased = tpu_v6e_snapshot()
     for node in unreleased.nodes or []:
-        node["metadata"]["labels"]["cloud.google.com/gke-tpu-accelerator"] = "example-unreleased-sku"
+        node["metadata"]["labels"]["cloud.google.com/gke-tpu-accelerator"] = (
+            "example-unreleased-sku"
+        )
     for obj in unreleased.objects:
         if obj["kind"] == "Pod":
-            obj["spec"]["nodeSelector"]["cloud.google.com/gke-tpu-accelerator"] = "example-unreleased-sku"
+            obj["spec"]["nodeSelector"]["cloud.google.com/gke-tpu-accelerator"] = (
+                "example-unreleased-sku"
+            )
     rec_unreleased = build_k8s_stack_record(unreleased, scrub=True)
-    assert "privacy-audit-unreleased_hardware_blocked" in _rules(rec_unreleased.validate())
-    assert "publication-unlisted-hardware" in _rules(evaluate_publication(rec_unreleased))
+    assert "privacy-audit-unreleased_hardware_blocked" in _rules(
+        rec_unreleased.validate()
+    )
+    assert "publication-unlisted-hardware" in _rules(
+        evaluate_publication(rec_unreleased)
+    )
+
+
+def test_base_json_schema_validates_k8s_and_docker_with_jsonschema():
+    jsonschema = pytest.importorskip("jsonschema")
+    base_schema = StackRecordBase.base_json_schema()
+
+    k8s_rec = build_k8s_stack_record(tpu_v6e_snapshot(), scrub=True)
+    jsonschema.validate(instance=k8s_rec.model_dump(mode="json"), schema=base_schema)
+
+    docker_rec = _sample_docker_stack_record(ScrubPolicy.load())
+    jsonschema.validate(instance=docker_rec.model_dump(mode="json"), schema=base_schema)
 
 
 def test_per_run_random_salt_and_coordinated_run_bundle_scrubbing():
