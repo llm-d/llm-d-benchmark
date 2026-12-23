@@ -1296,6 +1296,13 @@ def _do_run(args, logger, render_plan_errors, experiment_file_override=None):
         if _cli_max_attempts is not None
         else _run_controls["treatment_max_attempts"]
     )
+    repeats = getattr(args, "repeats", None)
+    repeats = _run_controls["repeats"] if repeats is None else max(1, repeats)
+    if repeats > 1 and not reset_caches:
+        logger.log_warning(
+            "repeats without reset_caches: a workload with a fixed seed finds its "
+            "prompts in the prefix cache from the second round on"
+        )
     _cli_stop_on_error = getattr(args, "treatment_stop_on_error", None)
     treatment_stop_on_error = (
         bool(_cli_stop_on_error)
@@ -1393,6 +1400,7 @@ def _do_run(args, logger, render_plan_errors, experiment_file_override=None):
         reset_caches=reset_caches,
         reset_caches_required=reset_caches_required,
         treatment_max_attempts=treatment_max_attempts,
+        repeats=repeats,
         treatment_stop_on_error=treatment_stop_on_error,
         validate_failures=validate_failures,
         treatment_groups=_groups,
@@ -2037,7 +2045,7 @@ def _execute_experiment(args, logger):
         args.dataset = experiment_plan.dataset_url
 
     total_setup = len(experiment_plan.setup_treatments)
-    total_run = experiment_plan.run_treatments_count
+    total_run = experiment_plan.run_treatments_count * experiment_plan.repeats
     stop_on_error = getattr(args, "stop_on_error", False)
     skip_teardown = getattr(args, "skip_teardown", False)
 

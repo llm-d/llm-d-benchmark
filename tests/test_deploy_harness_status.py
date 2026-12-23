@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 from llmdbenchmark.executor.context import ExecutionContext
@@ -247,6 +248,38 @@ def test_reset_caches_skipped_in_dry_run(tmp_path: Path, monkeypatch: Any) -> No
     DeployHarnessStep().execute(context, stack_path)
 
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("group", "rounds"),
+    [
+        (None, [["a"], ["b"], ["a"], ["b"]]),
+        ("ab", [["a", "b"], ["a", "b"]]),
+    ],
+)
+def test_repeats_run_whole_rounds(
+    tmp_path: Path, monkeypatch: Any, group: str | None, rounds: list[list[str]]
+) -> None:
+    context, stack_path = _base_context(tmp_path, _Logger())
+    context.repeats = 2
+    context.max_parallel_treatments = 2
+    context.experiment_treatments = [
+        {"name": name, "group": group, "overrides": {}} for name in ("a", "b")
+    ]
+    batches: list[list[str]] = []
+    monkeypatch.setattr(
+        DeployHarnessStep,
+        "_reset_caches_for_batch",
+        lambda _self, batch, _context: batches.append([s.label for s in batch]) or [],
+    )
+    _patch_run_helpers(monkeypatch)
+
+    assert DeployHarnessStep().execute(context, stack_path).success
+    assert batches == rounds
+    for name in ("a", "b"):
+        runs = [i for i in context.experiment_ids if f"-{name}-" in i]
+        assert context.treatment_runs["stack", name] == runs
+        assert len(runs) == 2
 
 
 def test_treatment_retries_then_succeeds(tmp_path: Path, monkeypatch: Any) -> None:

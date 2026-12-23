@@ -48,6 +48,25 @@ Each setup treatment triggers a complete standup to run to teardown cycle.
 
 Run treatments (under `treatments` or `run`) are consumed by the run phase's profile renderer. Multiple run treatments execute against a single stood-up stack. Each treatment can optionally set `profile:` to select a different source file than the one resolved from the stack config or `--workload`, enabling a workload sweep across structurally different profiles without needing separate experiment files. Non-`name`/non-`profile` keys are dotted-path overrides applied to the rendered YAML.
 
+### Repeats
+
+With one run per treatment, a difference between two treatments can be noise. A
+top-level `repeats` key runs the whole list several times:
+
+```yaml
+repeats: 3           # or: llmdbenchmark run --repeats 3
+reset_caches: true
+```
+
+The runs go in rounds (`a`, `b`, `a`, `b`, ...), so a stack that slows down over
+time slows every treatment alike. `results/repeats.yaml` gives the `runs`, `mean`,
+`stddev` (of the sample), `min` and `max` of every number in the benchmark reports,
+for each treatment, harness pod and load stage.
+
+Many workload profiles fix their seed, so set `reset_caches: true` with them, or the
+second round finds the prompts of the first in the prefix cache. The stack is not
+stood up again in between: an autoscaled pool carries its replica count over.
+
 ### Concurrent Treatment Groups
 
 By default every treatment runs sequentially, one after another, so each one

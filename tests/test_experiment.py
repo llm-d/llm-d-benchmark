@@ -207,6 +207,11 @@ class TestParseExperimentWithSetup:
         # 2 setup × 2 run = 4
         assert plan.total_matrix == 4
 
+    def test_total_matrix_counts_repeats(self, experiment_yaml: Path):
+        with experiment_yaml.open("a") as f:
+            f.write("repeats: 3\n")
+        assert parse_experiment(experiment_yaml).total_matrix == 12
+
     def test_experiment_file_path(self, experiment_yaml: Path):
         plan = parse_experiment(experiment_yaml)
         assert plan.experiment_file == experiment_yaml.resolve()

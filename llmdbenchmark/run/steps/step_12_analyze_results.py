@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from llmdbenchmark.analysis import run_analysis
+from llmdbenchmark.analysis.repeats import write_repeats
 from llmdbenchmark.executor.step import Step, StepResult, Phase
 from llmdbenchmark.executor.context import ExecutionContext
 
@@ -63,6 +64,10 @@ class AnalyzeResultsStep(Step):
                 )
             else:
                 analyzed += 1
+
+        if context.repeats > 1:
+            path = write_repeats(results_dir, context.treatment_runs)
+            context.logger.log_info(f"Mean and spread over the repeats: {path}")
 
         return StepResult(
             step_number=self.number,

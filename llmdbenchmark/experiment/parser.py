@@ -58,12 +58,13 @@ class ExperimentPlan:
     run_treatments_count: int
     experiment_file: Path
     has_setup_phase: bool
+    repeats: int = 1
 
     @property
     def total_matrix(self) -> int:
-        """Total number of runs: setup treatments × run treatments."""
+        """Total number of runs: setup treatments × run treatments × repeats."""
         setup_count = max(len(self.setup_treatments), 1)
-        return setup_count * max(self.run_treatments_count, 1)
+        return setup_count * max(self.run_treatments_count, 1) * self.repeats
 
 
 #: Placeholder standing in for a literal ``.`` inside a single key segment,
@@ -209,6 +210,7 @@ RUN_CONTROL_DEFAULTS = {
     "reset_caches_required": False,
     "validate_failures": False,
     "max_parallel_treatments": 1,
+    "repeats": 1,
 }
 
 #: Each treatment is several pods, so past a handful the endpoint is saturated
@@ -237,13 +239,12 @@ def read_run_controls(experiments_file: str | Path | None) -> dict:
     if not isinstance(data, dict):
         return controls
 
-    if "treatment_max_attempts" in data:
-        try:
-            controls["treatment_max_attempts"] = max(
-                1, int(data["treatment_max_attempts"])
-            )
-        except TypeError, ValueError:
-            pass
+    for key in ("treatment_max_attempts", "repeats"):
+        if key in data:
+            try:
+                controls[key] = max(1, int(data[key]))
+            except TypeError, ValueError:
+                pass
     if "treatment_stop_on_error" in data:
         controls["treatment_stop_on_error"] = bool(data["treatment_stop_on_error"])
     if "reset_caches_required" in data:
@@ -403,4 +404,5 @@ def parse_experiment(path: Path) -> ExperimentPlan:
         run_treatments_count=run_count,
         experiment_file=path,
         has_setup_phase=has_setup,
+        repeats=read_run_controls(path)["repeats"],
     )
