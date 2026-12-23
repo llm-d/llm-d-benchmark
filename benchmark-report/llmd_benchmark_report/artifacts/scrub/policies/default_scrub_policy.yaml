@@ -192,6 +192,15 @@ sensitive_patterns:
   - name: pem_private_key
     regex: "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----"
     replacement: "<REDACTED_PRIVATE_KEY>"
+  - name: authorization_header
+    regex: "(?i)\\b(?:Proxy-)?Authorization\\s*:\\s*(?:(?:Bearer|Basic|Digest|Token|ApiKey)\\s+)?[^\\s'\"`,)}\\]<>]+"
+    replacement: "<REDACTED_AUTH_HEADER>"
+  - name: bearer_token
+    regex: "(?i)\\bBearer\\s+[A-Za-z0-9._~+/=-]{8,}"
+    replacement: "<REDACTED_TOKEN>"
+  - name: jwt
+    regex: "\\beyJ[A-Za-z0-9_\\-]{4,}\\.[A-Za-z0-9_\\-]{3,}\\.[A-Za-z0-9_\\-]{3,}"
+    replacement: "<REDACTED_TOKEN>"
   - name: hf_token
     regex: "\\bhf_[A-Za-z0-9]{10,}\\b"
     replacement: "<REDACTED_HF_TOKEN>"
@@ -254,10 +263,24 @@ sensitive_patterns:
     replacement: "<REDACTED_URL>"
     alias: true
 
-# Public release gate: native Node label values permitted in a published record.
+# Public release check: native Node label values permitted in a published record.
 # Keys are the Node labels that identify accelerator hardware; values are compared verbatim
 # (no SKU normalization). A Node that carries one of these keys with any other value, or that
-# hosts a Pod requesting an extended resource without carrying any of these keys, is not publishable.
+# hosts a Pod requesting an extended resource without carrying any of these keys, fails
+# publication with `publication-unlisted-hardware` or `publication-unidentified-accelerator`.
+#
+# By default, only GKE Node labels are listed below. On other clouds or on-prem clusters
+# (for example EKS, AKS, or bare-metal clusters running NVIDIA NFD or the AMD device plugin),
+# copy this policy and extend `public_node_label_values` with your cluster's hardware label
+# keys and allowed values, then pass that policy to both `record.anonymize(policy=...)` and
+# `evaluate_publication(record, scrub_policy=...)` (because `scrub_policy.digest` must match).
+# `nvidia.com/`, `amd.com/`, and `feature.node.kubernetes.io/` are already listed in
+# `allowed_node_label_prefixes` above, so those labels are kept in scrubbed records; for any
+# other prefix, add it to `allowed_node_label_prefixes` as well. Example:
+#
+#   public_node_label_values:
+#     nvidia.com/gpu.product:
+#       - NVIDIA-H100-80GB-HBM3
 public_node_label_values:
   cloud.google.com/gke-accelerator:
     - nvidia-h100-80gb

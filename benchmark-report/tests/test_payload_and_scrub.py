@@ -266,6 +266,67 @@ def test_scrub_profiles_public_vs_secrets_only() -> None:
     assert public_scrubber.audit_serialized_json(serialized) == []
 
 
+@pytest.mark.parametrize("profile", ["public", "secrets-only"])
+def test_scrub_and_audit_catch_authorization_bearer_and_jwt(profile: str) -> None:
+    jwt = (
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
+        ".eyJzdWIiOiIxMjM0NTY3ODkwIn0"
+        ".dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+    )
+    basic = "dXNlcjpzdXBlcnNlY3JldA=="
+    opaque_bearer = "tok_9f8e7d6c5b4a3210"
+    pod_obj = {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {"name": "probe-0", "namespace": "prod-bench"},
+        "spec": {
+            "containers": [
+                {
+                    "name": "probe",
+                    "image": "curlimages/curl:8.10.0",
+                    "command": [
+                        "sh",
+                        "-c",
+                        f"curl -H 'Authorization: Bearer {jwt}' -H 'Proxy-Authorization: Basic {basic}'",
+                    ],
+                    "args": [
+                        f"Bearer {opaque_bearer}",
+                        f"--extra={jwt}",
+                    ],
+                }
+            ]
+        },
+    }
+    policy = ScrubPolicy.for_profile(profile)
+    scrubber = PolicyScrubber(policy)
+    with alias_scope():
+        id_map = IdentityMap.from_k8s_objects([pod_obj], "fixed-salt")
+        scrubbed = scrubber.project_native_object(
+            pod_obj,
+            salt="fixed-salt",
+            identity_map=id_map if profile == "public" else None,
+        )
+    assert scrubbed is not None
+    serialized = json.dumps(scrubbed)
+    assert jwt not in serialized
+    assert basic not in serialized
+    assert opaque_bearer not in serialized
+    assert "Authorization:" not in serialized
+    assert "<REDACTED_AUTH_HEADER>" in serialized
+    assert "<REDACTED_TOKEN>" in serialized
+    assert scrubber.audit_serialized_json(serialized) == []
+
+    # Unscrubbed strings containing each shape fail the privacy audit.
+    for sample, expected_rule in (
+        (f"curl -H 'Authorization: Bearer {jwt}'", "authorization_header"),
+        (f"curl -H 'authorization: basic {basic}'", "authorization_header"),
+        (f"Bearer {opaque_bearer}", "bearer_token"),
+        (f"raw={jwt}", "jwt"),
+    ):
+        reasons = scrubber.audit_serialized_json(json.dumps({"cmd": sample}))
+        assert f"sensitive_pattern_detected:{expected_rule}" in reasons
+
+
 def test_artifact_header_ignores_extra_and_does_not_break() -> None:
     hdr = ArtifactHeader.model_validate(
         {
