@@ -205,7 +205,7 @@ class DeployHarnessLocalStep(Step):
             else {}
         )
 
-        for treatment in treatments:
+        for treatment in treatments * context.repeats:
             if budget_spent(context):
                 context.run_budget_expired = True
                 context.logger.log_warning(
@@ -447,7 +447,9 @@ class DeployHarnessLocalStep(Step):
                             f"{(pull.stderr or '').strip()[:200]}"
                         )
 
-            context.experiment_ids.append(experiment_id)
+            context.record_experiment_id(
+                experiment_id, stack_name, (treatment or {}).get("name") or "default"
+            )
 
         if errors:
             # Non-fatal in the same sense as the k8s wait step: partial results

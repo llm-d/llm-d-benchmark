@@ -119,6 +119,8 @@ class ExecutionContext:  # pylint: disable=too-many-instance-attributes
 
     # Experiment IDs generated in this run (step_06 writes, step_08 reads)
     experiment_ids: list[str] = field(default_factory=list)
+    # (stack, treatment) -> experiment IDs of its successful runs, in run order
+    treatment_runs: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     _experiment_ids_lock: threading.Lock = field(
         default_factory=threading.Lock, repr=False, compare=False
     )
@@ -178,6 +180,9 @@ class ExecutionContext:  # pylint: disable=too-many-instance-attributes
     # Abort the treatment loop once a treatment exhausts its attempts, instead
     # of recording it failed and continuing to the remaining treatments.
     treatment_stop_on_error: bool = False
+    # Run the whole list of run treatments this many times; step_12 then writes
+    # the mean and spread of each metric.
+    repeats: int = 1
     # Gate treatment success on the harness-reported failure count, not just
     # pod state. Schema is workload-specific (see _FAILURE_VALIDATORS and the
     # load.type fallback in step_07); an unrecognized workload warns and
@@ -297,10 +302,14 @@ class ExecutionContext:  # pylint: disable=too-many-instance-attributes
             return None
         return self.run_budget_deadline - time.monotonic()
 
-    def record_experiment_id(self, experiment_id: str) -> None:
+    def record_experiment_id(
+        self, experiment_id: str, stack: str = "", treatment: str = ""
+    ) -> None:
         """Append a successful treatment's experiment ID under the lock."""
         with self._experiment_ids_lock:
             self.experiment_ids.append(experiment_id)
+            runs = self.treatment_runs.setdefault((stack, treatment), [])
+            runs.append(experiment_id)
 
     def rebuild_cmd(self) -> CommandExecutor:
         """Create or recreate the shared CommandExecutor from current context fields."""

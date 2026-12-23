@@ -46,6 +46,7 @@ def test_read_run_controls_reads_all_keys(tmp_path: Path):
         "reset_caches_required: true\n"
         "validate_failures: true\n"
         "max_parallel_treatments: 3\n"
+        "repeats: 2\n"
         "treatments:\n  - {name: a, foo: 1}\n",
         encoding="utf-8",
     )
@@ -56,6 +57,7 @@ def test_read_run_controls_reads_all_keys(tmp_path: Path):
         "reset_caches_required": True,
         "validate_failures": True,
         "max_parallel_treatments": 3,
+        "repeats": 2,
     }
 
 

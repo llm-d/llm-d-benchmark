@@ -199,6 +199,12 @@ def add_subcommands(
         ),
     )
     run_parser.add_argument(
+        "--repeats",
+        type=int,
+        default=env_int("LLMDBENCH_REPEATS"),
+        help="Run the whole list of treatments N times and write the mean and spread of each metric to results/repeats.yaml (default: 1). Overrides the top-level repeats key in --experiments YAML.",
+    )
+    run_parser.add_argument(
         "--treatment-stop-on-error",
         action="store_true",
         default=None,

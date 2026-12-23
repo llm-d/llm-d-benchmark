@@ -225,6 +225,7 @@ class _TreatmentSpec:
     siblings: tuple[str, ...] = ()
     #: Secret holding CONTEXT_SECRET_KEY; empty when no kubeconfig is shared.
     context_secret: str = ""
+    stack_name: str = ""
 
     @property
     def label(self) -> str:
@@ -485,15 +486,18 @@ class DeployHarnessStep(Step):
                 parallelism=parallelism,
                 timeout=timeout,
                 context_secret=context_secret,
+                stack_name=stack_name,
             )
             for idx, treatment in enumerate(treatments, 1)
         ]
-        batches = self._batch_specs(specs, context)
+        # Whole rounds (a b, a b), so that drift over time reaches every
+        # treatment alike.
+        batches = self._batch_specs(specs, context) * context.repeats
 
         concurrent = sum(1 for b in batches if len(b) > 1)
         context.logger.log_info(
             f"Running {total_treatments} treatment(s) x {parallelism} "
-            f"parallel pod(s) for '{harness_name}' "
+            f"parallel pod(s) x {context.repeats} repeat(s) for '{harness_name}' "
             f"({len(batches)} group(s), "
             + (
                 f"max {context.max_parallel_treatments} concurrent)..."
@@ -1181,7 +1185,9 @@ class DeployHarnessStep(Step):
 
             if not treatment_errors:
                 # Attempt succeeded: record its ID for upload and stop retrying.
-                context.record_experiment_id(experiment_id)
+                context.record_experiment_id(
+                    experiment_id, spec.stack_name, treatment_label
+                )
                 treatment_succeeded = True
                 context.logger.log_info(
                     f"[{spec.index}/{spec.total}] Treatment "

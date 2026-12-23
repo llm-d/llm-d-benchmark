@@ -123,6 +123,18 @@ def test_clean_exit_reports_success(tmp_path: Path) -> None:
     assert result.errors == []
 
 
+def test_repeats_run_whole_rounds(tmp_path: Path) -> None:
+    cmd = _Command({" inspect ": _Result(stdout="exited 0\n")})
+    context, stack_path = _context(tmp_path, cmd, _Logger())
+    context.repeats = 2
+    context.experiment_treatments = [{"name": "a"}, {"name": "b"}]
+
+    assert DeployHarnessLocalStep().execute(context, stack_path).success
+    order = [eid.split("-")[-3] for eid in context.experiment_ids]
+    assert order == ["a", "b", "a", "b"]
+    assert [len(runs) for runs in context.treatment_runs.values()] == [2, 2]
+
+
 def test_nonzero_harness_exit_fails_the_step(tmp_path: Path) -> None:
     """A container that starts and then exits non-zero must not report success."""
     logger = _Logger()
