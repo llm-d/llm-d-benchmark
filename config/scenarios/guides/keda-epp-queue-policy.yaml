@@ -28,8 +28,9 @@
 #   https://github.com/llm-d/llm-d/tree/main/guides/workload-autoscaling/keda-epp (queue-policy overlay)
 #   https://github.com/llm-d/llm-d/tree/main/guides/flow-control (policy values)
 #
-# The InferenceObjectives below need the inferenceobjectives.llm-d.ai CRD,
-# which standup does not install. Apply it once per cluster:
+# The InferenceObjectives below need the inferenceobjectives.llm-d.ai CRD of
+# llm-d-router v1.0.0 or later, which standup does not install. Apply it once per
+# cluster:
 #   kubectl apply -f https://github.com/llm-d/llm-d-router/releases/latest/download/manifests.yaml
 #
 # Running:
@@ -148,7 +149,7 @@ scenario:
       # Requires the inferenceobjectives.llm-d.ai CRD (see header).
       # =========================================================================
       extraObjects:
-        - apiVersion: llm-d.ai/v1alpha2
+        - apiVersion: llm-d.ai/v1
           kind: InferenceObjective
           metadata:
             name: premium-traffic
@@ -157,9 +158,9 @@ scenario:
               llm-d.ai/inference-serving: "true"
           spec:
             priority: 100
-            poolRef:
-              name: ${model.idLabel}-router
-        - apiVersion: llm-d.ai/v1alpha2
+            poolRefs:
+              - name: ${model.idLabel}-router
+        - apiVersion: llm-d.ai/v1
           kind: InferenceObjective
           metadata:
             name: standard-traffic
@@ -168,9 +169,9 @@ scenario:
               llm-d.ai/inference-serving: "true"
           spec:
             priority: 0
-            poolRef:
-              name: ${model.idLabel}-router
-        - apiVersion: llm-d.ai/v1alpha2
+            poolRefs:
+              - name: ${model.idLabel}-router
+        - apiVersion: llm-d.ai/v1
           kind: InferenceObjective
           metadata:
             name: best-effort-traffic
@@ -179,8 +180,8 @@ scenario:
               llm-d.ai/inference-serving: "true"
           spec:
             priority: -10
-            poolRef:
-              name: ${model.idLabel}-router
+            poolRefs:
+              - name: ${model.idLabel}-router
 
     # =========================================================================
     # MODELSERVICE -- Only applies when modelservice.enabled: true
