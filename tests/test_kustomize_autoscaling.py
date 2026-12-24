@@ -3,6 +3,9 @@ autoscaling (e.g. KEDA) step, and running it after the pod wait."""
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 import sys
 import textwrap
 import types
@@ -31,6 +34,7 @@ if "planner.capacity_planner" not in sys.modules:
     sys.modules["planner.capacity_planner"] = _capacity
 
 from llmdbenchmark.kustomize.readme_parser import CommandPhase, parse_guide_readme
+from llmdbenchmark.kustomize.variable_resolver import GuideVariableResolver
 from llmdbenchmark.standup.steps.step_05_kustomize_deploy import KustomizeDeployStep
 
 GUIDE = "test-guide"
@@ -116,6 +120,7 @@ class _RecordingCmd:
 
     def __init__(self, fail_on: str = ""):
         self.events: list[str] = []
+        self.execute_events: list[str] = []
         self.fail_on = fail_on
 
     def kube(self, *args, **_kw):
@@ -123,6 +128,10 @@ class _RecordingCmd:
         self.events.append(line)
         failed = bool(self.fail_on) and self.fail_on in line
         return SimpleNamespace(success=not failed, stdout="", stderr="boom")
+
+    def execute(self, command: str, **_kw):
+        self.execute_events.append(command)
+        return SimpleNamespace(success=True, stdout="", stderr="")
 
     def wait_for_pods(self, **_kw):
         self.events.append("wait_for_pods")
@@ -217,3 +226,70 @@ def test_autoscaling_skips_steps_whose_guard_does_not_hold(deploy):
     applied = [e for e in cmd.events if "overlays/" in e]
     assert len(applied) == 1
     assert "overlays/k8s/inflight" in applied[0]
+
+
+ENV_GUARDED_README = f"""\
+# Test Guide + KEDA Autoscaling
+
+```bash
+export SIGNAL=queue
+export ENV=existing
+export MODEL=Qwen/Qwen3-32B
+export TARGET_DEPLOYMENT=test-decode
+export EPP_SERVICE=test-epp
+export INFERENCE_POOL=test-pool
+export SCALEDOBJECT_NAME=test-so
+export HPA_NAME=test-hpa
+export OVERLAY_ROOT=${{REPO_ROOT}}/guides/{GUIDE}
+```
+
+### 5. Deploy the Model Server
+
+```bash
+kubectl apply -n ${{NAMESPACE}} -k ${{REPO_ROOT}}/guides/{GUIDE}/modelserver/
+```
+
+### 6. {KEDA_HEADING}
+
+```bash
+# only when SIGNAL=queue and ENV=existing:
+: "${{NAMESPACE:?}}" "${{MODEL:?}}" "${{TARGET_DEPLOYMENT:?}}" "${{EPP_SERVICE:?}}" "${{INFERENCE_POOL:?}}" "${{SCALEDOBJECT_NAME:?}}" "${{HPA_NAME:?}}" && \\
+  kubectl kustomize ${{OVERLAY_ROOT}}/overlays/k8s/queue | envsubst '$NAMESPACE $MODEL $TARGET_DEPLOYMENT $EPP_SERVICE $INFERENCE_POOL $SCALEDOBJECT_NAME $HPA_NAME' | kubectl apply -f -
+```
+"""
+
+
+def test_autoscaling_runs_env_guarded_apply_command(deploy):
+    cmd = _RecordingCmd()
+
+    result = deploy(cmd, ENV_GUARDED_README)
+
+    assert result.success, result.errors
+    assert cmd.execute_events == []
+    applied = [e for e in cmd.events if "overlays/k8s/queue" in e]
+    assert len(applied) == 1
+    assert applied[0].startswith("kustomize ")
+    assert ": " not in applied[0]
+
+
+@pytest.mark.skipif(shutil.which("envsubst") is None, reason="envsubst not installed")
+def test_autoscaling_env_guarded_command_resolves_through_envsubst(tmp_path: Path):
+    parsed = parse_guide_readme(_write_guide(tmp_path, ENV_GUARDED_README), GUIDE)
+    gc = parsed.get_commands(CommandPhase.AUTOSCALING)[0]
+    resolver = GuideVariableResolver(
+        guide_name=GUIDE,
+        namespace="ns",
+        gaie_version="v1.6.1",
+        repo_path=str(tmp_path),
+        readme_variables=parsed.variables,
+    )
+    envsubst_stage = resolver.resolve(gc.raw).split("|")[1].strip()
+    proc = subprocess.run(
+        ["bash", "-c", envsubst_stage],
+        input="ns: ${NAMESPACE}\nso: ${SCALEDOBJECT_NAME}\n",
+        text=True,
+        capture_output=True,
+        check=True,
+        env={"PATH": os.environ.get("PATH", "")},
+    )
+    assert proc.stdout == "ns: ns\nso: test-so\n"

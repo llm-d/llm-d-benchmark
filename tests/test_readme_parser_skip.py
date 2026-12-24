@@ -422,3 +422,118 @@ class TestGuideRenderedOnlyWhenGuard:
         parsed = parse_guide_readme(_write_readme(tmp_path, readme))
         cmds = parsed.get_commands(CommandPhase.PREREQUISITES)
         assert [c.when for c in cmds] == [(("SIGNAL", ("inflight",)),), None]
+
+
+class TestEnvCheckPrefix:
+    KEDA_EPP_README = """\
+        # Test Guide + KEDA Autoscaling
+
+        ## Prerequisites
+
+        ### Apply the KEDA ScaledObject
+
+        ```bash
+        # only when SIGNAL=inflight and ENV=existing:
+        kubectl kustomize ${OVERLAY_ROOT}/overlays/k8s/inflight | envsubst '$NAMESPACE $MODEL' | kubectl apply -f -
+        ```
+
+        ```bash
+        # only when SIGNAL=queue and ENV=existing:
+        : "${NAMESPACE:?}" "${MODEL:?}" "${SCALEDOBJECT_NAME:?}" && \\
+          kubectl kustomize ${OVERLAY_ROOT}/overlays/k8s/queue | envsubst '$NAMESPACE $MODEL $SCALEDOBJECT_NAME' | kubectl apply -f -
+        ```
+
+        ```bash
+        # only when SIGNAL=saturation and ENV=ocp:
+        : "${NAMESPACE:?}" "${MODEL:?}" "${SCALEDOBJECT_NAME:?}" && \\
+          kubectl kustomize ${OVERLAY_ROOT}/overlays/ocp/saturation | envsubst '$NAMESPACE $MODEL $SCALEDOBJECT_NAME' | kubectl apply -f -
+        ```
+        """
+
+    def test_keda_epp_guarded_apply_commands_are_stripped_and_keep_when(
+        self, tmp_path: Path
+    ):
+        parsed = parse_guide_readme(_write_readme(tmp_path, self.KEDA_EPP_README))
+        cmds = parsed.get_commands(CommandPhase.AUTOSCALING)
+        assert [(c.raw, c.when) for c in cmds] == [
+            (
+                "kubectl kustomize ${OVERLAY_ROOT}/overlays/k8s/inflight | envsubst '$NAMESPACE $MODEL' | kubectl apply -f -",
+                (("SIGNAL", ("inflight",)), ("ENV", ("existing",))),
+            ),
+            (
+                "kubectl kustomize ${OVERLAY_ROOT}/overlays/k8s/queue | envsubst '$NAMESPACE $MODEL $SCALEDOBJECT_NAME' | kubectl apply -f -",
+                (("SIGNAL", ("queue",)), ("ENV", ("existing",))),
+            ),
+            (
+                "kubectl kustomize ${OVERLAY_ROOT}/overlays/ocp/saturation | envsubst '$NAMESPACE $MODEL $SCALEDOBJECT_NAME' | kubectl apply -f -",
+                (("SIGNAL", ("saturation",)), ("ENV", ("ocp",))),
+            ),
+        ]
+        assert [c.applies({"SIGNAL": "queue", "ENV": "existing"}) for c in cmds] == [
+            False,
+            True,
+            False,
+        ]
+
+    @pytest.mark.parametrize(
+        "snippet, expected",
+        [
+            (": ${NAMESPACE:?} && kubectl apply -f a.yaml", "kubectl apply -f a.yaml"),
+            (
+                ': "${NAMESPACE:?set NAMESPACE}" && helm upgrade rel chart',
+                "helm upgrade rel chart",
+            ),
+            (
+                ': "${NAMESPACE:?}" && kustomize build overlays/prod',
+                "kustomize build overlays/prod",
+            ),
+            (': "${NAMESPACE:?}" && oc apply -f a.yaml', "oc apply -f a.yaml"),
+            (
+                ': "${NAMESPACE:?}" && : "${MODEL:?}" && kubectl apply -f a.yaml',
+                "kubectl apply -f a.yaml",
+            ),
+            (': "${NAMESPACE:?}"&&kubectl apply -f a.yaml', "kubectl apply -f a.yaml"),
+        ],
+    )
+    def test_positive_prefix_variants(self, tmp_path: Path, snippet, expected):
+        readme = f"# Prerequisites\n\n```bash\n{snippet}\n```\n"
+        parsed = parse_guide_readme(_write_readme(tmp_path, readme))
+        assert [c.raw for c in parsed.get_commands(CommandPhase.PREREQUISITES)] == [
+            expected
+        ]
+
+    @pytest.mark.parametrize(
+        "snippet",
+        [
+            ': "${NAMESPACE:?}" && curl -fsSL https://example.com',
+            ': "${NAMESPACE:?}" && echo ok',
+            ': "${NAMESPACE:?}"',
+            ': "${NAMESPACE:?}" ; kubectl apply -f x.yaml',
+            ': "${NAMESPACE:?}" || kubectl apply -f x.yaml',
+            ': "${SCALE_CONCURRENCY:=30}" && kubectl get pods',
+            ": '${NAMESPACE:?}' && kubectl get pods",
+            ': "$(id)" && kubectl get pods',
+            ': "${NAMESPACE:?$(id)}" && kubectl get pods',
+            ': "${NAMESPACE:?`id`}" && kubectl get pods',
+            ': "${FOO\u00e9:?}" && kubectl get pods',
+            ": true && kubectl get pods",
+            ': "${NAMESPACE:?}" && ',
+        ],
+    )
+    def test_negative_cases_are_dropped(self, tmp_path: Path, snippet):
+        readme = f"# Prerequisites\n\n```bash\n{snippet}\n```\n"
+        assert parse_guide_readme(_write_readme(tmp_path, readme)).commands == []
+
+    def test_guard_still_applies_after_dropped_env_check_echo(self, tmp_path: Path):
+        readme = (
+            "# Prerequisites\n\n```bash\n"
+            "# only when SIGNAL=queue:\n"
+            ': "${NAMESPACE:?}" && echo checking\n'
+            "kubectl apply -f queue.yaml\n```\n"
+        )
+        cmds = parse_guide_readme(_write_readme(tmp_path, readme)).get_commands(
+            CommandPhase.PREREQUISITES
+        )
+        assert [(c.raw, c.when) for c in cmds] == [
+            ("kubectl apply -f queue.yaml", (("SIGNAL", ("queue",)),))
+        ]
