@@ -1,0 +1,58 @@
+# long_context_kv_offload — long-context KV offloading: which tier holds the
+# sessions' contexts as their number grows.
+#
+# Each shared_prefix group is one session: a 128K-token context that every
+# request of the group repeats, followed by a short new turn. inference-perf
+# shuffles the prompts across groups, so all num_groups contexts stay in use
+# during the run and the working set is num_groups x system_prompt_len
+# tokens. The rate is fixed: experiments/long-context-kv-offload.yaml sweeps
+# num_groups so the working set outgrows HBM, then the CPU tier, then
+# storage. guide_tiered-prefix-cache_1 does the opposite: a fixed working set
+# under a rate ladder.
+#
+# - A request is system_prompt_len + question_len + output_len tokens, about
+#   131.5K: the model's context must be larger. For 256K-1M contexts raise
+#   system_prompt_len and model.maxModelLen together.
+# - request_timeout 900: a cold 128K-token prefill can take minutes on a busy
+#   pool; a request that runs out of time is counted as a failure.
+# - per_request_fields trimmed: each prompt is 128K tokens.
+load:
+  type: poisson
+  request_timeout: 900
+  num_workers: 4
+  worker_max_concurrency: 64
+  stages:
+  - {rate: 0.2, duration: 900}
+api:
+  type: completion
+  streaming: true
+server:
+  type: vllm
+  model_name: REPLACE_ENV_LLMDBENCH_DEPLOY_CURRENT_MODEL
+  base_url: REPLACE_ENV_LLMDBENCH_HARNESS_STACK_ENDPOINT_URL
+  ignore_eos: true
+tokenizer:
+  pretrained_model_name_or_path: REPLACE_ENV_LLMDBENCH_DEPLOY_CURRENT_TOKENIZER
+data:
+  type: shared_prefix
+  shared_prefix:
+    seed: 20261218
+    num_groups: 8                 # live sessions (the experiment sweeps this)
+    num_prompts_per_group: 16     # turns per session
+    system_prompt_len: 131072     # session context (tokens)
+    question_len: 256             # new turn (tokens)
+    output_len: 128
+report:
+  request_lifecycle:
+    summary: true
+    per_stage: true
+    per_request: true
+    per_request_fields:
+      request: false
+      response: false
+      response_chunks: false
+      info: true
+      computed_metrics: true
+storage:
+  local_storage:
+    path: /workspace
