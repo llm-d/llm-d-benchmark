@@ -1,8 +1,9 @@
 # TURN-PRIORITY FAIRNESS WELL LIT PATH
 # https://github.com/llm-d/llm-d/tree/main/guides/turn-priority-fairness
 #
-# The InferenceObjective below needs the inferenceobjectives.llm-d.ai CRD, which
-# standup does not install. Apply it once per cluster:
+# The InferenceObjective below needs the inferenceobjectives.llm-d.ai CRD of
+# llm-d-router v1.0.0 or later, which standup does not install. Apply it once per
+# cluster:
 #   kubectl apply -f https://github.com/llm-d/llm-d-router/releases/latest/download/manifests.yaml
 
 scenario:
@@ -71,7 +72,7 @@ scenario:
 
       # Routes session traffic to band -1.
       extraObjects:
-        - apiVersion: llm-d.ai/v1alpha2
+        - apiVersion: llm-d.ai/v1
           kind: InferenceObjective
           metadata:
             name: agentic-sessions
@@ -80,8 +81,8 @@ scenario:
               llm-d.ai/inference-serving: "true"
           spec:
             priority: -1
-            poolRef:
-              name: ${model.idLabel}-router
+            poolRefs:
+              - name: ${model.idLabel}-router
 
     # =========================================================================
     # KUSTOMIZE DEPLOY METHOD -- inert while disabled (the default).

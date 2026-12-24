@@ -139,9 +139,9 @@ class TestModelIdLabelAlias:
             "namespace": {"name": "benchmark"},
             "extraObjects": [
                 {
-                    "apiVersion": "inference.networking.x-k8s.io/v1alpha2",
+                    "apiVersion": "llm-d.ai/v1",
                     "kind": "InferenceObjective",
-                    "spec": {"poolRef": {"name": "${model.idLabel}-router"}},
+                    "spec": {"poolRefs": [{"name": "${model.idLabel}-router"}]},
                 }
             ],
         }
@@ -151,6 +151,6 @@ class TestModelIdLabelAlias:
         expected_label = resolved["model_id_label"]
         assert expected_label, "model_id_label should be computed"
         assert (
-            result["extraObjects"][0]["spec"]["poolRef"]["name"]
+            result["extraObjects"][0]["spec"]["poolRefs"][0]["name"]
             == f"{expected_label}-router"
         )
