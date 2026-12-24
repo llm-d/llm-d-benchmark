@@ -116,6 +116,23 @@ Revision `0.2.2` adds optional autoscaling signals to the observability time ser
 
 Every field is optional, so any `0.2` or `0.2.1` report validates unchanged under `0.2.2`. A report that embeds none of these fields keeps declaring `0.2.1`, so its declared version stays accurate. The published `0.2.1` package predates the top-level `kind` field, which every converter now writes, so it cannot read current reports of either version; read them with `>=0.2.2`.
 
+## `calibration-report` 0.1
+
+The serving capacity R that a calibration measured, and every probe behind it ([`docs/serving-capacity.md`](../docs/serving-capacity.md) explains R). See [`calibration_report_v0_1_example.yaml`](llmd_benchmark_report/calibration_report_v0_1_example.yaml) for an example; the JSON Schema is at [`calibration_report_v0_1_json_schema.json`](llmd_benchmark_report/calibration_report_v0_1_json_schema.json). After the header every artifact kind shares, it has:
+
+| Field | Description |
+|---|---|
+| `calibration` | What was calibrated: `serving-capacity` |
+| `slo` | The limits a probe had to meet: `ttft_p90_seconds` and `failures` |
+| `replicas` | Replicas the pool was held at while probing |
+| `serving_capacity` | R in requests per second per replica: `chosen_rate / replicas`. Null when no probe met the SLO |
+| `chosen_rate` | Highest rate offered to the pool that met the SLO |
+| `confirmed` | Result of a longer hold at the end. Null when none ran, false when it missed and `chosen_rate` fell back to a lower rate |
+| `may_be_higher` | True when every ladder rate met the SLO, so R may lie above the highest one |
+| `probes` | Every measured stage, in order: phase, offered rate, length, P90 TTFT, failures, mean request latency, and whether it met the SLO |
+
+`validate()` checks that R, the chosen rate and each `meets_slo` agree with the probes.
+
 ## v0.1 Format Description
 
 A benchmark report describes the inference service configuration, workload, and aggregate results. Individual traces from single inference executions are not captured, rather statistics from multiple traces of identical scenarios are combined to create a report.
