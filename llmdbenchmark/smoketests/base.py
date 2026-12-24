@@ -856,6 +856,35 @@ class BaseSmoketest:
         selector = self._stack_pod_selector(plan_config, context)
         return bool(selector) and target.matches(selector)
 
+    def _stack_scale_targets(
+        self,
+        cmd: CommandExecutor,
+        context: ExecutionContext,
+        namespace: str,
+        plan_config: dict,
+    ) -> list[ScaleTarget]:
+        """This stack's autoscaled workloads."""
+        targets = discover_scale_targets(cmd, namespace, context.logger)
+        return [
+            t
+            for t in targets.values()
+            if self._is_stack_target(t, plan_config, context)
+        ]
+
+    def _can_scale_to_zero_targets(
+        self,
+        cmd: CommandExecutor,
+        context: ExecutionContext,
+        namespace: str,
+        plan_config: dict,
+    ) -> list[ScaleTarget]:
+        """This stack's autoscaled workloads that can scale to zero."""
+        return [
+            t
+            for t in self._stack_scale_targets(cmd, context, namespace, plan_config)
+            if t.min_replicas == 0
+        ]
+
     def _scaled_to_zero_targets(
         self,
         cmd: CommandExecutor,
@@ -864,11 +893,10 @@ class BaseSmoketest:
         plan_config: dict,
     ) -> list[ScaleTarget]:
         """This stack's autoscaled workloads currently held at zero."""
-        targets = discover_scale_targets(cmd, namespace, context.logger)
         return [
             t
-            for t in targets.values()
-            if t.scaled_to_zero and self._is_stack_target(t, plan_config, context)
+            for t in self._stack_scale_targets(cmd, context, namespace, plan_config)
+            if t.scaled_to_zero
         ]
 
     @staticmethod
@@ -2292,7 +2320,9 @@ class BaseSmoketest:
                 return {"success": False, "error": err}
 
             try:
-                resp = json.loads(stdout)
+                # kubectl >= 1.36 can print a fast pod's output twice;
+                # parse only the first JSON object.
+                resp, _ = json.JSONDecoder().raw_decode(stdout)
             except json.JSONDecodeError:
                 # JSON decode failed -- empty body, partial body, or
                 # garbage. All three are dominated by transient
@@ -2454,7 +2484,9 @@ class BaseSmoketest:
                 return {"success": False, "error": err}
 
             try:
-                resp = json.loads(stdout)
+                # kubectl >= 1.36 can print a fast pod's output twice;
+                # parse only the first JSON object.
+                resp, _ = json.JSONDecoder().raw_decode(stdout)
             except json.JSONDecodeError:
                 # JSON decode failed -- empty body, partial body, or
                 # garbage. All three are dominated by transient

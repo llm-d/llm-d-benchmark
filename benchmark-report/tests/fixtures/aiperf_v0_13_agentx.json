@@ -1,0 +1,202 @@
+{
+  "schema_version": "1.4",
+  "aiperf_version": "0.13.0",
+  "request_throughput": {
+    "unit": "requests/sec",
+    "avg": 0.06666607294782725
+  },
+  "request_latency": {
+    "unit": "ms",
+    "avg": 12804.854335071428,
+    "p1": 1426.20533668,
+    "p5": 1444.7305114,
+    "p10": 1539.9423664,
+    "p25": 2109.74883475,
+    "p50": 3718.721623,
+    "p75": 16025.559652999998,
+    "p90": 32176.80984060001,
+    "p95": 43924.50777924999,
+    "p99": 57767.23631264998,
+    "min": 1421.5740429999998,
+    "max": 61227.918445999996,
+    "std": 16724.41946601142,
+    "count": 14,
+    "sum": 179267.960691
+  },
+  "request_count": {
+    "unit": "requests",
+    "avg": 14.0
+  },
+  "time_to_first_token": {
+    "unit": "ms",
+    "avg": 1275.6255485,
+    "p1": 807.95579563,
+    "p5": 811.65572615,
+    "p10": 834.8547183999999,
+    "p25": 1022.1935739999999,
+    "p50": 1200.0118344999998,
+    "p75": 1512.8115329999998,
+    "p90": 1760.9474941000003,
+    "p95": 1893.7299122,
+    "p99": 1956.5322216399998,
+    "min": 807.030813,
+    "max": 1972.2327989999999,
+    "std": 351.3047570104478,
+    "count": 14,
+    "sum": 17858.757679
+  },
+  "inter_token_latency": {
+    "unit": "ms",
+    "avg": 6.731567094176248,
+    "p1": 4.705832753900515,
+    "p5": 5.214173401993003,
+    "p10": 5.76491428097714,
+    "p25": 6.271597067582019,
+    "p50": 6.854237812203626,
+    "p75": 7.325852934327237,
+    "p90": 7.74179521223175,
+    "p95": 7.99797596046595,
+    "p99": 8.149899298759857,
+    "min": 4.578747591877394,
+    "max": 8.187880133333334,
+    "std": 0.9034416720075231,
+    "count": 14,
+    "sum": 94.24193931846747
+  },
+  "output_token_throughput": {
+    "unit": "tokens/sec",
+    "avg": 138.3130539173279
+  },
+  "total_token_throughput": {
+    "unit": "tokens/sec",
+    "avg": 2656.8525289144663
+  },
+  "output_sequence_length": {
+    "unit": "tokens",
+    "avg": 2074.714285714286,
+    "p1": 91.0,
+    "p5": 91.0,
+    "p10": 95.2,
+    "p25": 121.5,
+    "p50": 361.5,
+    "p75": 2193.5,
+    "p90": 5222.800000000003,
+    "p95": 8470.449999999997,
+    "p99": 12134.889999999996,
+    "min": 91.0,
+    "max": 13051.0,
+    "std": 3459.133281795382,
+    "count": 14,
+    "sum": 29046.0
+  },
+  "input_sequence_length": {
+    "unit": "tokens",
+    "avg": 37778.42857142857,
+    "p1": 20728.51,
+    "p5": 20794.55,
+    "p10": 20878.9,
+    "p25": 21153.0,
+    "p50": 36979.0,
+    "p75": 46144.25,
+    "p90": 62014.500000000015,
+    "p95": 68412.9,
+    "p99": 71872.98,
+    "min": 20712.0,
+    "max": 72738.0,
+    "std": 16786.771848751647,
+    "count": 14,
+    "sum": 528898.0
+  },
+  "benchmark_duration": {
+    "unit": "sec",
+    "avg": 170.32306508800002
+  },
+  "input_config": {
+    "models": {
+      "items": [
+        {
+          "name": "org/model"
+        }
+      ]
+    },
+    "endpoint": {
+      "urls": [
+        "http://gateway.example"
+      ],
+      "type": "chat",
+      "api_key": "<redacted>",
+      "streaming": true,
+      "use_server_token_count": true,
+      "extra": {
+        "ignore_eos": true
+      }
+    },
+    "datasets": [
+      {
+        "name": "main",
+        "type": "public",
+        "dataset": "semianalysis_cc_traces_weka_062126",
+        "random_seed": 42,
+        "max_context_length": 100000
+      }
+    ],
+    "phases": [
+      {
+        "name": "profiling",
+        "kind": "profiling",
+        "type": "concurrency",
+        "duration": 180.0,
+        "concurrency": 2,
+        "grace_period": 30.0,
+        "timing_mode": "agentic_replay",
+        "trajectory_start_min_ratio": 0.0,
+        "trajectory_start_max_ratio": 1.0,
+        "system_idle_gap_cap_seconds": 10.0
+      }
+    ],
+    "artifacts": {
+      "dir": "/requests/exp_1",
+      "auto_plot": false,
+      "plot_required": false
+    },
+    "tokenizer": {
+      "name": "org/model",
+      "trust_remote_code": true
+    },
+    "gpu_telemetry": {
+      "enabled": true
+    },
+    "server_metrics": {
+      "enabled": false
+    },
+    "network_latency": {
+      "enabled": false
+    },
+    "otel": {},
+    "mlflow": {},
+    "wandb": {},
+    "runtime": {
+      "ui": "none"
+    },
+    "scenario": "inferencex-agentx-mvp",
+    "unsafe_override": true
+  },
+  "was_cancelled": false,
+  "is_complete": true,
+  "error_summary": [],
+  "start_time": "2026-12-10T20:13:37.875983",
+  "end_time": "2026-12-10T20:17:07.877854",
+  "metadata": {
+    "dataset": {
+      "source_type": "public_dataset",
+      "loader": "semianalysis_cc_traces_weka_062126",
+      "hf_dataset_name": "semianalysisai/cc-traces-weka-062126",
+      "hf_split": "train"
+    },
+    "scenario": "inferencex-agentx-mvp",
+    "submission_valid": false,
+    "submission_invalid_reasons": [
+      "unsafe_override"
+    ]
+  }
+}

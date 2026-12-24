@@ -427,3 +427,117 @@ def test_warmup_starts_after_response_without_blocking_next_turn(
     if wait_before_next:
         assert returned_at - finished_at < 0.10
     assert warmed_at - finished_at < 0.05
+
+
+def _install_strict_generator_stub(monkeypatch: pytest.MonkeyPatch):
+    """A SharedPrefixDataGenerator.__init__ shaped like inference-perf 0.7.1's.
+
+    0.7.1 rejects enable_multi_turn_chat with api.type chat and registers its
+    own completion sessions in LocalUserSession._instances.
+    """
+    import enum
+    import sys
+    from types import SimpleNamespace
+
+    from pydantic import BaseModel
+
+    generator_cls = _install_inference_perf_stubs(monkeypatch)
+    session_cls = sys.modules["inference_perf.apis.user_session"].LocalUserSession
+    monkeypatch.setattr(session_cls, "_instances", {})
+
+    class APIType(enum.Enum):
+        Completion = "completion"
+        Chat = "chat"
+
+    class APIConfig(BaseModel):
+        type: APIType
+
+    def strict_init(self, api_config, config, tokenizer):
+        if config.shared_prefix.enable_multi_turn_chat and (
+            api_config.type == APIType.Chat
+        ):
+            raise ValueError(
+                "shared_prefix enable_multi_turn_chat supports only api.type completion"
+            )
+        self.api_config = api_config
+        self.enable_multi_turn_chat = config.shared_prefix.enable_multi_turn_chat
+        self.user_sessions = [SimpleNamespace(user_session_id="ns_user_session_0")]
+        session_cls._instances["ns_user_session_0"] = "completion session"
+
+    monkeypatch.setattr(generator_cls, "__init__", strict_init, raising=False)
+
+    def make_config(multi_turn: bool):
+        return SimpleNamespace(
+            shared_prefix=SimpleNamespace(enable_multi_turn_chat=multi_turn)
+        )
+
+    return generator_cls, session_cls, APIType, APIConfig, make_config
+
+
+def test_apply_patch_allows_chat_multi_turn_generator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    generator_cls, session_cls, api_type, api_config_cls, make_config = (
+        _install_strict_generator_stub(monkeypatch)
+    )
+    module = _load_module()
+    module.apply_patch()
+
+    chat = api_config_cls(type=api_type.Chat)
+    generator = generator_cls(chat, make_config(True), None)
+
+    # The generator keeps the chat API config so the patched loader builds chat
+    # requests, and 0.7.1's completion sessions no longer shadow the plain
+    # chat sessions get_instance creates.
+    assert generator.api_config is chat
+    assert session_cls._instances == {}
+
+
+def test_apply_patch_leaves_other_generators_to_inference_perf(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    generator_cls, session_cls, api_type, api_config_cls, make_config = (
+        _install_strict_generator_stub(monkeypatch)
+    )
+    module = _load_module()
+    module.apply_patch()
+
+    completion = api_config_cls(type=api_type.Completion)
+    generator = generator_cls(completion, make_config(True), None)
+    assert generator.api_config is completion
+    assert session_cls._instances == {"ns_user_session_0": "completion session"}
+
+    chat = api_config_cls(type=api_type.Chat)
+    assert generator_cls(chat, make_config(False), None).api_config is chat
+
+
+def test_worker_reimport_as_mp_main_applies_patch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """inference-perf >= 0.7.1 workers use forkserver and inherit no patch.
+
+    multiprocessing re-imports the parent's main module as __mp_main__ in each
+    worker, so importing the adapter under that name must patch inference-perf.
+    """
+    generator_cls = _install_inference_perf_stubs(monkeypatch)
+    original = generator_cls.load_lazy_data
+
+    _load_module()
+    assert generator_cls.load_lazy_data is original
+
+    spec = importlib.util.spec_from_file_location("__mp_main__", MODULE_PATH)
+    assert spec is not None
+    assert spec.loader is not None
+    spec.loader.exec_module(importlib.util.module_from_spec(spec))
+
+    assert generator_cls.load_lazy_data.__name__ == "load_lazy_data_with_chat_sessions"
+
+
+def test_wrapper_runs_adapter_as_main_module() -> None:
+    """Only a main module is re-imported in forkserver workers."""
+    wrapper = MODULE_PATH.parent / "inference-perf-llm-d-benchmark.sh"
+
+    assert (
+        "python -m inference_perf_chat_multiturn $LLMDBENCH_HARNESS_ARGS"
+        in wrapper.read_text()
+    )

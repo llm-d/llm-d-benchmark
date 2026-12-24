@@ -28,6 +28,10 @@ jobs:
           ./install.sh -y 2>&1
           pip install -r build/requirements-analysis.txt
           pip install pytest pytest-xdist
+          # python-yq, the harness image's yq, so the harness yq tests run with it
+          # too. Its yq shadows Go yq on PATH, so Go yq's path is kept first.
+          echo "MIKEFARAH_YQ=$(command -v yq)" >> "$GITHUB_ENV"
+          pip install yq==3.1.0
 
       - name: Run unit tests
         run: python -m pytest tests/ benchmark-report/tests/ -x -q -n4

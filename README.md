@@ -510,7 +510,7 @@ llmdbenchmark --version
 | `-r DEST` | `LLMDBENCH_OUTPUT` | Results destination (local, gs://, s3://) |
 | `-j N` | `LLMDBENCH_PARALLELISM` | Parallel harness pods |
 | `--wait-timeout N` | `LLMDBENCH_WAIT_TIMEOUT` | Seconds to wait for harness completion |
-| `-x DATASET` | `LLMDBENCH_DATASET` | Dataset URL for harness replay |
+| `-x DATASET` | `LLMDBENCH_DATASET` | Dataset URL for harness replay (`s3://` for inference-perf trace replay, see [Replaying traces from S3](docs/run.md#replaying-traces-from-s3)) |
 | `-d` / `--debug` | `LLMDBENCH_DEBUG` | Debug mode: start harness pods with sleep infinity |
 | `--stop-on-error` | | Abort on first setup treatment failure |
 | `--skip-teardown` | | Leave stacks running for debugging |
@@ -535,8 +535,9 @@ llmdbenchmark --version
 | `-U URL` | `LLMDBENCH_ENDPOINT_URL` | Explicit endpoint URL (run-only mode) |
 | `-c FILE` | | Run config YAML (run-only mode) |
 | `--generate-config` | | Generate config and exit |
-| `-x DATASET` | `LLMDBENCH_DATASET` | Dataset URL for harness replay |
+| `-x DATASET` | `LLMDBENCH_DATASET` | Dataset URL for harness replay (`s3://` for inference-perf trace replay, see [Replaying traces from S3](docs/run.md#replaying-traces-from-s3)) |
 | `--wait-timeout N` | `LLMDBENCH_WAIT_TIMEOUT` | Seconds to wait for harness completion |
+| `--run-budget SECONDS` | `LLMDBENCH_RUN_BUDGET` | Overall run budget; stops the harness when it runs out and exits 124 |
 | `--monitoring` | | Enable metrics scraping and EPP log capture during benchmark |
 | `-q` / `--serviceaccount` | `LLMDBENCH_SERVICE_ACCOUNT` | Service account name for harness pods |
 | `-g` / `--envvarspod` | `LLMDBENCH_HARNESS_ENVVARS_TO_YAML` | Comma-separated env var names to propagate into harness pod |

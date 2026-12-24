@@ -191,7 +191,12 @@ def add_subcommands(
         "-x",
         "--dataset",
         default=env("LLMDBENCH_DATASET"),
-        help="URL for dataset to be replayed by the harness.",
+        help=(
+            "URL for dataset to be replayed by the harness. An s3:// URL goes "
+            "straight to inference-perf's otel_trace_replay (a trailing slash "
+            "replays the prefix); give the pod credentials with "
+            "harness.envFromSecrets."
+        ),
     )
     exp_parser.add_argument(
         "-d",

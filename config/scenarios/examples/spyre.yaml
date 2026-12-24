@@ -248,7 +248,7 @@ scenario:
             v: "1"  # use v: "4" for debugging, v: "1" or "2" for benchmarking
           pluginsCustomConfig:
             context-length-aware-config.yaml: |
-              apiVersion: llm-d.ai/v1alpha1
+              apiVersion: llm-d.ai/v1
               kind: EndpointPickerConfig
               plugins:
                 - type: token-producer

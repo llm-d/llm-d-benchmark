@@ -142,7 +142,9 @@ async def _warm_next_turn(
         config = yaml.safe_load(config_file)
     endpoint = config["server"]["base_url"].rstrip("/")
     headers = {"Content-Type": "application/json"}
-    if api_key := config["server"].get("api_key"):
+    # harness.apiKeySecret passes the key on inference-perf's argv, not in this
+    # file, so fall back to the variable inference_perf_api_key reads.
+    if api_key := config["server"].get("api_key") or os.environ.get("HARNESS_API_KEY"):
         headers["Authorization"] = f"Bearer {api_key}"
     api_config = config["api"]
     for key, value in (api_config.get("headers") or {}).items():
@@ -216,6 +218,7 @@ def apply_patch() -> None:
 
     shared_prefix_datagen = _shared_prefix_module()
     SharedPrefixDataGenerator = shared_prefix_datagen.SharedPrefixDataGenerator
+    original_init = SharedPrefixDataGenerator.__init__
     original_load_lazy_data = SharedPrefixDataGenerator.load_lazy_data
 
     class UserSessionChatCompletionAPIData(ChatCompletionAPIData):
@@ -310,6 +313,32 @@ def apply_patch() -> None:
             self.user_session.update_context(self._session_context)
             return inference_info
 
+    def init_with_chat_sessions(self, api_config, config, *args, **kwargs):
+        shared_prefix = getattr(config, "shared_prefix", None)
+        if not (
+            getattr(shared_prefix, "enable_multi_turn_chat", False)
+            and _api_type_chat(api_config.type)
+        ):
+            return original_init(self, api_config, config, *args, **kwargs)
+        # inference-perf >= 0.7.1 rejects enable_multi_turn_chat with api.type
+        # chat because its own sessions are completion-only. This adapter
+        # supplies the chat sessions, so build the generator as completion and
+        # restore the chat API config afterwards.
+        completion = type(api_config.type).Completion
+        original_init(
+            self,
+            api_config.model_copy(update={"type": completion}),
+            config,
+            *args,
+            **kwargs,
+        )
+        self.api_config = api_config
+        # 0.7.1 also registers completion sessions (shared prefix as system
+        # prompt, string history). Drop them so the chat turns get plain
+        # sessions from LocalUserSession.get_instance, as with 0.7.0.
+        for session in self.user_sessions:
+            LocalUserSession._instances.pop(session.user_session_id, None)
+
     def load_lazy_data_with_chat_sessions(self, data):
         if not self.enable_multi_turn_chat or not _api_type_chat(self.api_config.type):
             return original_load_lazy_data(self, data)
@@ -339,5 +368,29 @@ def apply_patch() -> None:
             target_round=round_index,
         )
 
+    SharedPrefixDataGenerator.__init__ = init_with_chat_sessions
     SharedPrefixDataGenerator.load_lazy_data = load_lazy_data_with_chat_sessions
     _PATCHED = True
+
+
+def main() -> None:
+    # harness.apiKeySecret: add the endpoint key to argv before inference-perf
+    # parses it. A no-op when HARNESS_API_KEY is unset.
+    import inference_perf_api_key
+
+    inference_perf_api_key.add_to_argv()
+    apply_patch()
+    import inference_perf
+
+    inference_perf.main_cli()
+
+
+if __name__ == "__main__":
+    main()
+elif __name__ == "__mp_main__":
+    # inference-perf >= 0.7.1 starts load generator workers with forkserver, so
+    # they do not inherit the patch applied in the parent process. Before a
+    # worker unpickles its data generator, multiprocessing re-imports the
+    # parent's main module as __mp_main__; patch there too. Run the harness
+    # with `python -m inference_perf_chat_multiturn` for this to apply.
+    apply_patch()

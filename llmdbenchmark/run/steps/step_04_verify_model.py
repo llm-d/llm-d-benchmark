@@ -1,11 +1,16 @@
 """Step 03 -- Verify the expected model is served at the detected endpoint."""
 
+import json
 from pathlib import Path
 
 from llmdbenchmark.executor.step import Step, StepResult, Phase
 from llmdbenchmark.executor.context import ExecutionContext, is_fma_only_mode
 from llmdbenchmark.smoketests.base import BaseSmoketest
-from llmdbenchmark.utilities.endpoint import test_model_serving, cleanup_ephemeral_pods
+from llmdbenchmark.utilities.endpoint import (
+    cleanup_ephemeral_pods,
+    ensure_service_account,
+    test_model_serving,
+)
 
 
 class VerifyModelStep(Step):
@@ -87,20 +92,29 @@ class VerifyModelStep(Step):
 
         context.logger.log_info(f"Verifying model '{model_name}' at {endpoint_url}...")
 
-        self._wake_from_zero(
+        if self._wake_from_zero(
             cmd, context, plan_config, namespace, endpoint_url, model_name
-        )
-
-        error = test_model_serving(
-            cmd,
-            namespace,
-            host,
-            port,
-            model_name,
-            plan_config,
-            service_account=context.harness_service_account,
-            url_path_prefix=url_path_prefix,
-        )
+        ):
+            # In place of the probe's harness SA and Role setup.
+            ensure_service_account(
+                cmd,
+                namespace,
+                plan_config,
+                context.harness_service_account,
+                with_rbac=True,
+            )
+            error = None
+        else:
+            error = test_model_serving(
+                cmd,
+                namespace,
+                host,
+                port,
+                model_name,
+                plan_config,
+                service_account=context.harness_service_account,
+                url_path_prefix=url_path_prefix,
+            )
 
         # Clean up ephemeral smoketest/curl pods
         if not context.dry_run:
@@ -135,17 +149,21 @@ class VerifyModelStep(Step):
         )
 
     @staticmethod
-    def _wake_from_zero(cmd, context, plan_config, namespace, endpoint_url, model_name):
-        """At zero replicas, send one inference request through the router.
+    def _wake_from_zero(
+        cmd, context, plan_config, namespace, endpoint_url, model_name
+    ) -> bool:
+        """If the stack can scale to zero, send one inference request.
 
         GET /v1/models is not queued by the EPP, so it cannot trigger a
-        queue-driven scale-from-zero; an inference request can.
+        queue-driven scale-from-zero; an inference request can. Returns True
+        when the response names the model: the caller then skips the probe,
+        as the stack may scale down before it.
         """
-        cold = BaseSmoketest()._scaled_to_zero_targets(
+        targets = BaseSmoketest()._can_scale_to_zero_targets(
             cmd, context, context.namespace, plan_config
         )
-        if not cold:
-            return
+        if not targets:
+            return False
         timeout = BaseSmoketest._resolve_wait_setting(
             plan_config,
             "coldStartTimeout",
@@ -153,19 +171,33 @@ class VerifyModelStep(Step):
             BaseSmoketest._DEFAULT_COLD_START_TIMEOUT,
         )
         context.logger.log_info(
-            f"Scaled to zero: {'; '.join(t.describe() for t in cold)}. "
+            f"Can scale to zero: {'; '.join(t.describe() for t in targets)}. "
             f"Sending one inference request (timeout {timeout}s) to scale up..."
         )
-        _, err = BaseSmoketest._curl_post(
-            cmd,
-            namespace,
-            f"{endpoint_url}/v1/completions",
-            {"model": model_name, "prompt": "Hello", "max_tokens": 1},
-            plan_config,
-            timeout,
-        )
+
+        def post():
+            return BaseSmoketest._curl_post(
+                cmd,
+                namespace,
+                f"{endpoint_url}/v1/completions",
+                {"model": model_name, "prompt": "Hello", "max_tokens": 1},
+                plan_config,
+                timeout,
+            )
+
+        body, err = post()
+        # A running stack may have been scaling down; the retry then queues.
+        if err and not all(t.scaled_to_zero for t in targets):
+            context.logger.log_warning(f"Retrying failed request: {err[:200]}")
+            body, err = post()
         if err:
             context.logger.log_warning(f"Scale-from-zero request failed: {err[:200]}")
+            return False
+        try:
+            resp, _ = json.JSONDecoder().raw_decode(body)
+        except json.JSONDecodeError:
+            return False
+        return isinstance(resp, dict) and resp.get("model") == model_name
 
     @staticmethod
     def _parse_endpoint(url: str) -> tuple[str, str, str]:

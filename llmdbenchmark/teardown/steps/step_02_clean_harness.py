@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from llmdbenchmark.executor.step import Step, StepResult, Phase
-from llmdbenchmark.executor.context import ExecutionContext
+from llmdbenchmark.executor.context import ExecutionContext, RUN_ID_LABEL
 from llmdbenchmark.executor.command import CommandExecutor
 from llmdbenchmark.utilities.standup_parameters import (
     SECRET_NAME as STANDUP_INVOCATION_SECRET,
@@ -50,6 +50,18 @@ class CleanHarnessStep(Step):
             )
 
             self._delete_profile_configmaps(cmd, context, harness_ns)
+            # Per-run profiles and harness-scripts ConfigMaps (run step 06)
+            # that --no-cleanup or an interrupted run left behind.
+            context.logger.log_info("  Deleting run-scoped harness ConfigMaps...")
+            cmd.kube(
+                "delete",
+                "configmap",
+                "-l",
+                RUN_ID_LABEL,
+                "--namespace",
+                harness_ns,
+                "--ignore-not-found",
+            )
 
             context.logger.log_info("  Deleting load generator pods...")
             list_result = cmd.kube(

@@ -23,6 +23,7 @@ harness invocation matches the pod path exactly.
 """
 
 import os
+import shlex
 import time
 from pathlib import Path
 
@@ -33,7 +34,9 @@ from llmdbenchmark.executor.step import Phase, Step, StepResult
 from llmdbenchmark.run.steps.step_07_deploy_harness import (
     EVAL_ANALYZER,
     EVAL_HARNESS,
+    HARNESS_SCRIPTS_STAGING,
     DeployHarnessStep,
+    harness_env_from_secrets,
     resolve_harness_executable,
 )
 from llmdbenchmark.utilities.container_host import (
@@ -42,8 +45,19 @@ from llmdbenchmark.utilities.container_host import (
     expand_remote_path,
 )
 from llmdbenchmark.utilities.kube_helpers import RUN_SUMMARY_SCRIPT, TASK_EXIT_MARKER
+from llmdbenchmark.run.run_budget import (
+    budget_spent,
+    budgeted_timeout,
+    hook_for,
+    run_budget_settings,
+    stop_request_script,
+)
 
 EVAL_ANALYZER_PATH = Path("llmdbenchmark/analysis/scripts") / EVAL_ANALYZER
+
+# Endpoint API key the harness sends (see harness.apiKeySecret). In
+# nok8s there is no Secret, so it comes from the driver's environment.
+HARNESS_API_KEY_ENV = "HARNESS_API_KEY"
 
 
 class DeployHarnessLocalStep(Step):
@@ -97,6 +111,22 @@ class DeployHarnessLocalStep(Step):
         endpoint_url = self._resolve_endpoint(context, stack_path, host, stack_name)
         if not endpoint_url:
             return self._fail(stack_path, "No endpoint URL resolved for nok8s run")
+
+        # harness.envFromSecrets: there is no Secret in nok8s, so each named
+        # variable comes from the driver's environment, by name only.
+        try:
+            secret_env = harness_env_from_secrets(plan_config)
+        except ValueError as exc:
+            return self._fail(stack_path, str(exc), [str(exc)])
+        secret_env_names: list[str] = []
+        for entry in secret_env:
+            if os.environ.get(entry["name"]):
+                secret_env_names.append(entry["name"])
+            else:
+                context.logger.log_warning(
+                    f"harness.envFromSecrets: {entry['name']} is not set in this "
+                    f"shell, so the nok8s harness container does not get it"
+                )
 
         harness_executable = resolve_harness_executable(
             harness_name,
@@ -176,6 +206,12 @@ class DeployHarnessLocalStep(Step):
         )
 
         for treatment in treatments:
+            if budget_spent(context):
+                context.run_budget_expired = True
+                context.logger.log_warning(
+                    "--run-budget spent: not starting the remaining treatment(s)"
+                )
+                break
             experiment_id = self._experiment_id(harness_name, treatment)
             pod_profile_name = (
                 DeployHarnessStep._treatment_profile_name(profile_name, treatment)
@@ -196,12 +232,7 @@ class DeployHarnessLocalStep(Step):
                 mount_entry = mount_results / entry_host.name
                 if not context.dry_run:
                     entry_host.write_text(
-                        "#!/bin/sh\n"
-                        "for s in /workspace/harnesses/*.sh; do "
-                        'cp "$s" /usr/local/bin/ 2>/dev/null; '
-                        'chmod +x "/usr/local/bin/$(basename "$s")" 2>/dev/null; '
-                        "done\n"
-                        f"{harness_command}\n",
+                        f"#!/bin/sh\n{HARNESS_SCRIPTS_STAGING}\n{harness_command}\n",
                         encoding="utf-8",
                     )
                     # The entry script is a bind-mount source too, so a remote
@@ -223,8 +254,18 @@ class DeployHarnessLocalStep(Step):
                 # ssh transport the command is quoted as a unit, so appending to
                 # an already-wrapped prefix would strand these flags outside the
                 # quotes. The HF token is forwarded the same way as in standup.
+                # HARNESS_API_KEY (an endpoint API key, see harness.apiKeySecret)
+                # travels the same way, by name only, and only when it is set.
+                # harness.envFromSecrets names travel the same way.
+                forwarded = [hf_token_env]
+                api_key_flag = ""
+                if os.environ.get(HARNESS_API_KEY_ENV):
+                    forwarded.append(HARNESS_API_KEY_ENV)
+                    api_key_flag = f"-e {HARNESS_API_KEY_ENV} "
+                forwarded.extend(secret_env_names)
+                secret_env_flags = "".join(f"-e {n} " for n in secret_env_names)
                 token_prefix, token_stdin = host.env_forward_stdin(
-                    [hf_token_env], os.environ
+                    forwarded, os.environ
                 )
                 run_tail = (
                     f"run -d --name {name} --network host "
@@ -246,6 +287,8 @@ class DeployHarnessLocalStep(Step):
                     # keep it in sync with the profiles bind-mount below.
                     f"-e LLMDBENCH_RUN_WORKSPACE_DIR=/workspace "
                     f"-e {hf_token_env} "
+                    f"{api_key_flag}"
+                    f"{secret_env_flags}"
                     f"-v {mount_results}:/requests "
                     f"-v {mount_profiles}:/workspace/profiles "
                     f"-v {mount_harnesses}:/workspace/harnesses:ro "
@@ -355,14 +398,20 @@ class DeployHarnessLocalStep(Step):
                 # `timeout` bounds the client-side wait; the runtime client is
                 # what blocks, so this stays local even for a remote daemon.
                 cmd.execute(
-                    f"timeout {timeout} {host.runtime_cmd('wait', *names)}",
+                    f"timeout {budgeted_timeout(timeout, context)} "
+                    f"{host.runtime_cmd('wait', *names)}",
                     check=False,
                     force=True,
                 )
+                if not context.harness_debug and budget_spent(context):
+                    self._stop_for_run_budget(
+                        cmd, host, task_results, harness_name, plan_config, context
+                    )
                 for name in names:
                     # In debug mode the container runs 'sleep infinity', so the
                     # wait always times out -- there is no harness status to read.
-                    if not context.harness_debug:
+                    # A budget-stopped harness is partial on purpose.
+                    if not context.harness_debug and not context.run_budget_expired:
                         error = self._exit_status_error(cmd, host, name, timeout)
                         if error:
                             errors.append(error)
@@ -569,6 +618,66 @@ class DeployHarnessLocalStep(Step):
                     f"results dir"
                 )
             self._capture_and_remove(cmd, host, name, results_dir)
+
+    @staticmethod
+    def _stop_for_run_budget(
+        cmd, host, task_results: dict[str, str], harness_name, plan_config, context
+    ) -> None:
+        """--run-budget for local containers: the k8s step's stop, minus collection.
+
+        Results are bind-mounted, so whatever the harness wrote is already on
+        the host; the caller removes the containers as usual.
+        """
+
+        def _running() -> list[str]:
+            running = []
+            for name in task_results:
+                state = cmd.execute(
+                    host.runtime_cmd("inspect", "-f", "'{{.State.Running}}'", name),
+                    check=False,
+                    force=True,
+                )
+                if (state.stdout or "").strip() == "true":
+                    running.append(name)
+            return running
+
+        def _wait(grace: int, names: list[str]) -> list[str]:
+            cmd.execute(
+                f"timeout {grace} {host.runtime_cmd('wait', *names)}",
+                check=False,
+                force=True,
+            )
+            return _running()
+
+        running = _running()
+        if not running:
+            return
+        context.run_budget_expired = True
+        hook = hook_for(harness_name)
+        grace, _ = run_budget_settings(plan_config)
+        context.logger.log_warning(
+            f"--run-budget of {context.run_budget}s spent with "
+            f"{len(running)} harness container(s) still running"
+        )
+        if context.run_budget_profile_bounded:
+            running = _wait(grace, running)
+        if running:
+            for name in running:
+                script = stop_request_script(task_results[name], hook)
+                cmd.execute(
+                    host.runtime_cmd("exec", name, "sh", "-c", shlex.quote(script)),
+                    check=False,
+                    force=True,
+                )
+            if hook.stop_process:
+                running = _wait(grace, running)
+        if running:
+            context.logger.log_warning(
+                f"--run-budget: {len(running)} container(s) did not stop by "
+                f"themselves; removing them with what they wrote so far"
+            )
+        else:
+            context.logger.log_info("--run-budget: harness stopped gracefully")
 
     def _exit_status_error(self, cmd, host, name, timeout) -> str | None:
         """Return an error string if harness container *name* did not exit 0.

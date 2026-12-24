@@ -243,7 +243,7 @@ scenario:
       # -------------------------------------------------------------------------
       # Routing / GAIE Configuration
       # Reference: https://github.com/llm-d/llm-d/blob/main/guides/pd-disaggregation/router/pd-disaggregation.values.yaml
-      # The plugins block uses the `llm-d.ai/v1alpha1` apiVersion shipped
+      # The plugins block uses the `llm-d.ai/v1` apiVersion shipped
       # by the llm-d-router-{standalone,gateway}-dev charts.
       # -------------------------------------------------------------------------
       router:
@@ -259,7 +259,7 @@ scenario:
           pluginsConfigFile: "pd-config.yaml"
           pluginsCustomConfig:
             pd-config.yaml: |
-              apiVersion: llm-d.ai/v1alpha1
+              apiVersion: llm-d.ai/v1
               kind: EndpointPickerConfig
               plugins:
               - type: always-disagg-pd-decider

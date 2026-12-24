@@ -123,6 +123,7 @@ Executes benchmark experiments against deployed infrastructure.
 | `-r` / `--output` | `LLMDBENCH_OUTPUT` | Results destination (local, gs://, s3://) |
 | `-j` / `--parallelism` | `LLMDBENCH_PARALLELISM` | Parallel harness pods |
 | `--wait-timeout` | `LLMDBENCH_WAIT_TIMEOUT` | Wait timeout in seconds (0 = don't wait) |
+| `--run-budget` | `LLMDBENCH_RUN_BUDGET` | Overall run budget in seconds; stops the harness when it runs out and exits 124 (see `llmdbenchmark/run/README.md`) |
 | `-x` / `--dataset` | `LLMDBENCH_DATASET` | Dataset URL for replay |
 | `--monitoring` | -- | Enable metrics scraping and log capture |
 | `-q` / `--serviceaccount` | `LLMDBENCH_SERVICE_ACCOUNT` | Service account for harness pods |
@@ -135,7 +136,7 @@ Executes benchmark experiments against deployed infrastructure.
 | `--data-access-timeout` | `LLMDBENCH_DATA_ACCESS_TIMEOUT` | Seconds to wait for the harness data-access pod to become Ready. |
 | `--data-collect MODE` | `LLMDBENCH_DATA_COLLECT` | How much result data reaches this machine: `default` (`oc cp`), `fast` (a compressed `oc exec \| tar` stream -- same files, far quicker for large trees), `results` (only the benchmark reports, `run_metadata.yaml`, `experiment-summary.yaml` and `per_request_lifecycle_metrics.json`) or `skip` (nothing; everything stays on the PVC). Under `results` and `skip`, `--validate-failures` reads the PVC over `exec`. `skip` refuses `--no-pvc` and `-z`, and warns that `-r` uploads nothing. Replaces the deprecated `--fast-collect` |
 | `--no-pvc` | `LLMDBENCH_NO_PVC` | Run without the workload PVC/data-access pod; results are copied straight from the harness pods into the workspace (for clusters where users cannot provision PVCs) |
-| `--no-cleanup` | `LLMDBENCH_NO_CLEANUP` | Leave harness pods and ConfigMaps in place after the run for inspection (logs, exec, re-copy); the next run removes leftovers. Pairs well with `--no-pvc`, whose kept pods stay asleep with results still in their emptyDir |
+| `--no-cleanup` | `LLMDBENCH_NO_CLEANUP` | Leave harness pods and ConfigMaps in place after the run for inspection (logs, exec, re-copy); a later run removes the pods an hour after they finish, and `teardown` removes the ConfigMaps. Pairs well with `--no-pvc`, whose kept pods stay asleep with results still in their emptyDir |
 
 ### teardown (`teardown.py`)
 

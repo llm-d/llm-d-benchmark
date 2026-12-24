@@ -1,0 +1,38 @@
+# InferenceX AgentX MVP: aiperf's inferencex-agentx-mvp scenario as aiperf
+# v0.13.0 (the image's pin) defines it; v0.14.0 changes the scenario. It
+# replays the SemiAnalysis Weka with-subagents coding-agent traces
+# (semianalysisai/cc-traces-weka-062126) at their recorded timing. The
+# scenario locks agentic replay, streaming, ignore_eos, the first-turn-prefix
+# cache bust, a 10 s system idle-gap cap and 900 s or more, and fills in the
+# trajectory start window (0.0-1.0) when it is left at aiperf's default; its
+# validator has more rules (docs/run.md). aiperf stamps submission_valid in
+# profile_export_aiperf.json.
+#
+# max-context-length is the context the server accepts; traces whose peak is
+# over it are left out. It defaults to model.maxModelLen (16,384 unless the
+# llm-d-benchmark spec sets it), so pass -o max-context-length=<the server's
+# context>. The corpus needs at least 44,048 tokens, or aiperf stops with "No
+# eligible traces" after downloading it. At 100k 42 of the 393 traces are
+# eligible, at 256k 220; for a server of about 256k aiperf suggests
+# -o public-dataset=semianalysis_cc_traces_weka_062126_256k.
+#
+# concurrency is one value. A sweep (-o concurrency=[1,2]) needs
+# -o unsafe-override=none; do not submit its per-value results, even where a
+# file says submission_valid true. By default each sweep value replays
+# different trajectories (seed 42 + N) without the cache bust; docs/run.md has
+# a smoke sweep whose values all replay the single run's workload.
+model: REPLACE_ENV_LLMDBENCH_DEPLOY_CURRENT_MODEL
+url: REPLACE_ENV_LLMDBENCH_HARNESS_STACK_ENDPOINT_URL
+tokenizer: REPLACE_ENV_LLMDBENCH_DEPLOY_CURRENT_TOKENIZER
+tokenizer-trust-remote-code: none
+scenario: inferencex-agentx-mvp
+public-dataset: semianalysis_cc_traces_weka_062126
+max-context-length: REPLACE_ENV_LLMDBENCH_DEPLOY_CURRENT_MAX_MODEL_LEN
+endpoint-type: chat
+streaming: none
+extra-inputs: ignore_eos:true
+concurrency: 32
+benchmark-duration: 1800
+random-seed: 42
+use-server-token-count: none
+no-server-metrics: none

@@ -33,6 +33,8 @@ Output files:
 - `benchmark_report,_<filename>.yaml` -- v0.1 format
 - `benchmark_report_v0.2,_<filename>.yaml` -- v0.2 format
 
+aiperf's analyzer (in the pod) converts every `profile_export_aiperf.json` in the result set. A sweep (`--concurrency 1,2`) writes one per value in `concurrency_<n>/`, and `<filename>` then carries the directory: `benchmark_report_v0.2,_concurrency_1_profile_export_aiperf.json.yaml`.
+
 ## eval-containers Run Summary (`aggregate_eval_containers.py`)
 
 `eval-containers` runs one task per harness pod. This module rolls a treatment's tasks up into one run-level v0.2 report. It never runs on the driver: it ships in the harness-scripts ConfigMap and runs as a plain script in one extra summary pod per treatment (or one more container under nok8s), in the llm-d-benchmark image, so it must parse on that image's Python and read only plain files.

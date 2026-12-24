@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 
+# Sibling scripts (collect_metrics.sh, ...) come from this script's own directory:
+# the pod's writable copy of the scripts ConfigMap, or /usr/local/bin in the image.
+HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 echo Using experiment result dir: "$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR"
 mkdir -p "$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR"
 pushd "$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR" > /dev/null  2>&1
@@ -39,29 +43,80 @@ fi
 
 export LLMDBENCH_HARNESS_ARGS="--scenario ${LLMDBENCH_RUN_WORKSPACE_DIR}/profiles/guidellm/${LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME} --output kind=json,path=${LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR}/results.json --disable-progress"
 
+# Endpoint API key (harness.apiKeySecret) and tokenizer. guidellm reads both
+# only from the scenario, so a private copy of the scenario gets them, written by
+# yq from the environment and deleted when this script exits;
+# LLMDBENCH_HARNESS_ARGS keeps naming the original.
+# - HARNESS_API_KEY: spec.backend.api_key, a secret field guidellm never prints.
+#   The copy also routes guidellm's startup check, GET /health, to /v1/models
+#   unless the scenario routes /health itself: gateways such as LiteLLM answer
+#   /health only for admin keys.
+# - GUIDELLM_TOKENIZER (pass it with -g): spec.tokenizer, for a model served
+#   under a name that is not a Hugging Face id. Without it guidellm tokenizes
+#   with the served model name, as before.
+# Without either, guidellm runs the original scenario. Done before metrics
+# collection starts, so a failure here leaves no collector running.
+. "${HARNESS_DIR}/harness_api_key.sh"
+harness_api_key_check || exit 1
+GUIDELLM_ARGS="$LLMDBENCH_HARNESS_ARGS"
+if [[ -n "${HARNESS_API_KEY:-}" || -n "${GUIDELLM_TOKENIZER:-}" ]]; then
+  scenario=${LLMDBENCH_RUN_WORKSPACE_DIR}/profiles/guidellm/${LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME}
+  # A private directory (mode 700): guidellm reads a scenario only from a file
+  # named *.yaml or *.json.
+  scenario_dir=$(mktemp -d "${TMPDIR:-/tmp}/guidellm-scenario.XXXXXX") || exit 1
+  trap 'rm -rf "$scenario_dir"' EXIT
+  scenario_with_key=$scenario_dir/scenario.yaml
+  # python-yq (the jq wrapper of the main image) and mikefarah's yq (the s390x
+  # image) spell the environment lookup and YAML output differently; mikefarah's
+  # quotes the key, so a key such as "yes" stays a string for guidellm.
+  if yq --version 2>&1 | grep -q mikefarah; then
+    env_value() { echo "strenv($1)"; }
+    quoted=' | .spec.backend.api_key style="double"'
+    add=(yq)
+  else
+    env_value() { echo "env.$1"; }
+    quoted=''
+    add=(yq -y)
+  fi
+  expression='.'
+  if [[ -n "${HARNESS_API_KEY:-}" ]]; then
+    expression+=" | .spec.backend.api_key = $(env_value HARNESS_API_KEY)$quoted"
+    expression+=' | .spec.backend.api_routes["/health"] = (.spec.backend.api_routes["/health"] // "v1/models")'
+  fi
+  if [[ -n "${GUIDELLM_TOKENIZER:-}" ]]; then
+    expression+=" | .spec.tokenizer = {\"kind\": \"huggingface_auto\", \"model\": $(env_value GUIDELLM_TOKENIZER)}"
+  fi
+  (umask 077 && "${add[@]}" "$expression" "$scenario" > "$scenario_with_key") || exit 1
+  GUIDELLM_ARGS=${LLMDBENCH_HARNESS_ARGS/"--scenario $scenario "/"--scenario $scenario_with_key "}
+  if [[ "$GUIDELLM_ARGS" == "$LLMDBENCH_HARNESS_ARGS" ]]; then
+    echo "ERROR: could not point guidellm at its scenario copy" >&2
+    exit 1
+  fi
+fi
+
 # Start metrics collection in background if enabled
 if [[ "${LLMDBENCH_VLLM_COMMON_METRICS_SCRAPE_ENABLED:-false}" == "true" ]]; then
   echo "Starting metrics collection..."
-  /usr/local/bin/collect_metrics.sh start >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1 &
+  "${HARNESS_DIR}/collect_metrics.sh" start >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1 &
   METRICS_COLLECTOR_PID=$!
   echo "Metrics collector started with PID: $METRICS_COLLECTOR_PID"
   echo "Metrics collection logs: $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log"
 fi
 
 start=$(date +%s.%N)
-guidellm run $LLMDBENCH_HARNESS_ARGS > >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stdout.log) 2> >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stderr.log >&2)
+guidellm run $GUIDELLM_ARGS > >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stdout.log) 2> >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stderr.log >&2)
 export LLMDBENCH_RUN_EXPERIMENT_HARNESS_RC=$?
 stop=$(date +%s.%N)
 
 # Stop metrics collection
 if [[ "${LLMDBENCH_VLLM_COMMON_METRICS_SCRAPE_ENABLED:-false}" == "true" ]] && [[ -n "${METRICS_COLLECTOR_PID:-}" ]]; then
   echo "Stopping metrics collection..."
-  /usr/local/bin/collect_metrics.sh stop >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1
+  "${HARNESS_DIR}/collect_metrics.sh" stop >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1
   wait $METRICS_COLLECTOR_PID 2>/dev/null || true
 
   # Process collected metrics
   echo "Processing collected metrics..."
-  /usr/local/bin/collect_metrics.sh process >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1
+  "${HARNESS_DIR}/collect_metrics.sh" process >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1
 
   echo "Metrics collection complete. Check metrics_collection.log for details."
 fi

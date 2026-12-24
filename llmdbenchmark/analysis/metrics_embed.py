@@ -16,9 +16,13 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+# inference-perf >= 0.7.1 ends a stage that hit max_stage_duration or was
+# interrupted with "run timed out" / "run interrupted"; 0.7.0 logged both as
+# "run failed".
 STAGE_MARKER_RE = re.compile(
     r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ "
-    r".*Stage (\d+) - (?:session-based )?run (started|completed|failed)",
+    r".*Stage (\d+) - (?:session-based )?run "
+    r"(started|completed|failed|timed out|interrupted)",
     re.MULTILINE,
 )
 # Greedy, to take the last occurrence like native_to_br0_2 does on the same filename.

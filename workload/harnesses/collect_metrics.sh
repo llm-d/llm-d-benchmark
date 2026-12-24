@@ -30,11 +30,31 @@ init_metrics_dir() {
 # Pod discovery
 # ---------------------------------------------------------------------------
 
+# Running pods matching a label selector.
+# Output: lines of "pod_name pod_ip" pairs.
+_get_pods_by_selector() {
+    local namespace="$1"
+    local selector="$2"
+    local kubectl_cmd="${KUBECTL_CMD:-kubectl}"
+
+    $kubectl_cmd --namespace "$namespace" get pods \
+        -l "$selector" \
+        --field-selector=status.phase=Running \
+        -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.podIP}{"\n"}{end}' 2>/dev/null || true
+}
+
 # Get vLLM pod names and IPs.
 # Output: lines of "pod_name pod_ip" pairs.
 get_pod_info() {
     local namespace="$1"
     local kubectl_cmd="${KUBECTL_CMD:-kubectl}"
+
+    # An explicit selector is authoritative: no fallback, so a selector that
+    # matches nothing never silently scrapes pods found by name instead.
+    if [[ -n "${LLMDBENCH_METRICS_POD_SELECTOR:-}" ]]; then
+        _get_pods_by_selector "$namespace" "$LLMDBENCH_METRICS_POD_SELECTOR"
+        return
+    fi
 
     # Try modelservice labels first
     local pod_info
@@ -51,13 +71,26 @@ get_pod_info() {
             -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.podIP}{"\n"}{end}' 2>/dev/null || true)
     fi
 
-    # Final fallback: grep-based discovery using pod pattern
+    # Fall back to the llm-d role label (llm-d guides without modelservice),
+    # unless a name pattern was set explicitly. Every pod of a LeaderWorkerSet
+    # group is kept, as on the modelservice path: each runs its own vLLM API
+    # server for its data-parallel ranks.
+    if [[ -z "$pod_info" && -z "${LLMDBENCH_METRICS_POD_PATTERN:-}" ]]; then
+        pod_info=$(_get_pods_by_selector "$namespace" "llm-d.ai/role in (decode,prefill)")
+    fi
+
+    # Final fallback: grep-based discovery using pod pattern. EPP pods are
+    # excluded: names like "<model>-decode-epp-..." match the default pattern.
     if [[ -z "$pod_info" ]]; then
         local pod_pattern="${LLMDBENCH_METRICS_POD_PATTERN:-decode}"
-        local pod_names
+        local pod_names epp_names
+        epp_names=$(get_epp_pod_info "$namespace" | awk '{print $1}')
         pod_names=$($kubectl_cmd get pods -n "$namespace" 2>/dev/null | grep "$pod_pattern" | grep "Running" | awk '{print $1}')
         if [[ -n "$pod_names" ]]; then
             for pod in $pod_names; do
+                if grep -qxF "$pod" <<< "$epp_names"; then
+                    continue
+                fi
                 local ip
                 ip=$($kubectl_cmd get pod -n "$namespace" "$pod" -o jsonpath='{.status.podIP}' 2>/dev/null || true)
                 if [[ -n "$ip" ]]; then
@@ -76,6 +109,12 @@ get_epp_pod_info() {
     local namespace="$1"
     local kubectl_cmd="${KUBECTL_CMD:-kubectl}"
 
+    # An explicit selector is authoritative, as for vLLM pods.
+    if [[ -n "${LLMDBENCH_METRICS_EPP_POD_SELECTOR:-}" ]]; then
+        _get_pods_by_selector "$namespace" "$LLMDBENCH_METRICS_EPP_POD_SELECTOR"
+        return
+    fi
+
     # EPP pods are labeled with inferencepool=<name>
     local pod_info
     pod_info=$($kubectl_cmd --namespace "$namespace" get pods \
@@ -83,12 +122,21 @@ get_epp_pod_info() {
         --field-selector=status.phase=Running \
         -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.podIP}{"\n"}{end}' 2>/dev/null || true)
 
-    # Fallback: match pods with "epp" in the name
+    # Fallback: pods with an llm-d router label (llm-d.ai/component=epp, or
+    # llm-d.ai/igw-mode from the llm-d router chart) together with pods with
+    # "epp" in the name: one namespace can hold EPPs of either kind.
     if [[ -z "$pod_info" ]]; then
+        pod_info=$( {
+            _get_pods_by_selector "$namespace" "llm-d.ai/component=epp"
+            _get_pods_by_selector "$namespace" "llm-d.ai/igw-mode"
+        } | awk 'NF && !seen[$1]++')
         local pod_names
         pod_names=$($kubectl_cmd get pods -n "$namespace" 2>/dev/null | grep -i "epp" | grep "Running" | awk '{print $1}')
         if [[ -n "$pod_names" ]]; then
             for pod in $pod_names; do
+                if awk -v p="$pod" '$1 == p {f = 1} END {exit !f}' <<< "$pod_info"; then
+                    continue
+                fi
                 local ip
                 ip=$($kubectl_cmd get pod -n "$namespace" "$pod" -o jsonpath='{.status.podIP}' 2>/dev/null || true)
                 if [[ -n "$ip" ]]; then
