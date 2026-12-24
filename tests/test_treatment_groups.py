@@ -25,6 +25,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 
 from llmdbenchmark.executor.context import ExecutionContext
 from llmdbenchmark.experiment.parser import (
@@ -216,6 +217,45 @@ class TestParsing:
         controls = read_run_controls(write(tmp_path, text))
 
         assert controls["max_parallel_treatments"] == expected
+
+
+class TestAsyncRealtimeContention:
+    """The groups of experiments/async-realtime-contention.yaml are comparable."""
+
+    REPO = Path(__file__).parent.parent
+
+    @pytest.fixture
+    def members(self) -> dict[str, dict[str, Any]]:
+        groups = read_treatment_groups(
+            self.REPO / "experiments" / "async-realtime-contention.yaml"
+        )
+        return {t["name"]: t for group in groups for t in group.treatments}
+
+    def test_only_the_queued_rate_changes(self, members) -> None:
+        realtime = [m for m in members.values() if "_1.yaml" in m["profile"]]
+        queued = [m for m in members.values() if "_2.yaml" in m["profile"]]
+        assert len(realtime) == len(queued) == 5
+        assert len({str(m["overrides"]) for m in realtime}) == 1
+
+        rates = {m["name"]: m["overrides"].pop("load.stages.0.rate") for m in queued}
+        assert len({str(m["overrides"]) for m in queued}) == 1
+        assert rates == {
+            "queued_solo": 8,
+            **{f"mixed_rate_{r}_queued": r for r in (1, 2, 4, 8)},
+        }
+
+    def test_overrides_exist_in_the_profiles(self, members) -> None:
+        """An unknown key only warns at run time and leaves the default load."""
+        for member in members.values():
+            profile = yaml.safe_load(
+                (self.REPO / "workload/profiles/inference-perf" / member["profile"])
+                .with_suffix(".yaml.in")
+                .read_text()
+            )
+            for key in member["overrides"]:
+                value = profile
+                for part in key.split("."):
+                    value = value[int(part) if part.isdigit() else part]
 
 
 class TestBatching:

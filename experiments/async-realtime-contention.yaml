@@ -1,0 +1,128 @@
+# =====================================================================
+# Experiment: Async vs. Real-Time Contention (inference-perf)
+# =====================================================================
+#
+# Interactive requests and queued batch requests share one model pool. The
+# interactive load stays the same in every group and the arrival rate of the
+# queued requests goes up, which shows how much batch work the pool takes before
+# interactive latency moves.
+#
+# Needs the stack of the llm-d guide
+# guides/batch-serving/asynchronous-processing/multitenant with its Coordinator
+# (step 4 of the guide). Both profiles send HTTP requests to the Coordinator:
+#
+#   guide_async-multitenant_1.yaml   passthrough: goes straight to the router
+#   guide_async-multitenant_2.yaml   wait: goes through an llm-d-async queue first
+#
+# Groups:
+#
+#   realtime_solo     interactive only, the latency to compare with
+#   queued_solo       queued only at the highest rate, what the pool drains alone
+#   mixed_rate_<R>    both at once, with R queued requests per second
+#
+# How to read the results:
+#
+#   - Interactive cost: TTFT, TPOT and request latency of mixed_rate_<R>_realtime
+#     against realtime_solo.
+#   - Batch throughput: the successful requests of each queued member. A queued
+#     request without a result after request_timeout counts as failed, so failures
+#     are expected once the rate is above what the pool has left.
+#
+# The numbers fit the guide's router (maxConcurrency 10, one replica) and requests
+# of about 2 s. Five interactive requests at a time then leave room for about 2.5
+# queued requests per second, so the sweep crosses that point between 2 and 4. For
+# another pool, scale the concurrency and the rates. The interactive member takes
+# about num_requests x (seconds per request) / concurrency_level and has to finish
+# before the arrivals of the queued member stop.
+#
+# Keep autoscaling off: a scale-up in the middle of a group hides the contention.
+#
+# Usage (run-only against the guide's Coordinator):
+#   llmdbenchmark --spec config/specification/examples/gpu.yaml.j2 run \
+#     --endpoint-url http://llm-d-coordinator.<NAMESPACE>:8080 \
+#     --model <MODEL_NAME> \
+#     --namespace <NAMESPACE> \
+#     --harness inference-perf \
+#     --workload guide_async-multitenant_1.yaml \
+#     --experiments experiments/async-realtime-contention.yaml
+
+experiment:
+  name: async-realtime-contention
+  harness: inference-perf
+  profile: guide_async-multitenant_1.yaml
+
+# Both profiles send random tokens, so no group profits from an earlier one's
+# cache. The reset keeps the groups independent anyway.
+reset_caches: true
+
+# A retried member would run alone, and a slow one is the result, not a defect.
+treatment_max_attempts: 1
+treatment_stop_on_error: false
+
+max_parallel_treatments: 2
+
+groups:
+  - name: realtime_solo
+    treatments:
+      - name: realtime_solo
+        profile: guide_async-multitenant_1.yaml
+        load.stages.0.concurrency_level: 5
+        load.stages.0.num_requests: 300
+
+  - name: queued_solo
+    treatments:
+      - name: queued_solo
+        profile: guide_async-multitenant_2.yaml
+        load.stages.0.rate: 8
+        load.stages.0.duration: 240
+        load.request_timeout: 60
+
+  # The queued member comes first, so its pod starts first and the interactive
+  # member runs inside its arrivals.
+  - name: mixed_rate_1
+    treatments:
+      - name: mixed_rate_1_queued
+        profile: guide_async-multitenant_2.yaml
+        load.stages.0.rate: 1
+        load.stages.0.duration: 240
+        load.request_timeout: 60
+      - name: mixed_rate_1_realtime
+        profile: guide_async-multitenant_1.yaml
+        load.stages.0.concurrency_level: 5
+        load.stages.0.num_requests: 300
+
+  - name: mixed_rate_2
+    treatments:
+      - name: mixed_rate_2_queued
+        profile: guide_async-multitenant_2.yaml
+        load.stages.0.rate: 2
+        load.stages.0.duration: 240
+        load.request_timeout: 60
+      - name: mixed_rate_2_realtime
+        profile: guide_async-multitenant_1.yaml
+        load.stages.0.concurrency_level: 5
+        load.stages.0.num_requests: 300
+
+  - name: mixed_rate_4
+    treatments:
+      - name: mixed_rate_4_queued
+        profile: guide_async-multitenant_2.yaml
+        load.stages.0.rate: 4
+        load.stages.0.duration: 240
+        load.request_timeout: 60
+      - name: mixed_rate_4_realtime
+        profile: guide_async-multitenant_1.yaml
+        load.stages.0.concurrency_level: 5
+        load.stages.0.num_requests: 300
+
+  - name: mixed_rate_8
+    treatments:
+      - name: mixed_rate_8_queued
+        profile: guide_async-multitenant_2.yaml
+        load.stages.0.rate: 8
+        load.stages.0.duration: 240
+        load.request_timeout: 60
+      - name: mixed_rate_8_realtime
+        profile: guide_async-multitenant_1.yaml
+        load.stages.0.concurrency_level: 5
+        load.stages.0.num_requests: 300

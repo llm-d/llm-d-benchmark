@@ -47,6 +47,7 @@ This directory contains the benchmark workloads that `llmdbenchmark` deploys and
 
 ```
 experiments/                                # DoE experiment definitions (repo root)
+  async-realtime-contention.yaml
   concurrent-sessions-sweep.yaml
   inflight-autoscaling.yaml
   max-concurrency-sweep.yaml
