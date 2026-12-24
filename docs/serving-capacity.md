@@ -96,10 +96,10 @@ the pool drained, and keeps the half that holds the knee. `--hold-seconds` runs 
 at the chosen rate; a missed hold falls back to the next lower rate that passed. The pause of
 ScaledObjects, the Ready-replica check and the idle-TTFT pre-check work as in the target.
 
-It prints `SERVING_CAPACITY=<R>` and writes `calibration-report.yaml` to the workspace (`--ws`): R
-(`servingCapacity`), whether a hold confirmed it (`confirmed`), whether every ladder rate passed
-(`mayBeHigher`), and each measured stage with its phase, rate, p90 TTFT, failures and mean request
-latency.
+It prints `SERVING_CAPACITY=<R>` and writes `calibration-report.yaml` to the workspace (`--ws`), a
+`calibration-report` artifact: R (`serving_capacity`), whether a hold confirmed it (`confirmed`),
+whether every ladder rate passed (`may_be_higher`), and each measured stage with its phase, rate, p90
+TTFT, failures and mean request latency.
 
 ## Use it
 

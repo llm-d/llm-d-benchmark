@@ -96,7 +96,7 @@ def test_hold_miss_falls_back_to_the_next_lower_pass(tmp_path):
     assert (probes[-1].phase, probes[-1].rate, probes[-1].ok) == ("hold", 1.375, False)
     assert chosen.rate == 1.25
     doc = calibrate.report(probes, chosen, 1, TARGET)
-    assert doc["servingCapacity"] == 1.25 and doc["confirmed"] is False
+    assert doc["serving_capacity"] == 1.25 and doc["confirmed"] is False
 
 
 def test_hold_pass_confirms(tmp_path):
@@ -104,21 +104,21 @@ def test_hold_pass_confirms(tmp_path):
     probes, chosen = _search(pool, [0.5, 1, 2], hold_seconds=600)
     assert pool.runs[-1] == ([1.375], 600)
     doc = calibrate.report(probes, chosen, 2, TARGET)
-    assert doc["confirmed"] is True and doc["servingCapacity"] == 0.688
+    assert doc["confirmed"] is True and doc["serving_capacity"] == 0.688
 
 
 def test_hold_miss_on_the_only_pass_leaves_no_r(tmp_path):
     pool = FakePool(tmp_path, knee=0.6, hold_knee=0.1)
     probes, chosen = _search(pool, [0.5, 1], bisect_steps=0, hold_seconds=600)
     assert chosen is None
-    assert calibrate.report(probes, chosen, 1, TARGET)["servingCapacity"] is None
+    assert calibrate.report(probes, chosen, 1, TARGET)["serving_capacity"] is None
 
 
 def test_every_ladder_rate_passing_skips_bisection(tmp_path):
     pool = FakePool(tmp_path, knee=10)
     probes, chosen = _search(pool, [0.5, 1, 2])
     assert [p.phase for p in probes] == ["ladder"] * 3 and chosen.rate == 2
-    assert calibrate.report(probes, chosen, 1, TARGET)["mayBeHigher"] is True
+    assert calibrate.report(probes, chosen, 1, TARGET)["may_be_higher"] is True
 
 
 def test_serving_capacity_writes_the_report(tmp_path):
@@ -136,20 +136,21 @@ def test_serving_capacity_writes_the_report(tmp_path):
     )
     assert rc == 0
     doc = yaml.safe_load((tmp_path / calibrate.REPORT_FILE).read_text())
-    assert doc["kind"] == "calibration-report"
+    assert (doc["kind"], doc["version"]) == ("calibration-report", "0.1")
+    assert doc["run"]["uid"] and doc["producer"]["name"] == "llm-d-benchmark"
     assert doc["calibration"] == "serving-capacity"
-    assert doc["servingCapacity"] == 1.375 and doc["confirmed"] is True
+    assert doc["serving_capacity"] == 1.375 and doc["confirmed"] is True
     assert [p["phase"] for p in doc["probes"]] == ["ladder"] * 3 + ["bisect"] * 3 + [
         "hold"
     ]
     assert doc["probes"][2] == {
         "phase": "ladder",
-        "offeredRate": 2,
+        "offered_rate": 2,
         "seconds": 120,
-        "ttftP90": 5.0,
+        "ttft_p90": 5.0,
         "failures": 0,
-        "meanLatency": 3.0,
-        "meetsSlo": False,
+        "mean_latency": 3.0,
+        "meets_slo": False,
     }
     assert pool.runs[0] == ([0.1], 30)  # the idle-TTFT probe runs first
     assert any(line.startswith("SERVING_CAPACITY=1.375 ") for line in lines)

@@ -21,12 +21,14 @@ from __future__ import annotations
 
 import subprocess
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 import yaml
 
+from llmdbenchmark import __version__
 from llmdbenchmark.run import pool_drain
 from llmdbenchmark.run.autoscaling_sizing import (
     Stage,
@@ -121,30 +123,33 @@ def report(
     replicas: int,
     ttft_target: float,
 ) -> dict:
-    """The calibration-report artifact: R, how it was decided, every probe."""
+    """The calibration-report 0.1 artifact: R, how it was decided, every probe."""
     hold = next((p for p in probes if p.phase == "hold"), None)
     ladder = [p for p in probes if p.phase == "ladder"]
     return {
         "kind": "calibration-report",
+        "version": "0.1",
+        "run": {"uid": uuid.uuid4().hex},
+        "producer": {"name": "llm-d-benchmark", "version": __version__},
         "calibration": "serving-capacity",
-        "slo": {"ttftP90Seconds": ttft_target, "failures": 0},
+        "slo": {"ttft_p90_seconds": ttft_target, "failures": 0},
         "replicas": replicas,
-        "servingCapacity": (
+        "serving_capacity": (
             round(chosen.rate / replicas, 3) if chosen and replicas > 0 else None
         ),
-        "chosenRate": chosen.rate if chosen else None,
+        "chosen_rate": chosen.rate if chosen else None,
         # None: no hold ran; False: the hold missed and R fell back a step.
         "confirmed": None if hold is None else bool(chosen and hold.ok),
-        "mayBeHigher": bool(ladder) and all(p.ok for p in ladder),
+        "may_be_higher": bool(ladder) and all(p.ok for p in ladder),
         "probes": [
             {
                 "phase": p.phase,
-                "offeredRate": p.rate,
+                "offered_rate": p.rate,
                 "seconds": p.seconds,
-                "ttftP90": p.stage.ttft_p90 if p.stage else None,
+                "ttft_p90": p.stage.ttft_p90 if p.stage else None,
                 "failures": p.stage.failures if p.stage else None,
-                "meanLatency": p.stage.latency_mean if p.stage else None,
-                "meetsSlo": p.ok,
+                "mean_latency": p.stage.latency_mean if p.stage else None,
+                "meets_slo": p.ok,
             }
             for p in probes
         ],
@@ -307,9 +312,9 @@ def serving_capacity(
             )
             return 6
         out(
-            f"SERVING_CAPACITY={doc['servingCapacity']:g} ({replicas} replica(s)); report {path}"
+            f"SERVING_CAPACITY={doc['serving_capacity']:g} ({replicas} replica(s)); report {path}"
         )
-        if doc["mayBeHigher"]:
+        if doc["may_be_higher"]:
             out("! every ladder rate met the SLO, so R may be higher: raise the rates")
         return 0
     finally:
