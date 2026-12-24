@@ -175,6 +175,13 @@ _SKIP_PREFIXES = (
 
 _KEEP_PREFIXES = ("kubectl", "helm", "kustomize", "oc ")
 
+_ENV_CHECK_ARG = r'(?:"\$\{[A-Za-z_][A-Za-z0-9_]*:\?[^"$`\\]*\}"|\$\{[A-Za-z_][A-Za-z0-9_]*:\?[A-Za-z0-9_.:/-]*\})'
+_ENV_CHECK_PREFIX_RE = re.compile(rf"^\s*(?::(?:\s+{_ENV_CHECK_ARG})+\s*&&\s*)+")
+
+
+def _strip_env_check_prefix(line: str) -> str:
+    return _ENV_CHECK_PREFIX_RE.sub("", line, count=1)
+
 
 def _classify_heading(text: str, current: _Section) -> _Section:
     """Map a heading string to a parser section."""
@@ -439,13 +446,14 @@ def parse_guide_readme(readme_path: Path, guide_name: str | None = None) -> Pars
                         # cannot parse must not leave the previous one in
                         # place for the commands after it.
                         when = guard
-                    if _should_keep_command(cmd_text):
+                    candidate = _strip_env_check_prefix(cmd_text)
+                    if _should_keep_command(candidate):
                         mode = (
                             details_mode if details_mode is not None else default_mode
                         )
                         parsed.commands.append(
                             GuideCommand(
-                                raw=cmd_text, phase=phase, mode=mode, when=when
+                                raw=candidate, phase=phase, mode=mode, when=when
                             )
                         )
             code_lines = []
