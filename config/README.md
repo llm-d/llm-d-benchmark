@@ -1709,6 +1709,7 @@ pod wait selects it.
 | run results `metrics/processed/replica_status_timeseries.json` (with `monitoring.metricsScrapeEnabled: true`) | the shadow is recorded with role `<role>-dryrun`: `desired_replicas` is the decision over time, next to the real pool. The harness scripts come from your checkout (see [Which copy of the scripts runs](#which-copy-of-the-scripts-runs)), also on OpenShift |
 | run results `cluster-state` capture (step 09a) | HPA describe/events and the shadow Deployment |
 | run results `<experiment>/autoscaling-sizing.txt` / `.json` | replicas needed for the traffic shape (below) |
+| run results `<experiment>/autoscaling-efficiency.txt` / `.json` (with `servingCapacity` given to `run`) | idle accelerator-minutes and overshoot of the real pool, against a demand that does not depend on the triggers. See [Compare scaling strategies](../docs/serving-capacity.md#compare-scaling-strategies-with-it) |
 
 **Sizing a traffic shape.** After each run of an `eppKedaSaturation` stack, step 09a
 writes `autoscaling-sizing.txt` (plain language) and `autoscaling-sizing.json` next

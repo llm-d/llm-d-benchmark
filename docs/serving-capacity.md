@@ -99,6 +99,48 @@ eppKedaSaturation:
 With `metricType: AverageValue` the HPA computes `ceil(value / threshold)`, so this trigger asks for
 `ceil(arrivals / R)` replicas.
 
+## Compare scaling strategies with it
+
+Give `run` the measured R, and each run of an autoscaled stack (KEDA, WVA or FMA) writes
+`autoscaling-efficiency.txt` / `.json` to `results/<experiment>/`. `run` renders its own plan, so R set
+only at standup (as `make pending-aware-standup` does) does not reach it:
+
+```bash
+llmdbenchmark --spec guides/<guide> run -p <ns> --monitoring \
+    --set eppKedaSaturation.scaledObject.servingCapacity=1.8
+```
+
+For a fixed pool, or any run that already finished, compute it from the results directory:
+
+```bash
+python -m llmdbenchmark.run.autoscaling_efficiency <workspace>/results \
+    --serving-capacity 1.8 --accelerators-per-replica 1
+```
+
+Demand is `ceil(arrivals / R)`. It comes from the load, not from a strategy's own triggers, so every
+strategy is measured against the same number:
+
+| Field | Meaning |
+|---|---|
+| `idleAcceleratorMinutes` | accelerators on Ready replicas above demand, over time. Replicas still serving a backlog are not idle |
+| `overshootRatio` | peak desired replicas / peak demand, over the whole run |
+| `shortReplicaSeconds` | Ready replicas missing below demand. A pool that never scales up has nothing idle, so read the two together |
+
+- Demand is not clamped to `minReplicas` / `maxReplicas`, so scaling to zero shows as less idle time.
+- Accelerators per replica are what the cluster's Deployments request. Without a count (CPU pods, or
+  devices from a ResourceClaim) only `idleReplicaSeconds` is reported.
+- Each role of a P/D stack is a pool of its own, measured with the same R (R is per prefill/decode
+  pair). The role that is not the bottleneck needs less, so its idle time is a lower bound.
+- It needs `--monitoring` for the replica counts, but no Prometheus or Thanos. Arrivals are the
+  scheduled rate of `poisson` and `constant` stages. Other load types use the measured sends, which come
+  from inference-perf only; `arrivals` in the JSON says which was used.
+- The run ends with its last stage. To include the scale-down, end the load with a low-rate stage that
+  is longer than the scale-down takes.
+- Replica counts are sampled every 15 s, so each scaling step can be off by that much, and a shorter peak
+  of desired replicas can be missed.
+- Replicas that are scheduled but not Ready are not counted.
+- The backlog is modelled from R, which is below the saturation rate, so idle time is a lower bound.
+
 ## Notes
 
 - **Re-measure when the stack changes:** model, accelerator, parallelism, or the traffic's token
