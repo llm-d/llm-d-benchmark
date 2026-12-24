@@ -35,6 +35,7 @@ from llmdbenchmark.interface import plan, standup, teardown, run
 from llmdbenchmark.interface import smoketest as smoketest_interface
 from llmdbenchmark.interface import experiment as experiment_interface
 from llmdbenchmark.interface import results
+from llmdbenchmark.interface import calibrate as calibrate_interface
 from llmdbenchmark.interface import update as update_interface
 from llmdbenchmark.parser.cli_overrides import (
     GLOBAL_SELECTOR,
@@ -2791,6 +2792,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_subcommands(subparsers, parents=[benchmark_parser])
     experiment_interface.add_subcommands(subparsers, parents=[benchmark_parser])
     results.add_subcommands(subparsers, parents=[])
+    calibrate_interface.add_subcommands(subparsers, parents=[])
     return parser
 
 
@@ -2848,6 +2850,13 @@ def cli() -> None:
         logger = get_logger(temp_dir, config.verbose, __name__)
         results.execute(args, logger)
         return
+
+    # Calibrate drives `llmdbenchmark run` itself, once per measurement
+    if args.command == Command.CALIBRATE.value:
+        temp_dir = Path(tempfile.gettempdir()) / "llmdbenchmark" / "logs"
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        logger = get_logger(temp_dir, config.verbose, __name__)
+        sys.exit(calibrate_interface.execute(args, logger))
 
     # Convert relative/~ paths to absolute
     args.base_dir = get_absolute_path(args.base_dir)
