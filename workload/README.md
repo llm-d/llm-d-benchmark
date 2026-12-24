@@ -49,6 +49,7 @@ This directory contains the benchmark workloads that `llmdbenchmark` deploys and
 experiments/                                # DoE experiment definitions (repo root)
   concurrent-sessions-sweep.yaml
   inflight-autoscaling.yaml
+  long-context-kv-offload.yaml              # Session sweep across KV offload tiers
   max-concurrency-sweep.yaml
   mixed-workload-contention.yaml
   optimized-baseline.yaml                   # Scheduling strategy comparison
@@ -119,6 +120,7 @@ workload/
       guide_tiered-prefix-cache_1.yaml.in
       guide_wide-ep_1.yaml.in
       interactive-chat.yaml.in
+      long_context_kv_offload.yaml.in
       otel_traces.yaml.in
       random_concurrent.yaml.in
       random_decode_heavy.yaml.in
@@ -369,7 +371,7 @@ Unknown tokens (not in the substitution map) are left unchanged.
 
 ### Available Profiles by Harness
 
-#### inference-perf (36 profiles)
+#### inference-perf (37 profiles)
 
 | Profile | Load Pattern | Data Type | Description |
 |---------|-------------|-----------|-------------|
@@ -409,6 +411,7 @@ Unknown tokens (not in the substitution map) are left unchanged.
 | `random_symmetrical.yaml.in` | Poisson 1.04 req/s, 1200s | Random 2K/2K tokens |  |
 | `shared_prefix_synthetic_heavy.yaml.in` | Constant 0.5→2 req/s | Shared prefix (32 groups, 4K prefix) |  |
 | `weka_traces.yaml.in` | Trace session replay, 64 concurrent sessions | Weka agent traces (cc-traces-weka) |  |
+| `long_context_kv_offload.yaml.in` | Poisson 0.2 req/s, 900s | Shared prefix (8 sessions, 128K context) | Long-context KV offloading; `experiments/long-context-kv-offload.yaml` sweeps the sessions |
 
 #### guidellm (6 profiles)
 

@@ -1,0 +1,87 @@
+# =====================================================================
+# Experiment: Long-Context KV Offload Session Sweep (inference-perf)
+# =====================================================================
+#
+# Sweeps the number of live sessions at a fixed request rate. Each session
+# is a 128K-token context (workload long_context_kv_offload.yaml), so the
+# working set doubles at each step, from 128K tokens (1 session) to 4M
+# tokens (32 sessions), and moves out of HBM, then out of the CPU tier, into
+# storage. Where those steps fall depends on the model, the GPUs and the
+# offloading configuration of the stack under test. Compare prefix-cache
+# hits and TTFT across treatments.
+#
+# Each treatment has its own seed, so no treatment reuses the contexts of
+# an earlier one from a tier that survives the cache reset below.
+#
+# Compatible harness: inference-perf
+# Compatible workload: long_context_kv_offload.yaml
+#
+# Usage (against a standing endpoint with KV offloading configured, whose
+# model context is above 131.5K tokens):
+#   llmdbenchmark --spec <spec> run \
+#     --endpoint-url http://<HOST>:<PORT> \
+#     --model <MODEL_NAME> \
+#     --namespace <NAMESPACE> \
+#     --harness inference-perf \
+#     --workload long_context_kv_offload.yaml \
+#     --experiments experiments/long-context-kv-offload.yaml
+#
+# =====================================================================
+
+experiment:
+  name: long-context-kv-offload
+  description: >
+    Session sweep at a fixed rate: the long-context working set grows from
+    1 to 32 sessions of 128K tokens and moves across the KV offloading
+    tiers.
+  harness: inference-perf
+  profile: long_context_kv_offload.yaml
+
+design:
+  type: full_factorial
+  run:
+    factors:
+      - name: sessions
+        key: data.shared_prefix.num_groups
+        levels: [1, 2, 4, 8, 16, 32]
+        description: >
+          Live sessions, each a 128K-token context. The working set is
+          sessions x system_prompt_len tokens.
+    constants:
+      - key: data.shared_prefix.system_prompt_len
+        value: 131072
+        description: Session context length (tokens, held fixed)
+      - key: load.stages.0.rate
+        value: 0.2
+        description: Request rate (req/s, held fixed)
+  total_run_treatments: 6
+  response_variables:
+    - TTFT (Time to First Token)
+    - Prefix cache hit rate (from vLLM metrics)
+    - E2EL (End-to-End Latency)
+
+# Clear the vLLM prefix cache, and with reset_external the CPU offloading
+# connector's tier, on every serving pod before each treatment (needs
+# VLLM_SERVER_DEV_MODE=1). Tiers the reset does not reach, such as LMCache
+# or a storage connector, keep their contents: hence the per-treatment seeds.
+reset_caches: true
+
+treatments:
+  - name: sessions1
+    data.shared_prefix.num_groups: 1
+    data.shared_prefix.seed: 20261219
+  - name: sessions2
+    data.shared_prefix.num_groups: 2
+    data.shared_prefix.seed: 20261220
+  - name: sessions4
+    data.shared_prefix.num_groups: 4
+    data.shared_prefix.seed: 20261221
+  - name: sessions8
+    data.shared_prefix.num_groups: 8
+    data.shared_prefix.seed: 20261222
+  - name: sessions16
+    data.shared_prefix.num_groups: 16
+    data.shared_prefix.seed: 20261223
+  - name: sessions32
+    data.shared_prefix.num_groups: 32
+    data.shared_prefix.seed: 20261224
