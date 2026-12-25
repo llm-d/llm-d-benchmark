@@ -21,6 +21,7 @@ from llmdbenchmark.cli import (
 )
 from llmdbenchmark.interface import run as run_interface
 from llmdbenchmark.utilities.archive import (
+    KEEP_PLAIN,
     RemoteReader,
     RemoteReadError,
     read_member,
@@ -283,8 +284,8 @@ def _capture_argv(monkeypatch, src, local, dir_compressed, members) -> list[str]
     [
         (False, None),
         (True, None),
-        (False, ("benchmark_report*.yaml", "run_metadata.yaml")),
-        (True, ("benchmark_report*.yaml", "run_metadata.yaml")),
+        (False, KEEP_PLAIN),
+        (True, KEEP_PLAIN),
     ],
 )
 def test_fast_collect_stream_round_trips_a_real_pod_pipeline(
@@ -301,6 +302,17 @@ def test_fast_collect_stream_round_trips_a_real_pod_pipeline(
     src = _result_set(tmp_path)
     (src / "benchmark_report_v0.2.yaml").write_text("report: yes", encoding="utf-8")
     (src / "run_metadata.yaml").write_text("meta: yes", encoding="utf-8")
+    processed = src / "metrics/processed"
+    (processed / "subdir").mkdir(parents=True)
+    selected_metrics = {
+        "autoscaler_timeseries.json": b'{"snapshots": []}\n',
+        "replica_status.json": b'{"replicas": 1}\n',
+        "replica_status [history].json": b'{"replicas": 2}\n',
+    }
+    for name, contents in selected_metrics.items():
+        (processed / name).write_bytes(contents)
+    (processed / "other_metrics.json").write_bytes(b"{}\n")
+    (processed / "subdir/replica_status.json").write_bytes(b"{}\n")
     if dir_compressed:
         _compress(src)
 
@@ -324,15 +336,54 @@ def test_fast_collect_stream_round_trips_a_real_pod_pipeline(
         encoding="utf-8"
     ) == "report: yes"
     if members:
-        assert sorted(p.name for p in out.iterdir()) == [
+        assert {
+            p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()
+        } == {
             "benchmark_report_v0.2.yaml",
             "run_metadata.yaml",
-        ]
+            *(f"metrics/processed/{name}" for name in selected_metrics),
+        }
+        for name, contents in selected_metrics.items():
+            assert (out / "metrics/processed" / name).read_bytes() == contents
     elif dir_compressed:
         assert (out / "workspace.tar.zst").is_file()
         assert not (out / "analysis").exists()
     else:
         assert (out / "analysis" / "stage_1_session_lifecycle_metrics.json").is_file()
+
+
+@requires_compress_tools
+def test_step09_results_fallback_copies_nested_metrics(tmp_path, monkeypatch):
+    from llmdbenchmark.run.steps.step_07_deploy_harness import DeployHarnessStep
+    from llmdbenchmark.run.steps.step_09_collect_results import CollectResultsStep
+
+    src = _result_set(tmp_path)
+    nested = Path("metrics/processed/autoscaler_timeseries.json")
+    (src / nested).parent.mkdir(parents=True)
+    (src / nested).write_bytes(b'{"snapshots": []}\n')
+    _compress(src)
+    out = tmp_path / "collected"
+    out.mkdir()
+    stream = DeployHarnessStep._fast_collect_stream
+
+    def local_exec(argv, destination):
+        return stream(argv[argv.index("--") + 1 :], destination)
+
+    monkeypatch.setattr(
+        DeployHarnessStep, "_fast_collect_stream", staticmethod(local_exec)
+    )
+    result = CollectResultsStep._copy(
+        _FakeCmd(),
+        "pod",
+        "ns",
+        str(src.parent),
+        src.name,
+        out,
+        _context(harness_data_collect="results"),
+    )
+    assert result.success, result.stderr
+    assert (out / nested).read_bytes() == (src / nested).read_bytes()
+    assert not (out / "workspace.tar.zst").exists()
 
 
 def test_fast_collect_stream_survives_a_noisy_stderr(tmp_path):

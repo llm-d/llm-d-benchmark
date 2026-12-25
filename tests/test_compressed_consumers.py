@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -195,29 +196,42 @@ def test_no_compress_leaves_the_same_artifacts_as_compress(tmp_path):
         assert read_member(compressed, archived) == (plain / archived).read_bytes()
 
 
-def test_per_request_metrics_stay_plain_but_nested_metrics_are_archived(tmp_path):
-    """``--data-collect results`` fetches KEEP_PLAIN: the per-request file is in it.
-    ``find -name`` matches basenames at the top level only, so metrics/processed/
-    files cannot be listed there and are read from the archive."""
-    from llmdbenchmark.utilities.archive import KEEP_PLAIN, read_member
+def test_compression_keeps_selected_metrics_in_a_mixed_tree(tmp_path):
+    from llmdbenchmark.utilities.archive import REMOTE_ARCHIVE_NAME, read_member
 
-    assert "per_request_lifecycle_metrics.json" in KEEP_PLAIN
     results = tmp_path / "exp_1"
-    (results / "metrics" / "processed").mkdir(parents=True)
-    (results / "run_metadata.yaml").write_text("x: 1\n", encoding="utf-8")
-    (results / "per_request_lifecycle_metrics.json").write_text(
-        "[]\n", encoding="utf-8"
-    )
-    nested = results / "metrics" / "processed" / "autoscaler_timeseries.json"
-    nested.write_text('{"snapshots": []}\n', encoding="utf-8")
+    keepers = {
+        "run_metadata.yaml": b"x: 1\n",
+        "per_request_lifecycle_metrics.json": b"[]\n",
+        "metrics/processed/autoscaler_timeseries.json": b'{"snapshots": []}\n',
+        "metrics/processed/replica_status.json": b'{"replicas": 1}\n',
+        "metrics/processed/replica_status [history].json": b'{"replicas": 2}\n',
+    }
+    archived = {
+        "metrics/processed/other_metrics.json": b"{}\n",
+        "metrics/processed/subdir/replica_status.json": b'{"replicas": 3}\n',
+        "metrics/raw/replica_status.json": b'{"replicas": 4}\n',
+        "metrics/raw/sample \t\u00e9.log": b"sample\n",
+        "replica_status.json": b'{"replicas": 5}\n',
+    }
+    for name, data in (keepers | archived).items():
+        path = results / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
     _compress(results)
 
-    assert (results / "per_request_lifecycle_metrics.json").is_file()
-    assert not nested.exists()
-    assert (
-        read_member(results, "metrics/processed/autoscaler_timeseries.json")
-        == b'{"snapshots": []}\n'
-    )
+    for name, data in keepers.items():
+        assert (results / name).read_bytes() == data
+    for name, data in archived.items():
+        assert not (results / name).exists()
+        assert read_member(results, name) == data
+    assert not (results / "metrics/raw").exists()
+    assert not (results / "metrics/processed/subdir").exists()
+    with tarfile.open(results / REMOTE_ARCHIVE_NAME, "r:zst") as archive:
+        assert {
+            member.name.removeprefix("./") for member in archive if member.isfile()
+        } == archived.keys()
 
 
 def test_member_names_keep_a_leading_dot():
