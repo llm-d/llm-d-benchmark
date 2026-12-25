@@ -20,21 +20,37 @@ from compression import zstd
 
 DEFAULT_LEVEL = 10
 
-# Left plain at the top of a result set: results_store globs the reports and
+# Left plain in a result set: results_store globs the reports and
 # run_metadata.yaml off the live filesystem. experiment-summary.yaml is a DoE run's
 # index; it lives above any directory this runs in, so the entry only guards against
-# that changing. Patterns must mean the same to ``find -name`` and to fnmatch/rglob,
-# which disagree on character classes and '**' -- keep to plain '*'.
+# that changing. Patterns are relative to the result set, with '*' in the basename.
 KEEP_PLAIN = (
     "benchmark_report*.yaml",
     "run_metadata.yaml",
     "experiment-summary.yaml",
-    # Top-level only, like the rest: ``find -name`` cannot see a path with a '/',
-    # so files under metrics/processed/ cannot be listed here.
     "per_request_lifecycle_metrics.json",
+    "metrics/processed/autoscaler_timeseries.json",
+    "metrics/processed/replica_status*.json",
 )
 
 REMOTE_ARCHIVE_NAME = "workspace.tar.zst"
+
+
+def result_file_find(patterns: tuple[str, ...]) -> str:
+    """Build a find command for literal parent paths and basename globs."""
+    tests = []
+    for pattern in patterns:
+        parent, _, basename = pattern.rpartition("/")
+        prefix = f"./{parent}/" if parent else "./"
+        # find's -path '*' can cross '/'. Require a direct child of this parent.
+        tests.append(
+            rf"\( -path {shlex.quote(prefix + '*')} "
+            f"! -path {shlex.quote(prefix + '*/*')} -name {shlex.quote(basename)} "
+            r"\)"
+        )
+    depth = max(pattern.count("/") for pattern in patterns) + 1
+    return rf"find . -mindepth 1 -maxdepth {depth} -type f \( {' -o '.join(tests)} \)"
+
 
 # THE INVARIANT every guard below serves: the set tar is told to pack must equal the
 # set the delete loop removes. find writes the skip list, tar reads it and emits
@@ -56,7 +72,7 @@ fi
 rm -f {archive}
 
 # Ahead of mktemp, whose temp files would otherwise read as content.
-if [ -z "$(find . -mindepth 1 -type f \( {keep_tests} \) -prune -o -print -quit)" ]; then
+if [ -z "$({find_keepers} -prune -o -print -quit)" ]; then
     exit 0
 fi
 
@@ -64,12 +80,8 @@ fi
 # archived instead of left plain. --null is not the fix: under it GNU tar honours
 # only the list's first pattern, leaking every keeper after it.
 #
-# A backslash is refused for a subtler reason. `tar tf` escapes 161 of 255 byte
-# values (measured), and an escaped name matches no file, so the loop skips it
-# harmlessly -- unless a second real file's literal name equals that rendering, which
-# the loop would then delete with its bytes in no archive. Every escape tar emits
-# contains a backslash, so refusing backslashes makes that collision unreachable.
-# Do not relax this without re-deriving that.
+# Keep the existing refusal for backslashes in names passed through the
+# line-delimited exclusion and member lists.
 if find . -mindepth 1 \( -name '*
 *' -o -name '*\\*' \) -print -quit | grep -q .; then
     echo 'refusing to compress: a file name contains a newline or backslash' >&2
@@ -88,10 +100,7 @@ trap 'rm -f -- "$pack" "$list" "$skip"' EXIT
 # --no-wildcards, or --exclude-from reads a keeper holding '[' as a glob and
 # archives it instead. Not --null: under it GNU tar honours only the list's *first*
 # pattern, silently leaking every keeper after it.
-# -print, not GNU find's -printf './%f\n': at -maxdepth 1 under '.' they emit the
-# same './name' lines, and -print also works on BSD find (macOS test runs).
-find . -mindepth 1 -maxdepth 1 -type f \( {keep_tests} \
-    -o -name '.pack.*' -o -name '.list.*' \) -print > "$skip"
+{find_excluded} -print > "$skip"
 
 # --exclude={archive} as well as the skip list: the list is a snapshot taken above,
 # so a concurrent run creating the archive between then and now would make it a member
@@ -104,25 +113,23 @@ zstd -{level} -T"$threads" -q -f -o {archive} "$pack"
 zstd -t {archive}
 
 # The delete list, so a failure reading it must abort rather than delete nothing.
-zstd -dc {archive} | tar tf - > "$list"
+zstd -dc {archive} | tar tf - --quoting-style=literal > "$list"
 [ -s "$list" ]
 
 # IFS= : the default strips trailing space, resolving 'run_metadata.yaml ' to the
 # keeper 'run_metadata.yaml' and deleting bytes held nowhere else.
 while IFS= read -r member; do
-    if [ -f "$member" ]; then
-        rm -f -- "$member"
-    fi
+    case "$member" in
+        */../* | */.. | ./{archive}) exit 3 ;;
+        ./*/) ;;  # directory entries are handled below
+        ./) ;;
+        ./*) rm -f -- "$member" ;;
+        *) exit 3 ;;
+    esac
 done < "$list"
 
-sed -e 's#^\./##' -e 's#/.*##' "$list" | sort -u | while IFS= read -r top; do
-    # '..' as well as '.': a member named ../x would resolve $top to the parent,
-    # which on a PVC holds every other result set. tar rooted at '.' cannot emit one,
-    # so this only closes the gap if that ever stops being true.
-    if [ -n "$top" ] && [ "$top" != '.' ] && [ "$top" != '..' ]; then
-        rm -rf -- "./$top"
-    fi
-done
+# A directory can contain both packed files and keepers.
+find . -mindepth 1 -depth -type d -empty -delete
 """
 
 
@@ -134,15 +141,11 @@ def remote_compress_script(remote_dir: str, level: int = DEFAULT_LEVEL) -> str:
     into a string ``bash -c`` re-parses locally -- pointing the deletes at the
     driver's own filesystem. ``bash`` not ``sh``: dash rejects ``pipefail``.
     """
-    # Built by find, not --exclude globs: a glob also matches directories, so a dir
-    # named 'logs.txt' would leave the archive while the delete loop still removed it.
-    keep_tests = " -o ".join(
-        f"-name '{pattern}'" for pattern in (*KEEP_PLAIN, REMOTE_ARCHIVE_NAME)
-    )
     return _REMOTE_SCRIPT.format(
         quoted_dir=shlex.quote(remote_dir),
         archive=REMOTE_ARCHIVE_NAME,
-        keep_tests=keep_tests,
+        find_keepers=result_file_find(KEEP_PLAIN),
+        find_excluded=result_file_find((*KEEP_PLAIN, ".pack.*", ".list.*")),
         level=level,
         cgroup_threads=_CGROUP_ZSTD_THREADS,
     )

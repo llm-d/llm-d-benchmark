@@ -61,6 +61,7 @@ from llmdbenchmark.utilities.archive import (
     read_members_remote,
     remote_compress_script,
     remote_stream_wrap,
+    result_file_find,
 )
 from llmdbenchmark.utilities.cloud_upload import upload_results_dir
 from llmdbenchmark.run.run_budget import (
@@ -267,14 +268,12 @@ class _RemoteResultReader:
 
 
 def _remote_select_script(remote_dir: str, members: tuple[str, ...]) -> str:
-    # find selects and tar packs what it is handed: patterns passed to `tar c` are
-    # operands to stat, not filters. No match yields a valid empty archive.
-    tests = " -o ".join(f"-name {shlex.quote(pattern)}" for pattern in members)
-    quoted_dir = shlex.quote(remote_dir)
+    # Pass exact names to tar, including whitespace in any path component.
+    # No match yields a valid empty archive.
     return (
-        f"cd {quoted_dir} && "
-        f"find . -maxdepth 1 -type f \\( {tests} \\) -print "
-        f"| tar cf - --no-recursion -T -"
+        f"cd {shlex.quote(remote_dir)} && "
+        f"{result_file_find(members)} -print0 "
+        "| tar cf - --no-recursion --null -T -"
     )
 
 
@@ -1656,9 +1655,9 @@ class DeployHarnessStep(Step):
         exec streams (``tar: Unexpected EOF``) are transient, and extractall
         overwrites so a partial extraction from a failed attempt is harmless.
 
-        ``members`` and ``exclude`` (basename globs left behind, as
-        ``tar --exclude``) force the stream path: ``kubectl cp`` copies a whole
-        directory or nothing.
+        ``members`` selects relative paths with basename globs. ``exclude`` sends
+        basename globs to tar. Both force the stream path because ``kubectl cp``
+        copies the whole directory.
         """
         if members and exclude:
             members = tuple(m for m in members if m not in exclude)
@@ -1791,9 +1790,8 @@ class DeployHarnessStep(Step):
                 errors.append(message)
             return data_pod, {}, errors
 
-        # Only compress a PVC nothing is still writing to: compression deletes the
-        # originals, and a file written after the tar snapshot is in no archive while
-        # its parent directory is removed regardless.
+        # Only compress a PVC nothing is still writing to: a file can change
+        # between being packed and being removed.
         compress_on_pvc = DeployHarnessStep._should_compress_on_pvc(
             cmd, context, data_pod, namespace, harness_settled
         )
