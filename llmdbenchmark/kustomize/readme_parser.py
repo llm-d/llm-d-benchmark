@@ -144,8 +144,9 @@ class _Section(str, Enum):
 
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)")
-_CODE_FENCE_START = re.compile(r"^\s*```(?:bash|sh|shell)?\s*$")
-_CODE_FENCE_END = re.compile(r"^\s*```\s*$")
+_ANY_FENCE_OPEN_RE = re.compile(r"^\s*(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
+_ANY_FENCE_CLOSE_RE = re.compile(r"^\s*(?P<fence>`{3,}|~{3,})\s*$")
+_SHELL_INFO_RE = re.compile(r"^(?:bash|sh|shell)?$")
 _DETAILS_OPEN = re.compile(r"<details>", re.IGNORECASE)
 _DETAILS_CLOSE = re.compile(r"</details>", re.IGNORECASE)
 _SUMMARY_RE = re.compile(r"<summary[^>]*>(.*?)</summary>", re.IGNORECASE | re.DOTALL)
@@ -345,6 +346,9 @@ def parse_guide_readme(readme_path: Path, guide_name: str | None = None) -> Pars
     parsed = ParsedGuide(guide_name=guide_name, variables={})
     section = _Section.PREAMBLE
     in_code_block = False
+    fence_char = ""
+    fence_len = 0
+    in_shell_block = False
     code_lines: list[str] = []
 
     # <details> tracking
@@ -367,45 +371,67 @@ def parse_guide_readme(readme_path: Path, guide_name: str | None = None) -> Pars
                 continue
 
         # --- <details> / </details> handling ---
-        if _DETAILS_OPEN.search(line):
-            details_depth += 1
-            if details_depth == 1:
-                saved_section = section
-            continue
+        if not in_code_block:
+            if _DETAILS_OPEN.search(line):
+                details_depth += 1
+                if details_depth == 1:
+                    saved_section = section
+                continue
 
-        if _DETAILS_CLOSE.search(line):
-            if details_depth > 0:
-                details_depth -= 1
-            if details_depth == 0:
-                details_mode = None
-                if saved_section is not None:
-                    section = saved_section
-                    saved_section = None
-            continue
+            if _DETAILS_CLOSE.search(line):
+                if details_depth > 0:
+                    details_depth -= 1
+                if details_depth == 0:
+                    details_mode = None
+                    if saved_section is not None:
+                        section = saved_section
+                        saved_section = None
+                continue
 
-        # Detect <summary> inside <details>
-        summary_match = _SUMMARY_RE.search(line)
-        if summary_match and details_depth > 0:
-            summary_text = summary_match.group(1).lower()
-            if "gateway" in summary_text:
-                details_mode = DeployMode.GATEWAY
-                section = _Section.ROUTER_GATEWAY
-            elif "accelerator" in summary_text or "other" in summary_text:
-                details_mode = DeployMode.ANY
-            elif "nccl" in summary_text or "gke" in summary_text:
-                details_mode = DeployMode.ANY
-            elif "monitoring" in summary_text:
-                section = _Section.MONITORING
-            continue
+            # Detect <summary> inside <details>
+            summary_match = _SUMMARY_RE.search(line)
+            if summary_match and details_depth > 0:
+                summary_text = summary_match.group(1).lower()
+                if "gateway" in summary_text:
+                    details_mode = DeployMode.GATEWAY
+                    section = _Section.ROUTER_GATEWAY
+                elif "accelerator" in summary_text or "other" in summary_text:
+                    details_mode = DeployMode.ANY
+                elif "nccl" in summary_text or "gke" in summary_text:
+                    details_mode = DeployMode.ANY
+                elif "monitoring" in summary_text:
+                    section = _Section.MONITORING
+                continue
 
         # --- Code fence handling ---
-        if _CODE_FENCE_START.match(line) and not in_code_block:
-            in_code_block = True
-            code_lines = []
-            continue
+        open_match = _ANY_FENCE_OPEN_RE.match(line) if not in_code_block else None
+        if open_match:
+            fence = open_match.group("fence")
+            info = open_match.group("info")
+            if not (fence[0] == "`" and "`" in info):
+                in_code_block = True
+                fence_char = fence[0]
+                fence_len = len(fence)
+                in_shell_block = fence_char == "`" and bool(
+                    _SHELL_INFO_RE.match(info.strip())
+                )
+                code_lines = []
+                continue
 
-        if _CODE_FENCE_END.match(line) and in_code_block:
+        close_match = _ANY_FENCE_CLOSE_RE.match(line) if in_code_block else None
+        if (
+            close_match
+            and close_match.group("fence")[0] == fence_char
+            and len(close_match.group("fence")) >= fence_len
+        ):
             in_code_block = False
+            fence_char = ""
+            fence_len = 0
+            was_shell_block = in_shell_block
+            in_shell_block = False
+            if not was_shell_block:
+                code_lines = []
+                continue
             if skip_active:
                 # Block is inside a llm-d-cicd:skip region -- drop
                 # everything (no commands, no harvested variables).
@@ -452,7 +478,8 @@ def parse_guide_readme(readme_path: Path, guide_name: str | None = None) -> Pars
             continue
 
         if in_code_block:
-            code_lines.append(line)
+            if in_shell_block:
+                code_lines.append(line)
             continue
 
         # --- Heading transitions ---
