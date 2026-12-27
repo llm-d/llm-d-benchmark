@@ -1,0 +1,447 @@
+# QUEUE-DEPTH AUTOSCALING + FLOW-CONTROL POLICY - benchmark scenario
+#
+# Benchmarks the keda-epp guide's `queue-policy` overlay: the queue-depth
+# KEDA trigger PAIRED with a full EPP flow-control policy -- priority bands,
+# per-band holdback ceilings, per-band fairness/ordering, and a request TTL.
+#
+# One trigger, one Deployment (P+D co-located):
+#   queue   sum(llm_d_epp_flow_control_queue_size{priority!="-10"}) -> unmet
+#           demand of the paying classes (premium 100, standard 0), per-replica
+#           target 1 (the keda-epp guide default). The sheddable band (-10)
+#           does not buy capacity.
+#
+# Reuses the eppKedaSaturation plumbing (Thanos auth, TriggerAuthentication,
+# EPP ServiceMonitor, per-stack ScaledObject) with a single queue trigger.
+# The first scenario to combine a full flowControl policy block with KEDA:
+# flow-control.yaml ships the policy with no scaler; the keda-epp-* variants
+# ship the scaler with no policy.
+#
+# The policy is the flow-control guide's shipped configuration (bands 100/0/-10,
+# per-band maxRequests 500/200/50, round-robin fairness + fcfs ordering,
+# concurrency-detector maxConcurrency 132), extended with:
+#   - priority-holdback-policy, explicit ceilings {100: 0.95, 0: 0.70, -10: 0.30}
+#     (the plugin README's documented example, adapted to the guide's bands),
+#     wired via flowControl.usageLimitPolicyPluginRef
+#   - defaultRequestTTL 600s (selection rule below)
+#
+# Based on:
+#   https://github.com/llm-d/llm-d/tree/main/guides/workload-autoscaling/keda-epp (queue-policy overlay)
+#   https://github.com/llm-d/llm-d/tree/main/guides/flow-control (policy values)
+#
+# The InferenceObjectives below need the inferenceobjectives.llm-d.ai CRD,
+# which standup does not install. Apply it once per cluster:
+#   kubectl apply -f https://github.com/llm-d/llm-d-router/releases/latest/download/manifests.yaml
+#
+# Running:
+#
+#   llmdbenchmark --spec guides/keda-epp-queue-policy standup -p <namespace>
+#   llmdbenchmark --spec guides/keda-epp-queue-policy run -p <namespace> \
+#     --harness inference-perf --workload sanity_random.yaml \
+#     --per-band-traffic --monitoring
+#
+# --per-band-traffic starts one load instance per priority band (one per
+# InferenceObjective below), each sending its x-llm-d-inference-objective
+# header; the report carries one result set per class. See docs/run.md,
+# "Per-Band Traffic (Flow Control)".
+#
+# Value-selection rules (all values from public upstream material):
+#   TTL: defaultRequestTTL must exceed the detection-to-capacity span -- KEDA
+#        pollingInterval (15s) + scale-up policy period (180s) + pod cold start
+#        (model load). 600s covers ~3 scale-up periods for a 32B model; keep it
+#        under the client/gateway deadline (the EPP rejects requests that
+#        outlive their TTL).
+#   Queue threshold: the per-replica queued-request budget; 1 is the keda-epp
+#        guide default. With holdback, the policy-held backlog IS the capacity
+#        signal (adding capacity lowers utilization, raises ceilings, drains
+#        the queue); raise it if normal-burst queuing should not buy GPUs. The
+#        1-pod/180s scale-up policy damps overshoot.
+#   Deliberate divergences from the shipped overlay (keda-epp-inflight
+#        precedent): HPA behavior here is 1-pod-at-a-time, not the overlay's
+#        300s-window Percent 100/15s; the query adds `or vector(0)` (defensive
+#        collapse of an absent metric to the single 0-series KEDA requires) and
+#        pins inference_pool instead of service+model_name (the label the
+#        queue metric carries; ${poolName} renders to <model>-router).
+
+scenario:
+  # =========================================================================
+  # EPP+KEDA QUEUE-POLICY AUTOSCALING
+  # =========================================================================
+  - name: "keda-epp-queue-policy"
+
+    common:
+      # =========================================================================
+      # MODEL CONFIGURATION
+      # =========================================================================
+      model:
+        name: Qwen/Qwen3-32B
+        shortName: qwen-qwen3-32b
+        path: models/Qwen/Qwen3-32B
+        huggingfaceId: Qwen/Qwen3-32B
+        size: 1Ti
+        maxModelLen: 16000
+        blockSize: 64
+        gpuMemoryUtilization: 0.95
+
+        # The prefill chunk. Unset, _macros.j2 falls back to a hardcoded '256',
+        # which turns an 8192-token prompt into 32 chunked prefill passes.
+        # Set it to the largest prompt so prefill runs in one pass.
+        # NOTE: this key is only valid on `model` (ModelConfig in
+        # parser/config_schema.py); the vllmCommon path is rejected by
+        # STRICT_CONFIG.
+        maxNumBatchedTokens: 8192
+
+      # =========================================================================
+      # STORAGE
+      # =========================================================================
+      storage:
+        modelPvc:
+          size: 1Ti
+        hostPath:
+          enabled: false
+          path: /mnt/models
+          # Target the GPU nodes where decode pods will schedule.
+          # Replace with your cluster's actual node labels.
+          nodeSelector:
+            nvidia.com/gpu.present: "true"
+          tolerations: []
+          daemonSetTimeout: 3600
+
+      # =========================================================================
+      # VLLM COMMON CONFIGURATION
+      # =========================================================================
+      vllmCommon:
+        kvTransfer:
+          enabled: true
+          connector: NixlConnector
+          role: kv_both
+
+        flags:
+          enforceEager: true
+          disableLogRequests: true
+          disableUvicornAccessLog: true
+          allowLongMaxModelLen: "1"
+          serverDevMode: "1"
+
+        volumes:
+          - name: shared-config
+            type: emptyDir
+            emptyDir: {}
+          - name: dshm
+            type: emptyDir
+            emptyDir:
+              medium: Memory
+              sizeLimit: 16Gi
+
+        volumeMounts:
+          - name: dshm
+            mountPath: /dev/shm
+          - name: shared-config
+            mountPath: /shared-config
+
+      # =========================================================================
+      # INFERENCE OBJECTIVES -- one targetable traffic class per priority band
+      # (the flow-control guide's three classes). A request selects its class
+      # with the x-llm-d-inference-objective header; the EPP resolves the
+      # header through the InferenceObjective whose spec.priority selects the
+      # band. `run --per-band-traffic` pairs each objective with its band and
+      # writes the header last, so it cannot be overridden away.
+      # Requires the inferenceobjectives.llm-d.ai CRD (see header).
+      # =========================================================================
+      extraObjects:
+        - apiVersion: llm-d.ai/v1alpha2
+          kind: InferenceObjective
+          metadata:
+            name: premium-traffic
+            labels:
+              llm-d.ai/guide: "keda-epp-queue-policy"
+              llm-d.ai/inference-serving: "true"
+          spec:
+            priority: 100
+            poolRef:
+              name: ${model.idLabel}-router
+        - apiVersion: llm-d.ai/v1alpha2
+          kind: InferenceObjective
+          metadata:
+            name: standard-traffic
+            labels:
+              llm-d.ai/guide: "keda-epp-queue-policy"
+              llm-d.ai/inference-serving: "true"
+          spec:
+            priority: 0
+            poolRef:
+              name: ${model.idLabel}-router
+        - apiVersion: llm-d.ai/v1alpha2
+          kind: InferenceObjective
+          metadata:
+            name: best-effort-traffic
+            labels:
+              llm-d.ai/guide: "keda-epp-queue-policy"
+              llm-d.ai/inference-serving: "true"
+          spec:
+            priority: -10
+            poolRef:
+              name: ${model.idLabel}-router
+
+    # =========================================================================
+    # MODELSERVICE -- Only applies when modelservice.enabled: true
+    # =========================================================================
+    modelservice:
+      enabled: true
+
+      # epponly to match the base guide this path autoscales (optimized-baseline):
+      # no Gateway pod to provision or wait for, and the EPP is reached directly.
+      gateway:
+        className: epponly
+
+      # =========================================================================
+      # ROUTING / GAIE CONFIGURATION
+      #
+      # The flow-control guide's shipped EndpointPickerConfig, extended with a
+      # usage-limit policy and a request TTL. Structure matters: the
+      # priority-holdback-policy is a usage-limit policy, NOT a scorer -- it
+      # goes in the top-level `plugins` list only, referenced via
+      # flowControl.usageLimitPolicyPluginRef. Listing it under
+      # schedulingProfiles crashloops the EPP.
+      # =========================================================================
+      router:
+        epp:
+          # MUST stay at 1: the flow-control queue and its per-series metric
+          # accounting are local to each EPP process. One EPP keeps the summed
+          # queue trigger truthful.
+          replicas: 1
+          pluginsConfigFile: "queue-policy-plugins.yaml"
+          pluginsCustomConfig:
+            queue-policy-plugins.yaml: |
+              apiVersion: llm-d.ai/v1
+              kind: EndpointPickerConfig
+              featureGates:
+              - flowControl
+              plugins:
+              - type: queue-scorer
+              - type: kv-cache-utilization-scorer
+              - type: prefix-cache-scorer
+              - type: round-robin-fairness-policy
+              - type: fcfs-ordering-policy
+              # Usage-limit policy, NOT a scorer: top-level plugins list only,
+              # referenced via flowControl.usageLimitPolicyPluginRef below.
+              # Explicit-domain example from the priority-holdback plugin
+              # README, adapted to the flow-control guide's band priorities.
+              # Ceilings in [0,1], monotonically non-increasing highest-first.
+              - type: priority-holdback-policy
+                name: priority-holdback
+                parameters:
+                  domain: explicit
+                  ceilings:
+                    100: 0.95
+                    0: 0.70
+                    -10: 0.30
+              - type: concurrency-detector
+                parameters:
+                  maxConcurrency: 132     # flow-control guide value; re-derive
+                  concurrencyMode: requests  # per fleet (guides/flow-control/tuning.md)
+                  headroom: 0.0
+              schedulingProfiles:
+              - name: default
+                plugins:
+                - pluginRef: queue-scorer
+                  weight: 2
+                - pluginRef: kv-cache-utilization-scorer
+                  weight: 2
+                - pluginRef: prefix-cache-scorer
+                  weight: 3
+              flowControl:
+                maxBytes: "10Gi"
+                maxRequests: "1k"
+                # Queue-wait budget; selection rule in the scenario header.
+                defaultRequestTTL: "600s"
+                usageLimitPolicyPluginRef: priority-holdback
+                saturationDetector:
+                  pluginRef: concurrency-detector
+                priorityBands:
+                - priority: 100
+                  maxRequests: "500"
+                  fairnessPolicyRef: round-robin-fairness-policy
+                  orderingPolicyRef: fcfs-ordering-policy
+                - priority: 0
+                  maxRequests: "200"
+                  fairnessPolicyRef: round-robin-fairness-policy
+                  orderingPolicyRef: fcfs-ordering-policy
+                - priority: -10
+                  maxRequests: "50"
+                  fairnessPolicyRef: round-robin-fairness-policy
+                  orderingPolicyRef: fcfs-ordering-policy
+          resources:
+            requests:
+              cpu: "4"
+              memory: 8Gi
+            limits:
+              memory: 16Gi
+
+      # =========================================================================
+      # PREFILL / DECODE CONFIGURATION (same as keda-epp-inflight)
+      # =========================================================================
+      prefill:
+        enabled: false
+        replicas: 0
+
+      decode:
+        # Start at 1 so any scale-up is the trigger's doing: the ScaledObject's
+        # minReplicaCount is also 1, so a run begins with a single replica and
+        # the queue trigger owns every change from there.
+        replicas: 1
+
+        initContainers:
+          - name: preprocess
+            imageKey: benchmark
+            imagePullPolicy: Always
+            command: ["set_llmdbench_environment.py", "-e", "/shared-config/llmdbench_env.sh", "-i"]
+            volumeMounts:
+              - name: shared-config
+                mountPath: /shared-config
+
+        parallelism:
+          tensor: 2
+          data: 1
+          dataLocal: 1
+          workers: 1
+
+        resources:
+          limits:
+            memory: 64Gi
+            cpu: "16"
+          requests:
+            memory: 64Gi
+            cpu: "16"
+
+        extraEnvVars: []
+
+        extraContainerConfig:
+          ports:
+            - containerPort: 5557
+              protocol: TCP
+            - containerPort: 8200
+              name: metrics
+              protocol: TCP
+          securityContext:
+            capabilities:
+              add:
+                - "IPC_LOCK"
+                - "SYS_RAWIO"
+            runAsGroup: 0
+            runAsUser: 0
+          imagePullPolicy: Always
+
+        additionalVolumeMounts: []
+        additionalVolumes: []
+
+        probes:
+          startup:
+            path: /v1/models
+            failureThreshold: 60
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 5
+          liveness:
+            path: /health
+            failureThreshold: 3
+            periodSeconds: 10
+            timeoutSeconds: 5
+          readiness:
+            path: /v1/models
+            failureThreshold: 3
+            periodSeconds: 5
+            timeoutSeconds: 2
+
+        # Leave this chart-level PodMonitor OFF: this path scales on the EPP
+        # metric llm_d_epp_flow_control_queue_size (scraped via the EPP
+        # ServiceMonitor), not on a per-pod vLLM metric. The top-level
+        # monitoring already renders the EPP ServiceMonitor that feeds the
+        # queue trigger.
+        monitoring:
+          podmonitor:
+            enabled: false
+
+
+    # =========================================================================
+    # EPP+KEDA SATURATION CONFIGURATION
+    #
+    # Reused as the queue transport: same Thanos auth, same
+    # TriggerAuthentication, same EPP ServiceMonitor, same ScaledObject
+    # renderer -- only the trigger list below (a single queue trigger)
+    # differs from the saturation/inflight/token-aware guides.
+    # =========================================================================
+    eppKedaSaturation:
+      enabled: true
+
+      prometheus:
+        baseUrl: https://thanos-querier.openshift-monitoring.svc.cluster.local
+        port: 9091
+
+      scaledObject:
+        # Distinguishes this from other variants in `kubectl get hpa`.
+        nameSuffix: queue-policy
+
+        minReplicas: 1
+        maxReplicas: 8          # match the shipped queue overlay (maxReplicaCount: 8)
+
+        triggers:
+          # -- QUEUE DEPTH (PAYING CLASSES ONLY) ---------
+          # llm_d_epp_flow_control_queue_size = requests held in the EPP
+          # flow-control queue, one series per (fairness_id, priority,
+          # inference_pool). The priority!="-10" filter excludes the
+          # sheddable band: premium (100) and standard (0) demand buys
+          # capacity, best-effort (-10, negative priorities are sheddable
+          # by design) waits for capacity the paying classes already paid
+          # for. Without the filter, any class -- including free traffic --
+          # can grow the summed queue and spend GPUs.
+          # A stricter variant names one class (priority="100"): then only
+          # premium demand buys capacity. Pinned to this stack's
+          # InferencePool (${poolName} renders to <model>-router, the
+          # poolRef the objectives above target). `or vector(0)` collapses
+          # the absent-metric case to the single 0-series KEDA requires.
+          # threshold 1 = the keda-epp guide default (selection rule in
+          # the scenario header).
+          #
+          # Traps, each measured on a live stack (see the PR):
+          #   1. A band's maxRequests admission cap bounds the queue depth
+          #      that band's selector can ever observe (best-effort caps at
+          #      50 here: overload becomes 429s, not queue growth). Keep the
+          #      threshold below the cap of any band the trigger reads.
+          #   2. When requests are shed or time out at the rate they arrive,
+          #      the queue plateaus below the threshold while the class
+          #      still misses its SLO. Per-band 429/timeout counts are the
+          #      direct signal; consider them as an alarm.
+          #   3. Blast radius: with the filter on, best-effort-only load
+          #      never scales the fleet. Operators with nightly
+          #      best-effort load must know this before adopting it.
+          - name: epp-queue-size
+            metricType: AverageValue
+            query: |
+              sum(llm_d_epp_flow_control_queue_size{namespace="${namespace}",inference_pool="${poolName}",priority!="-10"}) or vector(0)
+            threshold: "1"
+            activationThreshold: "0"
+
+        behavior:
+          # Weights take minutes to load, so a replica bought on a burst that
+          # drains in seconds is pure cost (divergence from the overlay's
+          # 300s-window Percent 100/15s -- documented in the header).
+          scaleUp:
+            stabilizationWindowSeconds: 0
+            policies:
+              - type: Pods
+                value: 1
+                periodSeconds: 180
+          scaleDown:
+            stabilizationWindowSeconds: 300
+            policies:
+              - type: Pods
+                value: 1
+                periodSeconds: 300
+
+    harness:
+      name: inference-perf
+      # Any profile works with --per-band-traffic (the harness injects the
+      # objective header per band instance); sanity_random is the smallest.
+      experimentProfile: sanity_random.yaml
+
+    workDir: "~/data/keda-epp-queue-policy"

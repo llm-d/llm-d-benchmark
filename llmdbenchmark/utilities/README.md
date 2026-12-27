@@ -143,7 +143,8 @@ Shared kubectl patterns for the run phase.
 ### Pod Cleanup
 
 - `delete_pods_by_names(cmd, pod_names, namespace, context)` -- Delete pods by individual name.
-- `delete_pods_by_label(cmd, label, namespace, context)` -- Delete all pods matching `app=<label>`.
+- `delete_pods_by_selector(cmd, selector, namespace, context)` -- Delete all pods matching a label selector.
+- `split_leftover_pods(pods, now, min_idle)` -- Split harness pods into leftovers (finished at least `LEFTOVER_MIN_IDLE_SECONDS` ago) and pods that may belong to a run in progress.
 
 ### Log Capture
 

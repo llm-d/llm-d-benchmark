@@ -5,6 +5,13 @@ from llmdbenchmark.interface.commands import Command
 from llmdbenchmark.interface.env import env, env_bool, env_float, env_int
 
 
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError(f"must be a positive integer, got {value}")
+    return number
+
+
 def add_subcommands(
     parser: argparse._SubParsersAction, parents: list[argparse.ArgumentParser] = []
 ):
@@ -143,6 +150,24 @@ def add_subcommands(
         help="Seconds to wait for harness completion (0 = do not wait).",
     )
     run_parser.add_argument(
+        "--run-budget",
+        type=_positive_int,
+        default=env_int("LLMDBENCH_RUN_BUDGET"),
+        metavar="SECONDS",
+        help=(
+            "Overall wall-clock budget for the run, counted from the start of the "
+            "run phase. When it runs out while harness pods are still running, "
+            "the harness is asked to stop and given "
+            "harness.runBudget.graceSeconds (default 300) to write its reports; "
+            "otherwise what it wrote so far is collected without the raw dumps "
+            "in harness.runBudget.excludeOnStop. Results are collected and pods "
+            "cleaned up as usual, no further treatments start, and the run exits "
+            "124. Harnesses with a hook (inference-perf) also get their "
+            "workload profile bounded to the budget (env: LLMDBENCH_RUN_BUDGET). "
+            "Default: no budget."
+        ),
+    )
+    run_parser.add_argument(
         "--data-access-lookup-attempts",
         type=int,
         default=env_int("LLMDBENCH_DATA_ACCESS_LOOKUP_ATTEMPTS"),
@@ -239,7 +264,12 @@ def add_subcommands(
         "-x",
         "--dataset",
         default=env("LLMDBENCH_DATASET"),
-        help="URL for dataset to be replayed by the harness.",
+        help=(
+            "URL for dataset to be replayed by the harness. An s3:// URL goes "
+            "straight to inference-perf's otel_trace_replay (a trailing slash "
+            "replays the prefix); give the pod credentials with "
+            "harness.envFromSecrets."
+        ),
     )
     run_parser.add_argument(
         "--data-access-timeout",

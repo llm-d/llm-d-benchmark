@@ -63,16 +63,37 @@ display metadata receive a generated title, filename, and report key.
 | `LLMDBENCH_TIME_SERIES_METRICS` | Rendered from config | JSON representation of `monitoring.timeSeriesMetrics` passed to the harness pod |
 | `METRICS_CURL_TIMEOUT` | `30` | Max seconds per curl request |
 | `LLMDBENCH_METRICS_POD_PATTERN` | `decode` | Fallback pod name pattern for discovery |
+| `LLMDBENCH_METRICS_POD_SELECTOR` | empty | Label selector for the vLLM pods to scrape (`monitoring.podSelector`). Replaces auto-discovery when set |
+| `LLMDBENCH_METRICS_EPP_POD_SELECTOR` | empty | Label selector for the EPP pods to scrape (`monitoring.eppPodSelector`). Replaces auto-discovery when set |
 
 ## Pod Discovery
 
-Pods are discovered using label selectors in priority order:
+Before each snapshot the harness looks for vLLM pods in the model namespace and takes the first step that finds any:
 
 1. `llm-d.ai/inferenceServing=true` (modelservice deployments)
 2. `stood-up-via=standalone` (standalone deployments)
-3. Pod name pattern matching (fallback)
+3. `llm-d.ai/role in (decode,prefill)` (llm-d deployments without modelservice). Every pod of a LeaderWorkerSet group is included, as in step 1. Skipped when `LLMDBENCH_METRICS_POD_PATTERN` is set
+4. Pod name pattern matching (fallback), leaving out the EPP pods found below
+
+EPP pods are found the same way:
+
+1. `inferencepool` label (Gateway API Inference Extension chart)
+2. `llm-d.ai/component=epp` or `llm-d.ai/igw-mode` (llm-d router), together with every pod whose name contains `epp` (fallback)
 
 Only pods with `status.phase=Running` are scraped.
+
+When the defaults find the wrong pods, set a label selector (`kubectl -l` syntax). It replaces the steps above: a selector that matches nothing scrapes nothing rather than falling back to names. For example, for an llm-d deployment whose vLLM pods carry `llm-d.ai/model=GLM-5.3` and whose EPP is deployed by the llm-d router as `glm53-g1-decode-epp`:
+
+```yaml
+monitoring:
+  metricsScrapeEnabled: true
+  podSelector: "llm-d.ai/model=GLM-5.3,llm-d.ai/role in (decode,prefill)"
+  eppPodSelector: "llm-d-router-gateway=glm53-g1-decode-epp"
+```
+
+Without a scenario change, export `LLMDBENCH_METRICS_POD_SELECTOR` and `LLMDBENCH_METRICS_EPP_POD_SELECTOR` and pass them to the harness pod with `-g LLMDBENCH_METRICS_POD_SELECTOR,LLMDBENCH_METRICS_EPP_POD_SELECTOR`.
+
+The scrape uses `LLMDBENCH_VLLM_COMMON_METRICS_PORT` (`decode.vllm.port`) and retries on `LLMDBENCH_VLLM_COMMON_INFERENCE_PORT`, for every vLLM pod found: pods that serve on another port are recorded as failed scrapes.
 
 ## Implementation Status
 

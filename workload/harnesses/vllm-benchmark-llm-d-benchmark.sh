@@ -1,14 +1,28 @@
 #!/usr/bin/env bash
 
+# Sibling scripts (collect_metrics.sh, ...) come from this script's own directory:
+# the pod's writable copy of the scripts ConfigMap, or /usr/local/bin in the image.
+HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Endpoint API key (harness.apiKeySecret): exported as OPENAI_API_KEY, which
+# vllm bench serve sends as a bearer token. A no-op without a key.
+. "${HARNESS_DIR}/harness_api_key.sh"
+harness_api_key_export_openai || exit 1
+
+# vllm bench serve --save-result writes its result file into the working
+# directory. Run from the results directory: the image's vllm checkout belongs
+# to the image's build user, and a pod running as another UID (OpenShift's
+# restricted SCC) cannot write there.
 mkdir -p "$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR"
-cd ${LLMDBENCH_RUN_WORKSPACE_DIR}/vllm/
+cd "$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR" || exit 1
+VLLM_SOURCE_DIR="${LLMDBENCH_RUN_WORKSPACE_DIR:-/workspace}/vllm"
 cp -f ${LLMDBENCH_RUN_WORKSPACE_DIR}/profiles/vllm-benchmark/${LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME} $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/${LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME}
 en=$(cat ${LLMDBENCH_RUN_WORKSPACE_DIR}/profiles/vllm-benchmark/${LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME} | yq -r .executable)
 
 # Start metrics collection in background if enabled
 if [[ "${LLMDBENCH_VLLM_COMMON_METRICS_SCRAPE_ENABLED:-false}" == "true" ]]; then
   echo "Starting metrics collection..."
-  /usr/local/bin/collect_metrics.sh start >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1 &
+  "${HARNESS_DIR}/collect_metrics.sh" start >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1 &
   METRICS_COLLECTOR_PID=$!
   echo "Metrics collector started with PID: $METRICS_COLLECTOR_PID"
   echo "Metrics collection logs: $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log"
@@ -21,7 +35,7 @@ if [[ -n "$ENDPOINT_URL" && "$ENDPOINT_URL" != "null" ]]; then
   INTERVAL=10
   echo "Waiting for vLLM endpoint at ${ENDPOINT_URL}/v1/models ..."
   for i in $(seq 1 $MAX_WAIT); do
-    if curl -sf -o /dev/null --max-time 5 "${ENDPOINT_URL}/v1/models" 2>/dev/null; then
+    if harness_curl -sf -o /dev/null --max-time 5 "${ENDPOINT_URL}/v1/models" 2>/dev/null; then
       echo "vLLM endpoint is ready (attempt $i/${MAX_WAIT})"
       break
     fi
@@ -48,22 +62,22 @@ stop=$(date +%s.%N)
 # Stop metrics collection
 if [[ "${LLMDBENCH_VLLM_COMMON_METRICS_SCRAPE_ENABLED:-false}" == "true" ]] && [[ -n "${METRICS_COLLECTOR_PID:-}" ]]; then
   echo "Stopping metrics collection..."
-  /usr/local/bin/collect_metrics.sh stop >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1
+  "${HARNESS_DIR}/collect_metrics.sh" stop >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1
   wait $METRICS_COLLECTOR_PID 2>/dev/null || true
   
   # Process collected metrics
   echo "Processing collected metrics..."
-  /usr/local/bin/collect_metrics.sh process >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1
+  "${HARNESS_DIR}/collect_metrics.sh" process >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1
   
   echo "Metrics collection complete. Check metrics_collection.log for details."
 fi
 
-find ${LLMDBENCH_RUN_WORKSPACE_DIR}/vllm -maxdepth 1 -mindepth 1 -name '*.json' -exec mv -t "$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR"/ {} +
-
 export LLMDBENCH_HARNESS_START=$(date -d "@${start}" --iso-8601=seconds)
 export LLMDBENCH_HARNESS_STOP=$(date -d "@${stop}" --iso-8601=seconds)
 export LLMDBENCH_HARNESS_DELTA=PT$(echo "$stop - $start" | bc)S
-export LLMDBENCH_HARNESS_VERSION=$(cd /workspace/vllm; git rev-parse HEAD)
+# The checkout belongs to another user when the pod runs as a non-root UID, and
+# git refuses such a repository ("dubious ownership") unless it is trusted.
+export LLMDBENCH_HARNESS_VERSION=$(git -c safe.directory="${VLLM_SOURCE_DIR}" -C "${VLLM_SOURCE_DIR}" rev-parse HEAD)
 
 # Write run metadata to a file so the analyzer can read it.
 # Environment variables exported here are lost when this subshell exits,

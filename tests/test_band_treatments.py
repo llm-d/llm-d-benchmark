@@ -59,7 +59,7 @@ RenderProfilesStep = _module.RenderProfilesStep
 #: renders into ``pluginsCustomConfig`` (a YAML string value): flow control
 #: on, batch band at -1, interactive band at 0.
 PICKER_YAML = """\
-apiVersion: llm-d.ai/v1alpha1
+apiVersion: llm-d.ai/v1
 kind: EndpointPickerConfig
 featureGates:
 - flowControl

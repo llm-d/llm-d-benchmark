@@ -1,5 +1,14 @@
 #!/usr/bin/env bash
 
+# Sibling scripts (collect_metrics.sh, ...) come from this script's own directory:
+# the pod's writable copy of the scripts ConfigMap, or /usr/local/bin in the image.
+HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Endpoint API key (harness.apiKeySecret): aiperf_api_key.py adds --api-key inside
+# Python, never on this command line. A no-op without a key.
+. "${HARNESS_DIR}/harness_api_key.sh"
+harness_api_key_check || exit 1
+
 mkdir -p "$LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR"
 
 # Download dataset from S3 if configured
@@ -33,7 +42,7 @@ cp -f ${LLMDBENCH_RUN_WORKSPACE_DIR}/profiles/aiperf/${LLMDBENCH_RUN_EXPERIMENT_
 # Start metrics collection in background if enabled
 if [[ "${LLMDBENCH_VLLM_COMMON_METRICS_SCRAPE_ENABLED:-false}" == "true" ]]; then
   echo "Starting metrics collection..."
-  /usr/local/bin/collect_metrics.sh start >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1 &
+  "${HARNESS_DIR}/collect_metrics.sh" start >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1 &
   METRICS_COLLECTOR_PID=$!
   echo "Metrics collector started with PID: $METRICS_COLLECTOR_PID"
   echo "Metrics collection logs: $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log"
@@ -46,7 +55,7 @@ if [[ -n "$ENDPOINT_URL" && "$ENDPOINT_URL" != "null" ]]; then
   INTERVAL=10
   echo "Waiting for endpoint at ${ENDPOINT_URL}/v1/models ..."
   for i in $(seq 1 $MAX_WAIT); do
-    if curl -sf -o /dev/null --max-time 5 "${ENDPOINT_URL}/v1/models" 2>/dev/null; then
+    if harness_curl -sf -o /dev/null --max-time 5 "${ENDPOINT_URL}/v1/models" 2>/dev/null; then
       echo "Endpoint is ready (attempt $i/${MAX_WAIT})"
       break
     fi
@@ -59,9 +68,12 @@ if [[ -n "$ENDPOINT_URL" && "$ENDPOINT_URL" != "null" ]]; then
   done
 fi
 
-# Build CLI args from YAML profile, skipping empty values
+# Build CLI args from YAML profile, skipping empty values. A list becomes
+# aiperf's comma list (concurrency: [1, 2] -> --concurrency=1,2, a sweep); an
+# empty list is skipped like an empty value. Works with python-yq (the image's)
+# and Go yq.
 export LLMDBENCH_HARNESS_ARGS="--$(cat ${LLMDBENCH_RUN_WORKSPACE_DIR}/profiles/aiperf/${LLMDBENCH_RUN_EXPERIMENT_HARNESS_WORKLOAD_NAME} \
-  | yq -r 'to_entries | map(select(.value != null and .value != "")) | map("\(.key)=\(.value)") | join(" --")' \
+  | yq -r 'to_entries | map(.value |= ((select(type == "array" or type == "!!seq") | join(",")) // .)) | map(select(.value != null and .value != "")) | map("\(.key)=\(.value)") | join(" --")' \
   | sed -e 's^=none ^ ^g' -e 's^=none$^^g')"
 
 # Inject output-artifact-dir (framework-managed, not in profile)
@@ -80,19 +92,40 @@ if [[ -z "$AIPERF_BIN" ]]; then
   exit 1
 fi
 start=$(date +%s.%N)
-$AIPERF_BIN profile $LLMDBENCH_HARNESS_ARGS > >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stdout.log) 2> >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stderr.log >&2)
+AIPERF_CMD=("$AIPERF_BIN")
+if [[ -n "${HARNESS_API_KEY:-}" ]]; then
+  # The interpreter aiperf is installed in, from its entry point's shebang
+  # ("/path/python3" or "/usr/bin/env python3"). When that path is long, the
+  # installer writes a /bin/sh launcher whose second line runs the interpreter:
+  # '''exec' /path/python3 "$0" "$@" (pip; "/path" when it has spaces) or
+  # '''exec' '/path/python3' "$0" "$@" (uv).
+  read -r -a AIPERF_PYTHON <<< "$(head -n 1 "$AIPERF_BIN" | sed -e 's/^#!//')"
+  if [[ "${AIPERF_PYTHON[*]}" != *python* ]]; then
+    launcher=$(sed -n 2p "$AIPERF_BIN")
+    launcher=${launcher#"'''exec' "}
+    case "$launcher" in
+      \"*) launcher=${launcher#\"}; launcher=${launcher%%\"*} ;;
+      \'*) launcher=${launcher#\'}; launcher=${launcher%%\'*} ;;
+      *) launcher=${launcher%% *} ;;
+    esac
+    AIPERF_PYTHON=(python3)
+    [[ "$launcher" == */*python* ]] && AIPERF_PYTHON=("$launcher")
+  fi
+  AIPERF_CMD=("${AIPERF_PYTHON[@]}" "${HARNESS_DIR}/aiperf_api_key.py")
+fi
+"${AIPERF_CMD[@]}" profile $LLMDBENCH_HARNESS_ARGS > >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stdout.log) 2> >(tee -a $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/stderr.log >&2)
 export LLMDBENCH_RUN_EXPERIMENT_HARNESS_RC=$?
 stop=$(date +%s.%N)
 
 # Stop metrics collection
 if [[ "${LLMDBENCH_VLLM_COMMON_METRICS_SCRAPE_ENABLED:-false}" == "true" ]] && [[ -n "${METRICS_COLLECTOR_PID:-}" ]]; then
   echo "Stopping metrics collection..."
-  /usr/local/bin/collect_metrics.sh stop >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1
+  "${HARNESS_DIR}/collect_metrics.sh" stop >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1
   wait $METRICS_COLLECTOR_PID 2>/dev/null || true
 
   # Process collected metrics
   echo "Processing collected metrics..."
-  /usr/local/bin/collect_metrics.sh process >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1
+  "${HARNESS_DIR}/collect_metrics.sh" process >> $LLMDBENCH_RUN_EXPERIMENT_RESULTS_DIR/metrics_collection.log 2>&1
 
   echo "Metrics collection complete. Check metrics_collection.log for details."
 fi

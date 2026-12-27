@@ -166,7 +166,7 @@ scenario:
           pluginsConfigFile: "token-aware-pd-plugins.yaml"
           pluginsCustomConfig:
             token-aware-pd-plugins.yaml: |
-              apiVersion: llm-d.ai/v1alpha1
+              apiVersion: llm-d.ai/v1
               kind: EndpointPickerConfig
               # Same plugins as the pd-disaggregation guide's router values, which
               # upstream keda-epp-token-aware/pd-disaggregation reuses unchanged apart

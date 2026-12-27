@@ -1,6 +1,6 @@
 reviewers:
 - maugustosilva
-- achandrasekar
+- achandrasekar # Core Maintainer
 - ruocco
 - mengmeiye
 - vezio
@@ -10,10 +10,11 @@ reviewers:
 - rubambiza
 - modassarrana89-new
 - satyamg1620
+- alonh # Core Maintainer
 
 approvers:
 - maugustosilva
-- achandrasekar
+- achandrasekar # Core Maintainer
 - ruocco
 - mengmeiye
 - vezio
@@ -21,3 +22,4 @@ approvers:
 - dumb0002 
 - diegocastanibm
 - rubambiza
+- alonh # Core Maintainer

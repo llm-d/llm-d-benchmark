@@ -81,9 +81,13 @@
           fieldPath: metadata.uid
     - name: LLMDBENCH_VLLM_COMMON_NAMESPACE
       value: "{{ namespace.name }}"
-{% if base64_context_contents is defined and base64_context_contents %}
+{% if context_secret_ref is defined and context_secret_ref %}
+    # The driver's kubeconfig (base64) comes from a Secret, never inline.
     - name: LLMDBENCH_BASE64_CONTEXT_CONTENTS
-      value: "{{ base64_context_contents }}"
+      valueFrom:
+        secretKeyRef:
+          name: {{ context_secret_ref.name }}
+          key: {{ context_secret_ref.key }}
 {% endif %}
     - name: LLMDBENCH_VLLM_COMMON_INFERENCE_PORT
       value: "{{ vllmCommon.inferencePort }}"
@@ -117,6 +121,14 @@
     - name: LLMDBENCH_METRICS_LOAD_BIN_SECONDS
       value: "{{ monitoring.loadBinSeconds }}"
 {% endif %}
+{% if monitoring.podSelector | default('') %}
+    - name: LLMDBENCH_METRICS_POD_SELECTOR
+      value: "{{ monitoring.podSelector }}"
+{% endif %}
+{% if monitoring.eppPodSelector | default('') %}
+    - name: LLMDBENCH_METRICS_EPP_POD_SELECTOR
+      value: "{{ monitoring.eppPodSelector }}"
+{% endif %}
 {% endif %}
     - name: LLMDBENCH_STANDALONE_ENABLED
       value: "{{ standalone.enabled | lower }}"
@@ -140,6 +152,27 @@
     - name: LLMDBENCH_FMA_MAX_INSTANCES
       value: "{{ fma.launcher.maxInstances }}"
 {% endif %}
+{% if harness.apiKeySecret is defined and harness.apiKeySecret.name %}
+    # Endpoint API key (harness.apiKeySecret). Not LLMDBENCH_-prefixed: the
+    # entrypoint prints every LLMDBENCH_* variable to the pod log.
+    - name: HARNESS_API_KEY
+      valueFrom:
+        secretKeyRef:
+          name: {{ harness.apiKeySecret.name }}
+          key: {{ harness.apiKeySecret.key | default('api-key', true) }}
+{% endif %}
+{% if harness.envFromSecrets | default([], true) %}
+    # harness.envFromSecrets (e.g. object-store credentials): each value stays
+    # in its Secret, so it is never in the pod spec. Step 07 rejects
+    # LLMDBENCH_* names, which the entrypoint prints to the pod log.
+{% for secret_env in harness.envFromSecrets %}
+    - name: {{ secret_env.name }}
+      valueFrom:
+        secretKeyRef:
+          name: {{ secret_env.secretName }}
+          key: {{ secret_env.key | default(secret_env.name, true) }}
+{% endfor %}
+{% endif %}
 {% if harness.extraEnvVars is defined and harness.extraEnvVars %}
 {% for env_entry in harness.extraEnvVars %}
     - name: {{ env_entry.name }}
@@ -147,6 +180,9 @@
 {% endfor %}
 {% endif %}
 {% endmacro %}
+{# A run mounts its own ConfigMaps (step 06 run_scoped_name), so a concurrent
+   run in the same namespace can neither replace nor delete them. #}
+{% set cm_suffix = ('-' ~ run_id) if run_id | default('') else '' %}
 apiVersion: v1
 kind: Pod
 metadata:
@@ -156,6 +192,9 @@ metadata:
     app: "{{ harness.podLabel }}"
     function: load_generator
     llmdbench.ai/treatment: "{{ treatment_label_value | default('default') }}"
+{% if run_id | default('') %}
+    llmdbench.ai/run-id: "{{ run_id }}"
+{% endif %}
 {% if pod_role is defined and pod_role %}
     llmdbench.ai/role: "{{ pod_role }}"
 {% endif %}
@@ -191,10 +230,16 @@ spec:
     command: ["sh", "-c"]
     args:
     - >-
+      scripts_dir=/usr/local/bin;
+      if [ ! -w "$scripts_dir" ]; then
+        scripts_dir=/tmp/llmdbench-harness-scripts;
+        mkdir -p "$scripts_dir";
+        export PATH="$scripts_dir:$PATH";
+      fi;
       for script in /workspace/harnesses/*; do
         [ -f "$script" ] || continue;
-        cp "$script" /usr/local/bin/;
-        chmod +x "/usr/local/bin/$(basename "$script")";
+        cp "$script" "$scripts_dir/" && chmod +x "$scripts_dir/$(basename "$script")" ||
+        echo "WARNING: could not copy $script to $scripts_dir; the image's copy runs instead" >&2;
       done;
       {{ harness_command }}
 {% set pod_resources = pod_resources | default(harness.resources, true) %}
@@ -258,11 +303,11 @@ spec:
 {% for profile_harness in profile_mounts %}
   - name: {{ profile_harness }}-profiles
     configMap:
-      name: {{ profile_harness }}-profiles
+      name: {{ profile_harness }}-profiles{{ cm_suffix }}
 {% endfor %}
   - name: harness-scripts
     configMap:
-      name: llmdbench-harness-scripts
+      name: llmdbench-harness-scripts{{ cm_suffix }}
       defaultMode: 0755
 {% if vllmCommon.pullSecret is defined and vllmCommon.pullSecret %}
   imagePullSecrets:

@@ -205,7 +205,7 @@ scenario:
       # -------------------------------------------------------------------------
       # Routing / GAIE Configuration
       # Reference: https://github.com/llm-d/llm-d/blob/main/guides/wide-ep/router/wide-ep.values.yaml
-      # The plugins block uses the `llm-d.ai/v1alpha1` apiVersion shipped
+      # The plugins block uses the `llm-d.ai/v1` apiVersion shipped
       # by the llm-d-router-{standalone,gateway}-dev charts.
       # -------------------------------------------------------------------------
       router:
@@ -221,7 +221,7 @@ scenario:
           pluginsConfigFile: "wide-ep-config.yaml"
           pluginsCustomConfig:
             wide-ep-config.yaml: |
-              apiVersion: llm-d.ai/v1alpha1
+              apiVersion: llm-d.ai/v1
               kind: EndpointPickerConfig
               plugins:
               # Upstream also adds a `disaggregatedset-rollout-screener` here; it is

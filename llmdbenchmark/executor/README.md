@@ -207,6 +207,7 @@ Mutable dataclass populated incrementally across phases. Shared by all steps and
 | `deployed_methods` | `list[str]` | Active deploy methods |
 | `accelerator_resource` | `str or None` | GPU resource key (e.g. `nvidia.com/gpu`) |
 | `network_resource` | `str or None` | Network resource key (e.g. `rdma/rdma_shared_device_a`) |
+| `run_id` | `str` | This invocation's id; labels its harness pods and ConfigMaps (`llmdbench.ai/run-id`) |
 | `deployed_pod_names` | `list[str]` | Harness pod names from step 06 |
 | `experiment_ids` | `list[str]` | Experiment IDs from step 06 |
 

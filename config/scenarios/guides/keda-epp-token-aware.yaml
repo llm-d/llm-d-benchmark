@@ -148,7 +148,7 @@ scenario:
           pluginsConfigFile: "token-aware-plugins.yaml"
           pluginsCustomConfig:
             token-aware-plugins.yaml: |
-              apiVersion: llm-d.ai/v1alpha1
+              apiVersion: llm-d.ai/v1
               kind: EndpointPickerConfig
               # Same plugins as the optimized-baseline guide's router values, which
               # upstream keda-epp-token-aware reuses unchanged apart from setting

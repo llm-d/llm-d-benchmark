@@ -443,6 +443,35 @@ def test_stage_windows_parses_every_marker_variant(tmp_path: Path) -> None:
     assert windows[2][1] == datetime(2026, 8, 11, 11, 53, 30, tzinfo=timezone.utc)
 
 
+def test_stage_windows_parses_timed_out_and_interrupted_stages(
+    tmp_path: Path,
+) -> None:
+    """inference-perf >= 0.7.1 logs these where 0.7.0 logged "run failed"."""
+    from llmdbenchmark.analysis import _stage_windows
+
+    prefix = "inference_perf.loadgen.load_generator - INFO -"
+    (tmp_path / "stdout.log").write_text(
+        f"2026-08-11 11:51:19,607 - {prefix} Stage 0 - run started\n"
+        f"2026-08-11 11:51:57,120 - {prefix} Stage 0 - run timed out\n"
+        f"2026-08-11 11:52:00,001 - {prefix} Stage 1 - session-based run started\n"
+        f"2026-08-11 11:52:40,002 - {prefix} Stage 1 - session-based run interrupted\n",
+        encoding="utf-8",
+    )
+
+    windows = _stage_windows(tmp_path)
+
+    assert windows == {
+        0: (
+            datetime(2026, 8, 11, 11, 51, 19, tzinfo=timezone.utc),
+            datetime(2026, 8, 11, 11, 51, 57, tzinfo=timezone.utc),
+        ),
+        1: (
+            datetime(2026, 8, 11, 11, 52, 0, tzinfo=timezone.utc),
+            datetime(2026, 8, 11, 11, 52, 40, tzinfo=timezone.utc),
+        ),
+    }
+
+
 def test_stage_windows_missing_log_returns_empty(tmp_path: Path) -> None:
     """No stdout.log leaves the caller on the whole-run series."""
     from llmdbenchmark.analysis import _stage_windows

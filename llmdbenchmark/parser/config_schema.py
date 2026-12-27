@@ -439,12 +439,46 @@ class HarnessImageConfig(BaseModel):
     pullPolicy: str | None = None
 
 
+class HarnessRunBudgetConfig(BaseModel):
+    """What ``run --run-budget`` does once the budget runs out."""
+
+    model_config = STRICT_CONFIG
+
+    graceSeconds: int = Field(ge=0)
+    excludeOnStop: list[str] = Field(default_factory=list)
+
+
 class HarnessRunSummaryConfig(BaseModel):
     """How long the driver waits for the eval-containers helpers."""
 
     model_config = STRICT_CONFIG
 
     waitTimeout: int = Field(ge=1)
+
+
+class HarnessApiKeySecretConfig(BaseModel):
+    """Secret holding the API key the harness sends to the endpoint.
+
+    An empty ``name`` turns it off.
+    """
+
+    model_config = STRICT_CONFIG
+
+    name: str
+    key: str
+
+
+class HarnessEnvFromSecretConfig(BaseModel):
+    """One harness pod environment variable read from a Secret key.
+
+    ``key`` defaults to ``name``.
+    """
+
+    model_config = STRICT_CONFIG
+
+    name: str
+    secretName: str
+    key: str | None = None
 
 
 class HarnessConfig(BaseModel):
@@ -472,8 +506,11 @@ class HarnessConfig(BaseModel):
     output: str
     inferencePerf: InferencePerfConfig
     runSummary: HarnessRunSummaryConfig
+    runBudget: HarnessRunBudgetConfig | None = None
     helperResources: HarnessResourcesConfig
     evalImage: HarnessImageConfig | None = None
+    apiKeySecret: HarnessApiKeySecretConfig | None = None
+    envFromSecrets: list[HarnessEnvFromSecretConfig] = Field(default_factory=list)
     namespace: str | None = None
     pvcSize: str | None = None
     # Cluster-specific overrides supplied via --cluster-config (deep-merged onto

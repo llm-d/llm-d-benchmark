@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import shutil
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -39,6 +40,12 @@ RUN_SUMMARY_SCRIPT = Path("llmdbenchmark/analysis/aggregate_eval_containers.py")
 # GPU time and cannot be regenerated once the harness pods are deleted.
 DATA_ACCESS_LOOKUP_ATTEMPTS = 5
 DATA_ACCESS_LOOKUP_DELAY_SECONDS = 3.0
+
+#: How long a harness pod must have been finished before a run's step 01 treats
+#: it as a leftover. A live run still reads its finished pods (crash check, log
+#: capture) until it deletes them after collecting its results, which can take
+#: many minutes; terminal pods hold no CPU or memory, so waiting is cheap.
+LEFTOVER_MIN_IDLE_SECONDS = 3600
 
 
 def _pod_crash_details(pod: dict) -> list[str]:
@@ -208,6 +215,11 @@ def force_remove_finalizers_by_selector(
         )
 
 
+def _past(deadline: float | None) -> bool:
+    """True once a ``time.monotonic()`` deadline, if any, has passed."""
+    return deadline is not None and time.monotonic() >= deadline
+
+
 def wait_for_pods_by_label(
     cmd,
     label: str,
@@ -226,10 +238,13 @@ def wait_for_pods_by_selector(
     timeout: int,
     context: ExecutionContext,
     helper_containers: tuple[str, ...] = (),
+    deadline: float | None = None,
 ) -> list[str]:
     """Wait for pods matching ``selector`` to start and then complete.
 
-    A failure in one of ``helper_containers`` is only a warning.
+    A failure in one of ``helper_containers`` is only a warning. ``timeout``
+    counts poll sleeps only; ``deadline`` (a ``time.monotonic()`` value) also
+    ends the wait on the wall clock.
 
     Uses the same two-phase approach as the original bash:
 
@@ -273,7 +288,7 @@ def wait_for_pods_by_selector(
     waited = 0
     poll = 5
     arrived = False
-    while waited < timeout:
+    while waited < timeout and not _past(deadline):
         ph = _phases()
         if ph and all(p in ARRIVED for p in ph):
             arrived = True
@@ -290,7 +305,7 @@ def wait_for_pods_by_selector(
         f"Waiting for pods (selector={selector}) to complete (timeout={timeout}s)..."
     )
     done = False
-    while waited < timeout:
+    while waited < timeout and not _past(deadline):
         ph = _phases()
         if not ph or all(p in TERMINAL for p in ph):
             done = True
@@ -343,8 +358,11 @@ def wait_for_harness_sentinels(
     timeout: int,
     context: ExecutionContext,
     container: str | None = None,
+    deadline: float | None = None,
 ) -> list[str]:
     """Wait for --no-pvc harness pods to write their completion sentinel.
+
+    ``deadline``: as in :func:`wait_for_pods_by_selector`.
 
     Under ``--no-pvc`` the harness command ends with
     ``echo $? > <sentinel>; sleep infinity`` so the pod stays Running and
@@ -396,7 +414,11 @@ def wait_for_harness_sentinels(
             phase = phase_result.stdout.strip() if phase_result.success else ""
             if phase in ("Succeeded", "Failed"):
                 status[pod] = f"terminal:{phase}"
-        if all(v is not None for v in status.values()) or waited >= timeout:
+        if (
+            all(v is not None for v in status.values())
+            or waited >= timeout
+            or _past(deadline)
+        ):
             break
         _time.sleep(poll)
         waited += poll
@@ -631,9 +653,65 @@ def delete_pods_by_names(
             )
 
 
-def delete_pods_by_label(
+def _timestamp(value: str | None) -> float | None:
+    """Epoch seconds of a Kubernetes RFC 3339 timestamp, None if unparsable."""
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def pod_finished_at(pod: dict) -> float | None:
+    """When a terminal pod finished: its last container termination.
+
+    Falls back to the latest condition transition (a pod evicted before its
+    containers ran has no termination record), then to its creation time.
+    """
+    status = pod.get("status") or {}
+    statuses = (status.get("containerStatuses") or []) + (
+        status.get("initContainerStatuses") or []
+    )
+    for candidates in (
+        [
+            ((s.get("state") or {}).get("terminated") or {}).get("finishedAt")
+            for s in statuses
+        ],
+        [c.get("lastTransitionTime") for c in status.get("conditions") or []],
+        [(pod.get("metadata") or {}).get("creationTimestamp")],
+    ):
+        stamps = [t for t in map(_timestamp, candidates) if t is not None]
+        if stamps:
+            return max(stamps)
+    return None
+
+
+def split_leftover_pods(
+    pods: list[dict], now: float, min_idle: float = LEFTOVER_MIN_IDLE_SECONDS
+) -> tuple[list[str], list[dict]]:
+    """Split harness pods into leftovers safe to delete and pods to leave alone.
+
+    A leftover is a pod that finished (Succeeded/Failed) at least *min_idle*
+    seconds ago: no live run still reads it. Everything else may belong to a
+    run in progress -- another user's, a CI job's -- and is returned untouched,
+    including Running pods, which only their own run can tell from an orphan.
+    """
+    leftovers: list[str] = []
+    others: list[dict] = []
+    for pod in pods:
+        phase = (pod.get("status") or {}).get("phase", "")
+        finished = pod_finished_at(pod) if phase in ("Succeeded", "Failed") else None
+        if finished is not None and now - finished >= min_idle:
+            leftovers.append((pod.get("metadata") or {}).get("name", ""))
+        else:
+            others.append(pod)
+    return [name for name in leftovers if name], others
+
+
+def delete_pods_by_selector(
     cmd,
-    label: str,
+    selector: str,
     namespace: str,
     context: ExecutionContext,
 ) -> None:
@@ -642,7 +720,7 @@ def delete_pods_by_label(
         "delete",
         "pod",
         "-l",
-        f"app={label}",
+        selector,
         "--namespace",
         namespace,
         "--ignore-not-found",
@@ -706,10 +784,15 @@ def capture_label_logs(
     dest: Path,
     label_name: str,
     context: ExecutionContext,
+    since: str | None = None,
 ) -> None:
-    """Capture aggregated logs for all pods matching *label* in *namespace*."""
+    """Capture aggregated logs for all pods matching *label* in *namespace*.
+
+    ``since`` (RFC 3339) keeps only lines logged from then on.
+    """
     result = cmd.kube(
         "logs",
+        *((f"--since-time={since}",) if since else ()),
         "--tail=-1",
         "--prefix=true",
         "--all-containers=true",
@@ -735,8 +818,12 @@ def capture_infrastructure_logs(
     model_label: str | None,
     results_dir: Path,
     context: ExecutionContext,
+    serving_since: str | None = None,
 ) -> None:
     """Capture pod status snapshot and infrastructure logs.
+
+    ``serving_since`` (RFC 3339) scopes the model-serving logs to the run; EPP
+    and IGW logs stay whole, since process_epp_logs.py reads their startup lines.
 
     Captures:
     - Pod status (``kubectl get pods -o wide``) \u2192 ``pod_status.txt``
@@ -772,6 +859,7 @@ def capture_infrastructure_logs(
             log_dir / "modelserving_pods.log",
             "model-serving",
             context,
+            since=serving_since,
         )
         # The llm-d-router chart migration renamed the EPP chart and
         # dropped the legacy `inferencepool=<release>-epp` label. The new

@@ -195,7 +195,7 @@ scenario:
             v: "4"  # use v: "4" for debugging, v: "1" or "2" for benchmarking
           pluginsCustomConfig:
             example.yaml: |
-              apiVersion: llm-d.ai/v1alpha1
+              apiVersion: llm-d.ai/v1
               kind: EndpointPickerConfig
               # Plugins run with their built-in defaults: the prefix-cache-affinity-filter's
               # peakPrefillThroughput default (15928) is calibrated for this guide's reference

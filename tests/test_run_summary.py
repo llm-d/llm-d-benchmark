@@ -768,7 +768,7 @@ def test_every_metrics_collecting_harness_embeds_its_metrics() -> None:
     collecting = sorted(
         path.name.removesuffix("-llm-d-benchmark.sh")
         for path in harnesses.glob("*-llm-d-benchmark.sh")
-        if "collect_metrics.sh process" in path.read_text(encoding="utf-8")
+        if re.search(r'collect_metrics\.sh"? process', path.read_text(encoding="utf-8"))
     )
     assert "aiperf" in collecting
     for harness in collecting:

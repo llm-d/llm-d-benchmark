@@ -51,6 +51,7 @@ from llmdbenchmark.parser.version_resolver import VersionResolver
 from llmdbenchmark.parser.cluster_resource_resolver import ClusterResourceResolver
 from llmdbenchmark.executor.step import Phase
 from llmdbenchmark.executor.context import ExecutionContext
+from llmdbenchmark.run.run_budget import RUN_BUDGET_EXIT_CODE
 from llmdbenchmark.executor.step_executor import StepExecutor
 from llmdbenchmark.executor.command import CommandExecutor
 from llmdbenchmark.utilities.archive import DEFAULT_LEVEL as DEFAULT_COMPRESS_LEVEL
@@ -1419,7 +1420,9 @@ def _do_run(args, logger, render_plan_errors, experiment_file_override=None):
         no_pvc=getattr(args, "no_pvc", False),
         no_cleanup=getattr(args, "no_cleanup", False),
         stack_filter=_parse_stack_filter(getattr(args, "stack", None)),
+        run_budget=getattr(args, "run_budget", None),
     )
+    _start_run_budget(context, logger)
 
     # Announce PVC-less mode up front so nobody hunts for a missing
     # workload PVC / data-access pod that was deliberately never created.
@@ -1472,9 +1475,29 @@ def _do_run(args, logger, render_plan_errors, experiment_file_override=None):
     result = executor.execute(step_spec=step_spec)
 
     if result.has_errors:
-        raise PhaseError(f"Run failed:\n{result.summary()}")
+        error = PhaseError(f"Run failed:\n{result.summary()}")
+        error.run_budget_expired = context.run_budget_expired
+        raise error
 
     return context, result
+
+
+def _start_run_budget(context, logger) -> None:
+    """Start the --run-budget clock (never under --dry-run, which waits on nothing)."""
+    if context.run_budget is None:
+        return
+    if context.dry_run:
+        logger.log_info(
+            f"[DRY RUN] --run-budget {context.run_budget}s would bound the harness "
+            f"wait and the inference-perf workload profile"
+        )
+        return
+    context.run_budget_deadline = time.monotonic() + context.run_budget
+    logger.log_info(
+        f"Run budget: {context.run_budget}s from now; when it runs out the harness "
+        f"is stopped and the run exits {RUN_BUDGET_EXIT_CODE}",
+        emoji="⏱️",
+    )
 
 
 def _collect_stack_models(context) -> list[tuple[str, str]]:
@@ -1637,6 +1660,11 @@ def _execute_run(args, logger, render_plan_errors):
     except PhaseError as e:
         logger.log_error(str(e))
         _log_failure_artifacts(logger)
+        if getattr(e, "run_budget_expired", False):
+            logger.log_error(
+                f"--run-budget expired; exiting {RUN_BUDGET_EXIT_CODE}",
+            )
+            sys.exit(RUN_BUDGET_EXIT_CODE)
         sys.exit(1)
 
     # --list-endpoints short-circuits the run - no harness pods launched,
@@ -1746,6 +1774,13 @@ def _execute_run(args, logger, render_plan_errors):
         _store_run_parameters_configmap(
             context, harness, workload, experiment_ids, logger
         )
+
+    if context.run_budget_expired:
+        logger.log_warning(
+            f"--run-budget of {context.run_budget}s expired: results above are "
+            f"partial; exiting {RUN_BUDGET_EXIT_CODE}"
+        )
+        sys.exit(RUN_BUDGET_EXIT_CODE)
 
 
 def _find_prism_url(context) -> str | None:
@@ -2259,6 +2294,7 @@ def _log_env_overrides(logger, args):
         "LLMDBENCH_OUTPUT": ("output", "--output"),
         "LLMDBENCH_PARALLELISM": ("parallelism", "--parallelism"),
         "LLMDBENCH_WAIT_TIMEOUT": ("wait_timeout", "--wait-timeout"),
+        "LLMDBENCH_RUN_BUDGET": ("run_budget", "--run-budget"),
         "LLMDBENCH_DATA_ACCESS_LOOKUP_ATTEMPTS": (
             "data_access_lookup_attempts",
             "--data-access-lookup-attempts",
@@ -2386,6 +2422,7 @@ def _all_flag_forms(flag: str) -> list[str]:
         "--output": ["--output", "-r"],
         "--parallelism": ["--parallelism", "-j"],
         "--wait-timeout": ["--wait-timeout"],
+        "--run-budget": ["--run-budget"],
         "--data-access-lookup-attempts": ["--data-access-lookup-attempts"],
         "--data-access-lookup-delay": ["--data-access-lookup-delay"],
         "--dataset": ["--dataset", "-x"],

@@ -9,7 +9,7 @@ safely on a shared cluster, and how to debug the most common failure modes.
 For background on the autoscaler itself, see:
 
 - [llm-d/llm-d-workload-variant-autoscaler](https://github.com/llm-d/llm-d-workload-variant-autoscaler) - the controller source
-- [llm-d well-lit-path WVA guide](https://github.com/llm-d/llm-d/blob/main/guides/workload-autoscaling/README.wva.md) - the upstream install reference our integration mirrors
+- [llm-d workload-autoscaling guide](https://github.com/llm-d/llm-d/blob/main/guides/workload-autoscaling/README.md) - the upstream workload-autoscaling guide (WVA references were removed upstream in llm-d/llm-d#3180)
 
 > **Platform support:** WVA install is currently only verified on **OpenShift**.
 > On other platforms, every WVA-related step (install, smoketest, teardown) is

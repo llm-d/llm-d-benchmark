@@ -23,6 +23,7 @@ scenario:
         shortName: facebook-opt-125m
         path: models/facebook/opt-125m
         huggingfaceId: facebook/opt-125m
+        maxModelLen: 2048
       # Storage
       storage:
         modelPvc:

@@ -44,7 +44,11 @@ LABEL_VALUE = re.compile(r"[a-z0-9A-Z]([-_.a-z0-9A-Z]*[a-z0-9A-Z])?")
 
 #: Real inference-perf stage output, so the converters run on valid input.
 FIXTURE = (
-    Path(__file__).parent / "fixtures" / "inference_perf_stage_lifecycle_metrics.json"
+    Path(__file__).parent.parent
+    / "benchmark-report"
+    / "tests"
+    / "fixtures"
+    / "inference_perf_stage_lifecycle_metrics.json"
 )
 
 GROUPED = """\
