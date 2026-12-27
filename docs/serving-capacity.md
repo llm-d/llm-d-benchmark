@@ -126,7 +126,13 @@ strategy is measured against the same number:
 | `overshootRatio` | peak desired replicas / peak demand, over the whole run |
 | `shortReplicaSeconds` | Ready replicas missing below demand. A pool that never scales up has nothing idle, so read the two together |
 
-- Demand is not clamped to `minReplicas` / `maxReplicas`, so scaling to zero shows as less idle time.
+- Demand is not clamped to `minReplicas` / `maxReplicas`, so scaling to zero shows as less idle time, and a
+  pool whose `maxReplicas` is too low gets an `overshootRatio` below 1.
+- `overshootRatio` does not compare with `peak_overshoot_ratio` in llm-d/llm-d-autoscaling#1701, which clamps
+  demand to the replica limits and sizes it at 0.8 R by default.
+- The whole run includes the pauses between stages (`load.interval`, 30 s in `random_symmetrical`), and all
+  Ready replicas count as idle in them. Five stages on a fixed pool of 4 add 480 replica-seconds that no
+  autoscaler can save. The rows per stage leave the pauses out.
 - Accelerators per replica are what the cluster's Deployments request. Without a count (CPU pods, or
   devices from a ResourceClaim) only `idleReplicaSeconds` is reported.
 - Each role of a P/D stack is a pool of its own, measured with the same R (R is per prefill/decode
