@@ -421,3 +421,31 @@ def test_launcher_runs_wget_only_for_non_s3_urls(
         check=True,
     )
     assert log.exists() is fetched
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "s3://bucket/traces/",
+        "s3://bucket/day 1/traces.jsonl",
+        "s3://bucket/a&b/traces.jsonl",
+    ],
+)
+def test_s3_dataset_url_reaches_the_harness_environment_whole(url: str) -> None:
+    command = DeployHarnessStep._build_harness_command(
+        harness_executable="llm-d-benchmark.sh",
+        profile_name="otel_traces.yaml",
+        harness_name="inference-perf",
+        results_dir="/requests/e1_1",
+        entrypoint="true",
+        dataset_url=url,
+    )
+
+    probe = subprocess.run(
+        ["sh", "-c", f'{command}; printf %s "$LLMDBENCH_RUN_DATASET_URL"'],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert probe.stdout == url
