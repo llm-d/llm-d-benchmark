@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from llmdbenchmark.executor.context import ExecutionContext
+from llmdbenchmark.kustomize.guides import guide_label_name
 from llmdbenchmark.smoketests.base import BaseSmoketest, _load_config, _nested_get
 from llmdbenchmark.smoketests.report import CheckResult, SmoketestReport
 
@@ -58,9 +59,7 @@ class PdDisaggregationValidator(BaseSmoketest):
         else:
             # Verify no prefill pods exist
             if is_kustomize and guide_name:
-                selector = (
-                    f"llm-d.ai/guide={guide_name.split('/')[-1]},llm-d.ai/role=prefill"
-                )
+                selector = f"llm-d.ai/guide={guide_label_name(guide_name)},llm-d.ai/role=prefill"
             else:
                 selector = f"llm-d.ai/model={model_short},llm-d.ai/role=prefill"
             prefill_pods = self.get_pod_specs(

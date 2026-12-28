@@ -1,7 +1,11 @@
 """Tests for pd-disaggregation/sidecar and pd-disaggregation/coord guide helpers."""
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
+
+import pytest
+import yaml
 
 from llmdbenchmark.kustomize.guides import (
     guide_label_name,
@@ -9,9 +13,21 @@ from llmdbenchmark.kustomize.guides import (
     resolve_guide_dir,
 )
 from llmdbenchmark.kustomize.variable_resolver import GuideVariableResolver
+from llmdbenchmark.smoketests.base import BaseSmoketest, guide_role_selector
 from llmdbenchmark.teardown.steps.step_05_kustomize_teardown import (
     KustomizeTeardownStep,
 )
+from llmdbenchmark.update.runner import _workload_probe
+
+SCENARIOS = Path(__file__).resolve().parents[1] / "config" / "scenarios" / "guides"
+
+# guideName -> the llm-d.ai/guide label its pods carry.
+GUIDE_LABELS = [
+    ("pd-disaggregation", "pd-disaggregation"),
+    ("pd-disaggregation/sidecar", "pd-disaggregation"),
+    ("pd-disaggregation/coord", "pd-disaggregation-coordinator"),
+    ("multimodal-serving/e-disaggregation", "e-disaggregation"),
+]
 
 
 def test_guide_label_name_maps_pd_disaggregation_subguides() -> None:
@@ -101,3 +117,36 @@ def test_fallback_teardown_uses_guide_label_name() -> None:
     cmd.helm.assert_called_once_with(
         "uninstall", "pd-disaggregation-coordinator", "-n", "test-ns", check=False
     )
+
+
+@pytest.mark.parametrize(("guide_name", "label"), GUIDE_LABELS)
+def test_pod_selectors_use_the_guide_label(guide_name: str, label: str) -> None:
+    selector = f"llm-d.ai/guide={label}"
+
+    assert guide_role_selector(guide_name, None) == selector
+    assert guide_role_selector(guide_name, "prefill") == (
+        f"{selector},llm-d.ai/role=prefill"
+    )
+    assert guide_role_selector(guide_name, "decode").startswith(f"{selector},")
+
+    context = SimpleNamespace(deployed_methods=["kustomize"])
+    config = {"kustomize": {"guideName": guide_name}}
+    assert BaseSmoketest._stack_pod_selector(config, context) == selector
+
+    assert _workload_probe({"kustomize"}, {"kustomize_guide": guide_name}) == [
+        "pods",
+        "-l",
+        selector,
+    ]
+
+
+def test_sidecar_scenario_matches_pd_disaggregation() -> None:
+    """The two scenarios differ only in guideName, so neither drifts alone."""
+    base = yaml.safe_load((SCENARIOS / "pd-disaggregation.yaml").read_text())
+    sidecar = yaml.safe_load((SCENARIOS / "pd-disaggregation-sidecar.yaml").read_text())
+
+    assert sidecar["scenario"][0]["kustomize"].pop("guideName") == (
+        "pd-disaggregation/sidecar"
+    )
+    assert base["scenario"][0]["kustomize"].pop("guideName") == "pd-disaggregation"
+    assert sidecar == base
