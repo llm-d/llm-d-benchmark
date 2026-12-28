@@ -341,16 +341,27 @@ def _spec(cmd: _KubeCmd, harness_name: str, plan_config: dict | None) -> _Treatm
 
 @pytest.fixture
 def cluster(monkeypatch, tmp_path: Path):
-    calls: dict[str, list] = {"waits": [], "sentinels": [], "pod_copies": []}
+    calls: dict[str, list] = {
+        "waits": [],
+        "sentinels": [],
+        "pod_copies": [],
+        "deadlines": [],
+    }
     deleted: list[str] = []
     wait_errors: dict[str, list[str]] = {}
     settled: list[bool] = []
 
-    def _wait(_cmd, selector, _ns, timeout, _context, helper_containers=()):
+    def _wait(
+        _cmd, selector, _ns, timeout, _context, helper_containers=(), deadline=None
+    ):
+        calls["deadlines"].append((timeout, deadline))
         calls["waits"].append((selector, timeout, helper_containers))
         return wait_errors.get("summary" if "role=" in selector else "tasks", [])
 
-    def _sentinels(_cmd, pods, _ns, path, _timeout, _context, container=None):
+    def _sentinels(
+        _cmd, pods, _ns, path, timeout, _context, container=None, deadline=None
+    ):
+        calls["deadlines"].append((timeout, deadline))
         calls["sentinels"].append((path, container))
         return []
 
@@ -426,6 +437,18 @@ def test_treatment_runs_tasks_with_sidecars_then_the_summary(cluster) -> None:
     assert summary_wait[1] == RUN_SUMMARY_CONFIG["waitTimeout"]
     assert cluster.settled == [True]
     assert len(cluster.deleted) == 3
+
+
+@pytest.mark.parametrize("no_pvc, waits", [(False, 2), (True, 1)])
+def test_waits_end_on_the_wall_clock_without_a_run_budget(
+    cluster, monkeypatch, no_pvc: bool, waits: int
+) -> None:
+    """The timeout alone counts sleeps only, so slow reads would stretch it."""
+    monkeypatch.setattr(step07.time, "monotonic", lambda: 1000.0)
+    cluster(_KubeCmd(), no_pvc=no_pvc)
+    deadlines = cluster.calls["deadlines"]
+    assert len(deadlines) == waits
+    assert all(deadline == 1000.0 + timeout for timeout, deadline in deadlines)
 
 
 def test_unfinished_summary_only_warns_and_blocks_compression(cluster) -> None:

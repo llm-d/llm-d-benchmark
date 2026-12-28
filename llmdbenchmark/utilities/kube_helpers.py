@@ -264,9 +264,13 @@ def wait_for_pods_by_selector(
     # is deleted), and phase B errors NotFound when a finished pod is GC'd
     # between polls. Polling phases is immune: "arrived" = Running or terminal;
     # "done" = all terminal OR gone. --natan (via claude)
+    # A failed read is neither: _phases() returns None and the poll goes on.
     import time as _time
 
-    def _phases():
+    # Bound each read too, so that a hanging one cannot outlast the deadline.
+    read_timeout = 30 if shutil.which("timeout") else None
+
+    def _phases() -> list[str] | None:
         r = cmd.kube(
             "get",
             "pods",
@@ -277,8 +281,9 @@ def wait_for_pods_by_selector(
             "-o",
             "jsonpath={.items[*].status.phase}",
             check=False,
+            timeout=read_timeout,
         )
-        return r.stdout.split() if r.success else []
+        return r.stdout.split() if r.success else None
 
     context.logger.log_info(
         f"Waiting for pods (selector={selector}) to start (timeout={timeout}s)..."
@@ -307,7 +312,7 @@ def wait_for_pods_by_selector(
     done = False
     while waited < timeout and not _past(deadline):
         ph = _phases()
-        if not ph or all(p in TERMINAL for p in ph):
+        if ph is not None and all(p in TERMINAL for p in ph):
             done = True
             break
         _time.sleep(poll)
