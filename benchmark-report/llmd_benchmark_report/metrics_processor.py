@@ -172,13 +172,30 @@ _EMBED_TIME_SERIES: dict[str, dict[str, Any]] = {
     },
 }
 
-# A metric exported as several series on one pod (one per endpoint, stage,
-# finish reason, ...) is parsed into one list holding every series' samples
+# A metric exported as several series on one pod (one per engine, endpoint,
+# stage, finish reason, ...) is parsed into one list holding every series' samples
 # (see timeseries._parse_scrape). For the metrics below, the samples of one
 # scrape are folded into a single value, the way the autoscaling queries read
 # them: sum() for counts, max() for the saturation ratio, whose `stage` series
-# (prefill, decode, effective) are not additive.
+# (prefill, decode, effective) are not additive. A data-parallel pod exports one
+# series per engine: counts add up, and the KV-cache usage of the pod is the
+# mean() of its engines, whose caches are the same size.
 _SERIES_AGGREGATION: dict[str, str] = {
+    "vllm:kv_cache_usage_perc": "mean",
+    "vllm:gpu_cache_usage_perc": "mean",
+    "vllm:num_requests_running": "sum",
+    "vllm:num_requests_waiting": "sum",
+    "vllm:num_preemptions_total": "sum",
+    "vllm:prefix_cache_hits_total": "sum",
+    "vllm:prefix_cache_queries_total": "sum",
+    "vllm:external_prefix_cache_hits_total": "sum",
+    "vllm:external_prefix_cache_queries_total": "sum",
+    "vllm:nixl_xfer_time_seconds_sum": "sum",
+    "vllm:nixl_xfer_time_seconds_count": "sum",
+    "vllm:nixl_bytes_transferred_sum": "sum",
+    "vllm:nixl_bytes_transferred_count": "sum",
+    "vllm:prompt_tokens_total": "sum",
+    "vllm:generation_tokens_total": "sum",
     "vllm:request_success_total": "sum",
     "llm_d_epp_inflight_requests": "sum",
     "llm_d_epp_inflight_tokens": "sum",
@@ -425,15 +442,11 @@ def _metric_points(pod_metrics: dict[str, list], key: str, metric: str) -> list:
     how = _SERIES_AGGREGATION.get(metric)
     if not how or not points:
         return points
-    folded: dict[Any, float] = {}
+    by_scrape: dict[Any, list[float]] = {}
     for ts, value in points:
-        if ts not in folded:
-            folded[ts] = value
-        elif how == "max":
-            folded[ts] = max(folded[ts], value)
-        else:
-            folded[ts] += value
-    return sorted(folded.items())
+        by_scrape.setdefault(ts, []).append(value)
+    fold = {"sum": sum, "max": max, "mean": statistics.mean}[how]
+    return [(ts, fold(values)) for ts, values in sorted(by_scrape.items())]
 
 
 def _load_json(filepath: str) -> dict[str, Any]:
