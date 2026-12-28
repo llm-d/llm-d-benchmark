@@ -428,10 +428,10 @@ def test_launcher_runs_wget_only_for_non_s3_urls(
     [
         "s3://bucket/traces/",
         "s3://bucket/day 1/traces.jsonl",
-        "https://example.test/traces.jsonl?version=3&format=raw",
+        "s3://bucket/a&b/traces.jsonl",
     ],
 )
-def test_dataset_url_reaches_the_harness_environment_whole(url: str) -> None:
+def test_s3_dataset_url_reaches_the_harness_environment_whole(url: str) -> None:
     command = DeployHarnessStep._build_harness_command(
         harness_executable="llm-d-benchmark.sh",
         profile_name="otel_traces.yaml",
