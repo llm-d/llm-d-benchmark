@@ -971,13 +971,9 @@ class DeployHarnessStep(Step):
             ):
 
                 def _wait(timeout: int) -> list[str]:
-                    # Under --run-budget the wait ends on the wall clock: the
-                    # helpers' own timeout counts poll sleeps only.
-                    budget = (
-                        {"deadline": time.monotonic() + timeout}
-                        if context.run_budget is not None
-                        else {}
-                    )
+                    # End the wait on the wall clock: the helpers' own timeout
+                    # counts poll sleeps only, not slow or failing reads.
+                    deadline = time.monotonic() + timeout
                     if context.no_pvc:
                         # emptyDir pods sleep after finishing, so pod phase can't
                         # signal completion -- poll for the sentinel instead.
@@ -989,7 +985,7 @@ class DeployHarnessStep(Step):
                             timeout,
                             context,
                             container=REPORT_CONTAINER if task_reports else None,
-                            **budget,
+                            deadline=deadline,
                         )
                     # '!=' also matches pods without the label, so only the
                     # summary pod is left out
@@ -1001,7 +997,7 @@ class DeployHarnessStep(Step):
                         timeout,
                         context,
                         helper_containers=(REPORT_CONTAINER,) if task_reports else (),
-                        **budget,
+                        deadline=deadline,
                     )
 
                 wait_errors = _wait(budgeted_timeout(spec.timeout, context))
@@ -2588,6 +2584,7 @@ class DeployHarnessStep(Step):
             spec.harness_ns,
             summary_cfg["waitTimeout"],
             context,
+            deadline=time.monotonic() + summary_cfg["waitTimeout"],
         )
         if not errors:
             return True

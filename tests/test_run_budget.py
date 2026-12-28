@@ -655,7 +655,7 @@ def test_local_containers_get_the_same_stop(tmp_path, monkeypatch) -> None:
 
 
 def test_waits_end_on_a_wall_clock_deadline(tmp_path, monkeypatch) -> None:
-    """The helpers' timeout counts poll sleeps only; --run-budget passes a deadline."""
+    """The helpers' timeout counts poll sleeps only, so step 07 passes a deadline."""
     monkeypatch.setattr(time, "sleep", lambda _s: None)
 
     class _Cmd:

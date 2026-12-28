@@ -129,3 +129,23 @@ def test_failed_phase_read_is_not_completion(
 
     assert got == errors
     assert len(cmd.reads) == polls_left
+
+
+@pytest.mark.parametrize("tool, expected", [("/usr/bin/timeout", 30), (None, None)])
+def test_phase_reads_are_bounded_where_timeout_exists(
+    monkeypatch: pytest.MonkeyPatch, tool: str | None, expected: int | None
+) -> None:
+    monkeypatch.setattr("shutil.which", lambda _name: tool)
+    seen: list[int | None] = []
+
+    class _Cmd(_PhaseReads):
+        def kube(self, *args: str, **kwargs: Any) -> _Result:
+            if args[-1].startswith("jsonpath="):
+                seen.append(kwargs.get("timeout"))
+            return super().kube(*args, **kwargs)
+
+    context = SimpleNamespace(logger=_Logger())
+    got = wait_for_pods_by_label(_Cmd(["Succeeded"]), "launcher", "bench", 30, context)
+
+    assert got == []
+    assert seen == [expected, expected]

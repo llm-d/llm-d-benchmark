@@ -267,6 +267,9 @@ def wait_for_pods_by_selector(
     # A failed read is neither: _phases() returns None and the poll goes on.
     import time as _time
 
+    # Bound each read too, so that a hanging one cannot outlast the deadline.
+    read_timeout = 30 if shutil.which("timeout") else None
+
     def _phases() -> list[str] | None:
         r = cmd.kube(
             "get",
@@ -278,6 +281,7 @@ def wait_for_pods_by_selector(
             "-o",
             "jsonpath={.items[*].status.phase}",
             check=False,
+            timeout=read_timeout,
         )
         return r.stdout.split() if r.success else None
 
