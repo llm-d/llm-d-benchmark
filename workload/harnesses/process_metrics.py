@@ -74,12 +74,27 @@ AGGREGATE_METRICS = (
     else LEGACY_AGGREGATE_METRICS
 )
 
-# Metrics exported as several series per pod (per endpoint, stage, finish
+# Metrics exported as several series per pod (per engine, endpoint, stage, finish
 # reason, ...), folded to one value per scrape the way their scaling queries
 # read them. Must match _SERIES_AGGREGATION in the benchmark report's
 # metrics_processor.py (this script runs without that package; a test keeps
 # the two in sync).
 SERIES_AGGREGATION = {
+    "vllm:kv_cache_usage_perc": "mean",
+    "vllm:gpu_cache_usage_perc": "mean",
+    "vllm:num_requests_running": "sum",
+    "vllm:num_requests_waiting": "sum",
+    "vllm:num_preemptions_total": "sum",
+    "vllm:prefix_cache_hits_total": "sum",
+    "vllm:prefix_cache_queries_total": "sum",
+    "vllm:external_prefix_cache_hits_total": "sum",
+    "vllm:external_prefix_cache_queries_total": "sum",
+    "vllm:nixl_xfer_time_seconds_sum": "sum",
+    "vllm:nixl_xfer_time_seconds_count": "sum",
+    "vllm:nixl_bytes_transferred_sum": "sum",
+    "vllm:nixl_bytes_transferred_count": "sum",
+    "vllm:prompt_tokens_total": "sum",
+    "vllm:generation_tokens_total": "sum",
     "vllm:request_success_total": "sum",
     "llm_d_epp_inflight_requests": "sum",
     "llm_d_epp_inflight_tokens": "sum",
@@ -292,9 +307,10 @@ def parse_prometheus_metrics(file_path):
 
     # One file is one scrape: fold each multi-series metric to the one value
     # its scaling query reads, as the benchmark report does.
+    folds = {"sum": sum, "max": max, "mean": statistics.mean}
     for name, how in SERIES_AGGREGATION.items():
         if len(metrics.get(name, ())) > 1:
-            metrics[name] = [max(metrics[name]) if how == "max" else sum(metrics[name])]
+            metrics[name] = [folds[how](metrics[name])]
 
     return timestamp, pod_name, namespace, dict(metrics)
 

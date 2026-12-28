@@ -124,7 +124,9 @@ The metrics collection system scrapes Prometheus endpoints from vLLM pods and EP
 
 ### vLLM Pod Metrics (Prometheus `/metrics` endpoint)
 
-Scraped from each vLLM pod (default port 8200 for modelservice, 8000 for standalone):
+Scraped from each vLLM pod (default port 8200 for modelservice, 8000 for standalone).
+
+A pod that runs several data-parallel engines (e.g. the `wide-ep` guide) exports one series per engine. The report and `metrics_summary.json` fold the engines of each scrape into one value per pod: the sum for the request, preemption, token, prefix-cache and NIXL metrics, and the mean for KV/GPU cache usage.
 
 #### Cache Metrics
 - **`vllm:kv_cache_usage_perc`** - KV cache utilization (%)

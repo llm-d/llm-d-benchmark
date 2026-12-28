@@ -688,6 +688,86 @@ def test_hit_rate_sums_the_engines_of_a_pod(tmp_path: Path) -> None:
     assert [p["value"] for p in series] == [pytest.approx(45.0)]
 
 
+def _write_two_engine_scrapes(metrics_dir: Path) -> None:
+    """One pod with two data-parallel engines, scraped twice: engine 0 is busier."""
+    raw_dir = metrics_dir / "raw"
+    raw_dir.mkdir(parents=True)
+    (metrics_dir / "processed").mkdir()
+    for ts, engines in (
+        ("2026-07-14T00:00:00Z", ((30, 4, 1000, 0.8), (10, 0, 200, 0.2))),
+        ("2026-07-14T00:00:30Z", ((32, 6, 3000, 0.9), (12, 2, 600, 0.3))),
+    ):
+        lines = []
+        for engine, (running, waiting, prompt, kv) in enumerate(engines):
+            labels = f'{{engine="{engine}",model_name="m"}}'
+            lines += [
+                f"vllm:num_requests_running{labels} {running}",
+                f"vllm:num_requests_waiting{labels} {waiting}",
+                f"vllm:prompt_tokens_total{labels} {prompt}",
+                f"vllm:kv_cache_usage_perc{labels} {kv}",
+            ]
+        _write_scrape(raw_dir, "wide-ep-decode-0", ts, lines)
+
+
+def test_engine_metrics_fold_the_engines_of_a_pod(tmp_path: Path) -> None:
+    """Counts add up over a pod's engines; KV-cache usage is their average."""
+    metrics_dir = tmp_path / "metrics"
+    _write_two_engine_scrapes(metrics_dir)
+    (metrics_dir / "processed" / "metrics_summary.json").write_text(
+        json.dumps({"wide-ep-decode-0": {"metrics": {}}}), encoding="utf-8"
+    )
+
+    report = add_metrics_to_benchmark_report({}, str(metrics_dir))
+    obs = report["results"]["observability"]
+
+    ts_block = obs["components"][0]["time_series"]
+    values = {
+        field: [p["value"] for p in ts_block[field]["series"]]
+        for field in (
+            "num_requests_running",
+            "num_requests_waiting",
+            "prompt_tokens",
+            "kv_cache_usage",
+        )
+    }
+    assert values == {
+        "num_requests_running": [40, 44],
+        "num_requests_waiting": [4, 8],
+        "prompt_tokens": [1200, 3600],
+        "kv_cache_usage": [pytest.approx(0.5), pytest.approx(0.6)],
+    }
+
+    running = obs["vllm_num_requests_running"]["components"][0]["statistics"]
+    assert running["mean"] == pytest.approx(42.0)
+    kv_cache = obs["vllm_kv_cache_usage_perc"]["components"][0]["statistics"]
+    assert kv_cache["p50"] == pytest.approx(0.55)
+    assert kv_cache["p99"] == pytest.approx(0.599)
+
+
+def test_process_metrics_folds_the_engines_of_a_pod(
+    tmp_path: Path, monkeypatch
+) -> None:
+    metrics_dir = tmp_path / "metrics"
+    _write_two_engine_scrapes(metrics_dir)
+    monkeypatch.setenv("METRICS_DIR", str(metrics_dir))
+    monkeypatch.setenv(
+        "LLMDBENCH_TIME_SERIES_METRICS",
+        '["vllm:num_requests_running", "vllm:kv_cache_usage_perc"]',
+    )
+
+    module = runpy.run_path(
+        "workload/harnesses/process_metrics.py", run_name="process_metrics_test"
+    )
+    summary = module["aggregate_metrics"]()
+
+    for metrics in (
+        summary["wide-ep-decode-0"]["metrics"],
+        summary["_aggregated"]["metrics"],
+    ):
+        assert metrics["vllm:num_requests_running"]["mean"] == pytest.approx(42.0)
+        assert metrics["vllm:kv_cache_usage_perc"]["max"] == pytest.approx(0.6)
+
+
 def test_epp_signals_fold_their_endpoint_series(tmp_path: Path) -> None:
     """Per-endpoint router series embed as the sum the autoscaler reads.
 
