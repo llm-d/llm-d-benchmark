@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import shlex
 from pathlib import Path
 
 from llmdbenchmark.executor.step import Step, StepResult, Phase
 from llmdbenchmark.executor.context import ExecutionContext
-from llmdbenchmark.executor.command import CommandExecutor
+from llmdbenchmark.executor.command import CommandExecutor, CommandResult, shell_words
 from llmdbenchmark.kustomize.readme_parser import (
     parse_guide_readme,
 )
@@ -96,6 +95,12 @@ class KustomizeTeardownStep(Step):
             cleanup_cmds = parsed.get_cleanup_commands()
 
             for gc in cleanup_cmds:
+                if not gc.applies(resolver.variables):
+                    context.logger.log_info(
+                        f"Skipping cleanup (only when {gc.describe_when()}): "
+                        f"{gc.raw[:80]}"
+                    )
+                    continue
                 resolved = resolver.resolve(gc.raw)
                 context.logger.log_info(f"[teardown] {resolved[:120]}")
                 result = self._run_resolved(cmd, resolved, check=False)
@@ -159,7 +164,7 @@ class KustomizeTeardownStep(Step):
 
     @staticmethod
     def _run_resolved(cmd: CommandExecutor, resolved: str, *, check: bool = True):
-        tokens = shlex.split(resolved)
+        tokens = shell_words(resolved)
         if not tokens:
             return cmd.execute(resolved, check=check)
 
@@ -171,7 +176,10 @@ class KustomizeTeardownStep(Step):
         if binary == "helm":
             return cmd.helm(*rest, check=check)
 
-        return cmd.execute(resolved, check=check)
+        preserved, error = cmd.preserve_pipeline_destination(resolved)
+        if preserved is None:
+            return CommandResult(command=resolved, exit_code=1, stderr=error)
+        return cmd.execute(preserved, check=check)
 
     def _fallback_teardown(
         self, cmd, context, namespace: str, guide_name: str
