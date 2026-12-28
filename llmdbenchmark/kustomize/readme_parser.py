@@ -144,8 +144,132 @@ class _Section(str, Enum):
 
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)")
-_CODE_FENCE_START = re.compile(r"^\s*```(?:bash|sh|shell)?\s*$")
-_CODE_FENCE_END = re.compile(r"^\s*```\s*$")
+_FENCE_OPEN_RE = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
+_FENCE_CLOSE_RE = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})[ \t]*$")
+_LIST_ITEM_RE = re.compile(
+    r"^(?P<marker>[-+*]|\d{1,9}[.)])(?P<gap>[ \t]+|$)(?P<rest>.*)$"
+)
+_SHELL_FENCE_INFO_RE = re.compile(r"^(?:bash|sh|shell)?[ \t]*$")
+
+
+def _leading_columns(line: str) -> tuple[int, str]:
+    columns = 0
+    index = 0
+    for char in line:
+        if char == " ":
+            columns += 1
+            index += 1
+        elif char == "\t":
+            columns += 4 - columns % 4
+            index += 1
+        else:
+            break
+    return columns, line[index:]
+
+
+def _update_list_containers(line: str, list_indents: list[int]) -> str | None:
+    if not line.strip():
+        return None
+    indent, rest = _leading_columns(line)
+    while list_indents and indent < list_indents[-1]:
+        list_indents.pop()
+    marker_match = _LIST_ITEM_RE.match(rest)
+    if marker_match is None:
+        return None
+    base = list_indents[-1] if list_indents else 0
+    if indent - base > 3:
+        return None
+    column = indent
+    remainder: str | None = None
+    while marker_match is not None:
+        marker = marker_match.group("marker")
+        gap = marker_match.group("gap")
+        remainder = marker_match.group("rest")
+        marker_end = column + len(marker)
+        gap_column = marker_end
+        for char in gap:
+            if char == "\t":
+                gap_column += 4 - gap_column % 4
+            else:
+                gap_column += 1
+        gap_columns = gap_column - marker_end
+        content_gap = gap_columns if 1 <= gap_columns <= 4 else 1
+        column = marker_end + content_gap
+        list_indents.append(column)
+        if gap_columns > 4:
+            return " " * (gap_columns - 1) + remainder
+        marker_match = _LIST_ITEM_RE.match(remainder)
+    return remainder
+
+
+def _expand_leading_tabs(line: str, start_column: int) -> str:
+    column = start_column
+    index = 0
+    prefix: list[str] = []
+    while index < len(line):
+        char = line[index]
+        if char == " ":
+            prefix.append(" ")
+            column += 1
+        elif char == "\t":
+            width = 4 - column % 4
+            prefix.append(" " * width)
+            column += width
+        else:
+            break
+        index += 1
+    return "".join(prefix) + line[index:]
+
+
+def _strip_container_indent(line: str, container_indent: int) -> str:
+    if container_indent == 0:
+        return line
+    columns = 0
+    index = 0
+    while index < len(line) and columns < container_indent:
+        char = line[index]
+        if char == " ":
+            columns += 1
+            index += 1
+        elif char == "\t":
+            next_column = columns + 4 - columns % 4
+            if next_column > container_indent:
+                leftover = next_column - container_indent
+                return " " * leftover + _expand_leading_tabs(
+                    line[index + 1 :], next_column
+                )
+            columns = next_column
+            index += 1
+        else:
+            return ""
+    if columns < container_indent:
+        return ""
+    return _expand_leading_tabs(line[index:], columns)
+
+
+def _fence_opener(line: str) -> re.Match[str] | None:
+    match = _FENCE_OPEN_RE.match(line)
+    if match is None:
+        return None
+    if match.group("fence")[0] == "`" and "`" in match.group("info"):
+        return None
+    return match
+
+
+def _is_shell_fence(fence_char: str, info: str) -> bool:
+    return fence_char == "`" and bool(_SHELL_FENCE_INFO_RE.match(info))
+
+
+def _fence_closes(
+    line: str, fence_char: str, fence_len: int, container_indent: int
+) -> bool:
+    match = _FENCE_CLOSE_RE.match(_strip_container_indent(line, container_indent))
+    if match is None:
+        return False
+    fence = match.group("fence")
+    return fence[0] == fence_char and len(fence) >= fence_len
+
+
 _DETAILS_OPEN = re.compile(r"<details>", re.IGNORECASE)
 _DETAILS_CLOSE = re.compile(r"</details>", re.IGNORECASE)
 _SUMMARY_RE = re.compile(r"<summary[^>]*>(.*?)</summary>", re.IGNORECASE | re.DOTALL)
@@ -345,7 +469,12 @@ def parse_guide_readme(readme_path: Path, guide_name: str | None = None) -> Pars
     parsed = ParsedGuide(guide_name=guide_name, variables={})
     section = _Section.PREAMBLE
     in_code_block = False
+    fence_char = ""
+    fence_len = 0
+    fence_container_indent = 0
+    in_shell_block = False
     code_lines: list[str] = []
+    list_indents: list[int] = []
 
     # <details> tracking
     details_depth = 0
@@ -356,60 +485,38 @@ def parse_guide_readme(readme_path: Path, guide_name: str | None = None) -> Pars
     # blocks are discarded instead of yielding GuideCommands / variables.
     skip_active = False
 
-    for line in lines:
-        # --- llm-d-cicd:skip markers (honored only outside code fences) ---
-        if not in_code_block:
-            if _SKIP_BLOCK_END.search(line):
-                skip_active = False
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
+        if in_code_block:
+            container_ended = (
+                fence_container_indent > 0
+                and bool(line.strip())
+                and _leading_columns(line)[0] < fence_container_indent
+            )
+            if not container_ended and not _fence_closes(
+                line, fence_char, fence_len, fence_container_indent
+            ):
+                code_lines.append(line)
                 continue
-            if _SKIP_BLOCK_START.search(line):
-                skip_active = True
-                continue
-
-        # --- <details> / </details> handling ---
-        if _DETAILS_OPEN.search(line):
-            details_depth += 1
-            if details_depth == 1:
-                saved_section = section
-            continue
-
-        if _DETAILS_CLOSE.search(line):
-            if details_depth > 0:
-                details_depth -= 1
-            if details_depth == 0:
-                details_mode = None
-                if saved_section is not None:
-                    section = saved_section
-                    saved_section = None
-            continue
-
-        # Detect <summary> inside <details>
-        summary_match = _SUMMARY_RE.search(line)
-        if summary_match and details_depth > 0:
-            summary_text = summary_match.group(1).lower()
-            if "gateway" in summary_text:
-                details_mode = DeployMode.GATEWAY
-                section = _Section.ROUTER_GATEWAY
-            elif "accelerator" in summary_text or "other" in summary_text:
-                details_mode = DeployMode.ANY
-            elif "nccl" in summary_text or "gke" in summary_text:
-                details_mode = DeployMode.ANY
-            elif "monitoring" in summary_text:
-                section = _Section.MONITORING
-            continue
-
-        # --- Code fence handling ---
-        if _CODE_FENCE_START.match(line) and not in_code_block:
-            in_code_block = True
-            code_lines = []
-            continue
-
-        if _CODE_FENCE_END.match(line) and in_code_block:
             in_code_block = False
+            fence_char = ""
+            fence_len = 0
+            fence_container_indent = 0
+            was_shell_block = in_shell_block
+            in_shell_block = False
+            if not was_shell_block:
+                code_lines = []
+                if container_ended:
+                    index -= 1
+                continue
             if skip_active:
                 # Block is inside a llm-d-cicd:skip region -- drop
                 # everything (no commands, no harvested variables).
                 code_lines = []
+                if container_ended:
+                    index -= 1
                 continue
             joined = _join_continuations(code_lines)
             for cmd_text in joined:
@@ -449,13 +556,69 @@ def parse_guide_readme(readme_path: Path, guide_name: str | None = None) -> Pars
                             )
                         )
             code_lines = []
+            if container_ended:
+                index -= 1
             continue
 
-        if in_code_block:
-            code_lines.append(line)
+        marker_content = _update_list_containers(line, list_indents)
+        container_indent = list_indents[-1] if list_indents else 0
+        fence_line = (
+            marker_content
+            if marker_content is not None
+            else _strip_container_indent(line, container_indent)
+        )
+
+        open_match = _fence_opener(fence_line)
+        if open_match is not None:
+            fence = open_match.group("fence")
+            in_code_block = True
+            fence_char = fence[0]
+            fence_len = len(fence)
+            fence_container_indent = container_indent
+            in_shell_block = _is_shell_fence(fence_char, open_match.group("info"))
+            code_lines = []
             continue
 
-        # --- Heading transitions ---
+        if _SKIP_BLOCK_END.search(line):
+            skip_active = False
+            continue
+        if _SKIP_BLOCK_START.search(line):
+            skip_active = True
+            continue
+
+        if _DETAILS_OPEN.search(line):
+            details_depth += 1
+            if details_depth == 1:
+                saved_section = section
+            continue
+
+        if _DETAILS_CLOSE.search(line):
+            if details_depth > 0:
+                details_depth -= 1
+            if details_depth == 0:
+                details_mode = None
+                if saved_section is not None:
+                    section = saved_section
+                    saved_section = None
+            continue
+
+        summary_match = _SUMMARY_RE.search(line)
+        if summary_match and details_depth > 0:
+            summary_text = summary_match.group(1).lower()
+            if "gateway" in summary_text:
+                details_mode = DeployMode.GATEWAY
+                section = _Section.ROUTER_GATEWAY
+            elif (
+                "accelerator" in summary_text
+                or "other" in summary_text
+                or "nccl" in summary_text
+                or "gke" in summary_text
+            ):
+                details_mode = DeployMode.ANY
+            elif "monitoring" in summary_text:
+                section = _Section.MONITORING
+            continue
+
         heading_match = _HEADING_RE.match(line)
         if heading_match and details_depth == 0:
             heading_text = heading_match.group(2)

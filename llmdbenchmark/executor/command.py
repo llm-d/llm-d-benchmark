@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import shlex
 import subprocess
 import sys
@@ -24,6 +25,215 @@ from llmdbenchmark.utilities.podstate import (
 #: A rollout query that keeps failing (e.g. no right to list Deployments) is
 #: given up, or every wait would run to its timeout.
 ROLLOUT_QUERY_ATTEMPTS = 3
+
+_SHELL_WORD_RE = re.compile(r"""(?:\\.|'[^']*'|"[^"]*"|[^\s])+""", re.DOTALL)
+_KUBE_BINARIES = frozenset({"kubectl", "oc"})
+_PIPELINE_SHELL_OPERATORS = frozenset(";|&<>()`")
+_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def shell_words(command: str) -> list[str]:
+    return _SHELL_WORD_RE.findall(command)
+
+
+@dataclass(frozen=True)
+class _ShellSyntax:
+    pipes: int
+    or_operators: int
+    has_comment: bool
+    has_ambiguous_pipe: bool
+    has_unsupported_operator: bool
+
+
+def _scan_shell(command: str) -> _ShellSyntax:
+    pipes = 0
+    or_operators = 0
+    has_comment = False
+    has_ambiguous_pipe = False
+    has_unsupported_operator = False
+    quote = ""
+    word_start = True
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if quote:
+            if quote == '"' and char == "\\":
+                index += 2
+                continue
+            if char == quote:
+                quote = ""
+            index += 1
+            continue
+        if char == "\\":
+            word_start = False
+            index += 2
+            continue
+        if char in ("'", '"'):
+            quote = char
+            word_start = False
+            index += 1
+            continue
+        if char == "#" and word_start:
+            has_comment = True
+            newline = command.find("\n", index)
+            if newline == -1:
+                break
+            index = newline + 1
+            word_start = True
+            continue
+        if char == "|":
+            next_char = command[index + 1] if index + 1 < len(command) else ""
+            if next_char == "|":
+                after = command[index + 2] if index + 2 < len(command) else ""
+                if after in ("|", "&"):
+                    has_ambiguous_pipe = True
+                    has_unsupported_operator = True
+                or_operators += 1
+                index += 2
+                word_start = True
+                continue
+            if next_char == "&":
+                has_ambiguous_pipe = True
+                has_unsupported_operator = True
+                index += 2
+                word_start = True
+                continue
+            pipes += 1
+            index += 1
+            word_start = True
+            continue
+        if char in _PIPELINE_SHELL_OPERATORS:
+            has_unsupported_operator = True
+            index += 1
+            word_start = True
+            continue
+        if char == "$" and index + 1 < len(command) and command[index + 1] == "(":
+            has_unsupported_operator = True
+            index += 2
+            word_start = True
+            continue
+        word_start = char.isspace()
+        index += 1
+    return _ShellSyntax(
+        pipes,
+        or_operators,
+        has_comment,
+        has_ambiguous_pipe,
+        has_unsupported_operator,
+    )
+
+
+def _token_mentions_kube(token: str) -> bool:
+    if _ASSIGNMENT_RE.match(token):
+        return False
+    return bool(re.search(r"(?<![\w.-])(?:kubectl|oc)(?![\w.-])", token))
+
+
+def _stage_command_index(tokens: list[str]) -> int:
+    index = 0
+    if tokens and tokens[0] == "timeout" and len(tokens) >= 3:
+        index = 2
+    while index < len(tokens) and _ASSIGNMENT_RE.match(tokens[index]):
+        index += 1
+    return index
+
+
+def _unquote_flag_value(value: str) -> str:
+    try:
+        parsed = shlex.split(value)
+    except ValueError:
+        return value
+    if len(parsed) == 1:
+        return parsed[0]
+    return value
+
+
+def _flag_occurrences(tokens: list[str], flag: str) -> list[str | None]:
+    occurrences: list[str | None] = []
+    index = 0
+    while index < len(tokens):
+        token = _unquote_flag_value(tokens[index])
+        if token == flag:
+            if index + 1 < len(tokens):
+                occurrences.append(_unquote_flag_value(tokens[index + 1]))
+                index += 2
+                continue
+            occurrences.append(None)
+        elif token.startswith(flag + "="):
+            occurrences.append(token[len(flag) + 1 :])
+        index += 1
+    return occurrences
+
+
+def _rewrite_pipeline_destination(
+    command: str, destination_args: list[str]
+) -> tuple[str | None, str]:
+    tokens = shell_words(command)
+    if not tokens:
+        return command, ""
+    syntax = _scan_shell(command)
+    mentions_kube = any(_token_mentions_kube(token) for token in tokens)
+    if syntax.pipes == 0:
+        if syntax.has_ambiguous_pipe and mentions_kube:
+            return None, "Unsupported shell pipeline: destination cannot be preserved"
+        return command, ""
+    if syntax.has_comment and mentions_kube:
+        return None, "Unsupported shell pipeline: unquoted shell comment"
+    if syntax.or_operators:
+        return None, "Unsupported shell pipeline: shell operators cannot be preserved"
+    if mentions_kube and syntax.has_unsupported_operator:
+        return None, "Unsupported shell pipeline: shell operators cannot be preserved"
+    pipe_tokens = sum(token == "|" for token in tokens)
+    if mentions_kube and pipe_tokens != syntax.pipes:
+        return None, "Unsupported shell pipeline: destination cannot be preserved"
+    stages: list[list[str]] = [[]]
+    for token in tokens:
+        if token == "|":
+            stages.append([])
+        else:
+            stages[-1].append(token)
+    if any(not stage for stage in stages):
+        return None, "Unsupported shell pipeline: empty stage"
+    has_kube = False
+    for stage in stages:
+        command_index = _stage_command_index(stage)
+        if command_index >= len(stage):
+            return None, "Unsupported shell pipeline: missing command"
+        command_name = stage[command_index].rsplit("/", 1)[-1]
+        if command_name in _KUBE_BINARIES:
+            has_kube = True
+            continue
+        if any(_token_mentions_kube(token) for token in stage):
+            return (
+                None,
+                "Unsupported shell pipeline: kubectl is not a pipeline stage command",
+            )
+    if not has_kube:
+        return command, ""
+    flags: list[tuple[str, str]] = []
+    for index in range(0, len(destination_args) - 1, 2):
+        flags.append((destination_args[index], destination_args[index + 1]))
+    rewrites: list[tuple[list[str], int, list[str]]] = []
+    for stage in stages:
+        command_index = _stage_command_index(stage)
+        command_name = stage[command_index].rsplit("/", 1)[-1]
+        if command_name not in _KUBE_BINARIES:
+            continue
+        insertions: list[str] = []
+        for flag, value in flags:
+            occurrences = _flag_occurrences(stage, flag)
+            if not occurrences:
+                insertions.extend([flag, shlex.quote(value)])
+                continue
+            if any(existing is None for existing in occurrences):
+                return None, f"Unsupported shell pipeline: missing value for {flag}"
+            if any(existing != value for existing in occurrences):
+                return None, f"Unsupported shell pipeline: conflicting {flag}"
+        if insertions:
+            rewrites.append((stage, command_index, insertions))
+    for stage, command_index, insertions in rewrites:
+        stage[command_index + 1 : command_index + 1] = insertions
+    return " | ".join(" ".join(stage) for stage in stages), ""
 
 
 @dataclass
@@ -143,6 +353,12 @@ class CommandExecutor:
                 )
             )
 
+    def preserve_pipeline_destination(self, command: str) -> tuple[str | None, str]:
+        destination_args = self._kubeconfig_args()
+        if not destination_args:
+            return command, ""
+        return _rewrite_pipeline_destination(command, destination_args)
+
     def execute(  # pylint: disable=too-many-arguments
         self,
         cmd: str | list[str],
@@ -167,6 +383,11 @@ class CommandExecutor:
         runtime). It is not replayed on retries other than as given.
         """
         cmd_str = " ".join(cmd) if isinstance(cmd, list) else cmd
+        preserved, error = self.preserve_pipeline_destination(cmd_str)
+        if preserved is None:
+            self.logger.log_error(error)
+            return CommandResult(command=cmd_str, exit_code=1, stderr=error)
+        cmd_str = preserved
         timestamp = int(time.time() * 1e9)
 
         if self.dry_run and not force:
@@ -312,11 +533,16 @@ class CommandExecutor:
         """
         parts = ["timeout", str(timeout)] if timeout else []
         parts.append(self._kube_bin)
-        parts.extend(self._kubeconfig_args())
+        parts.extend(shlex.quote(part) for part in self._kubeconfig_args())
         if namespace:
             parts.extend(["--namespace", namespace])
         parts.extend(args)
-        return self.execute(" ".join(parts), check=check, force=force)
+        command = " ".join(parts)
+        preserved, error = self.preserve_pipeline_destination(command)
+        if preserved is None:
+            self.logger.log_error(error)
+            return CommandResult(command=command, exit_code=1, stderr=error)
+        return self.execute(preserved, check=check, force=force)
 
     def kube_exec(
         self,
@@ -370,7 +596,7 @@ class CommandExecutor:
     def helm(self, *args: str, check: bool = True) -> CommandResult:
         """Execute a helm command with auto-injected kubeconfig flags."""
         parts = ["helm"]
-        parts.extend(self._kubeconfig_args())
+        parts.extend(shlex.quote(part) for part in self._kubeconfig_args())
         parts.extend(args)
         return self.execute(" ".join(parts), check=check)
 
