@@ -3,6 +3,7 @@
 import sys
 
 from llmdbenchmark.executor.step_executor import StepExecutor
+from llmdbenchmark.kustomize.guides import guide_label_name
 from llmdbenchmark.parser.cli_overrides import GLOBAL_SELECTOR
 from llmdbenchmark.update import (
     COMPONENT_STEPS,
@@ -198,7 +199,7 @@ def _workload_probe(methods: set[str], info: dict) -> list[str] | None:
         return ["deployment", "-l", f"app=fma-requester-{label}"]
     guide = info.get("kustomize_guide")
     if "kustomize" in methods and guide:
-        return ["pods", "-l", f"llm-d.ai/guide={guide.split('/')[-1]}"]
+        return ["pods", "-l", f"llm-d.ai/guide={guide_label_name(guide)}"]
     return None
 
 

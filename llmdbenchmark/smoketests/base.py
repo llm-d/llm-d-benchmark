@@ -8,7 +8,11 @@ from pathlib import Path
 
 from llmdbenchmark.executor.command import CommandExecutor
 from llmdbenchmark.executor.context import ExecutionContext
-from llmdbenchmark.kustomize.guides import is_fma_guide
+from llmdbenchmark.kustomize.guides import (
+    guide_label_name,
+    is_fma_guide,
+    is_pd_disaggregation_guide,
+)
 from llmdbenchmark.smoketests.autoscaling import (
     ScaleTarget,
     discover_scale_targets,
@@ -239,7 +243,7 @@ class BaseSmoketest:
 
         # 1. Check pods running for each configured role
         if is_kustomize:
-            if guide_name == "pd-disaggregation" or (
+            if is_pd_disaggregation_guide(guide_name) or (
                 guide_name == "wide-ep" and not self._is_xpu_ci_wide_ep(plan_config)
             ):
                 roles_to_check = [("prefill", "prefill"), ("decode", "decode")]
@@ -845,7 +849,7 @@ class BaseSmoketest:
         """A label selector matching this stack's serving workloads' pods."""
         guide_name = _nested_get(plan_config, "kustomize", "guideName") or ""
         if "kustomize" in (context.deployed_methods or []) and guide_name:
-            return f"llm-d.ai/guide={guide_name.split('/')[-1]}"
+            return f"llm-d.ai/guide={guide_label_name(guide_name)}"
         model_id_label = _model_id_label(plan_config)
         return f"llm-d.ai/model={model_id_label}" if model_id_label else ""
 
@@ -2748,7 +2752,7 @@ def guide_role_selector(guide_name: str, role: str | None) -> str:
 
     A decode check matches every role in GUIDE_DECODE_ROLES.
     """
-    selector = f"llm-d.ai/guide={guide_name.split('/')[-1]}"
+    selector = f"llm-d.ai/guide={guide_label_name(guide_name)}"
     if role is None:
         return selector
     if role == "decode":
