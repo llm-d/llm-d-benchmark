@@ -1236,6 +1236,20 @@ def _execute_teardown(args, logger, render_plan_errors):
     )
 
 
+def _require_existing_experiments_file(experiments_file: str | None) -> None:
+    """Fail closed when ``--experiments`` names a missing file.
+
+    The run step used to skip a missing file and execute the original
+    workload profile. A missing path is now an error. Omitting
+    ``--experiments`` is unchanged.
+    """
+    if experiments_file and not Path(experiments_file).is_file():
+        raise PhaseError(
+            f"--experiments file not found: {experiments_file}. "
+            "Refusing to fall back to a single benchmark run."
+        )
+
+
 def _do_run(args, logger, render_plan_errors, experiment_file_override=None):
     """Core run logic. Returns (context, result). Raises PhaseError on failure."""
     from llmdbenchmark.run.steps import get_run_steps
@@ -1270,6 +1284,7 @@ def _do_run(args, logger, render_plan_errors, experiment_file_override=None):
         )
 
     experiments_file = experiment_file_override or getattr(args, "experiments", None)
+    _require_existing_experiments_file(experiments_file)
 
     # Honor the top-level ``reset_caches`` key in the experiment YAML. When
     # set, step_07 POSTs the vLLM cache-reset endpoints (prefix/mm/encoder)

@@ -11,10 +11,20 @@ breaking an older reader.
 
 from __future__ import annotations
 
+import math
 from enum import StrEnum
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Discriminator, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Discriminator,
+    Field,
+    StrictFloat,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 
 from llmdbenchmark.analysis.benchmark_report.base import UNITS_GEN_LATENCY, UNITS_TIME
 
@@ -245,6 +255,148 @@ class AgentRenderedRunCommand(BaseModel):
 
     argv: list[str]
     rendered: str
+
+
+###############################################################################
+# Load and token-shape sweeps
+###############################################################################
+
+# A conservative cap so a product of caller-supplied levels cannot silently
+# request hundreds of in-cluster benchmark treatments.
+MAX_SWEEP_TREATMENTS = 64
+
+
+def _normalized_levels(value: Any, *, integer: bool) -> list[int | float]:
+    """Reject empty, non-numeric, non-positive, or duplicate levels.
+
+    Integral floats such as ``2.0`` become ``2`` so that ``[2, 2.0]`` is a
+    duplicate and equivalent inputs hash to the same sweep id. Caller order
+    is otherwise preserved.
+    """
+    if not isinstance(value, (list, tuple)) or not value:
+        raise ValueError("expected a non-empty list of levels")
+    out: list[int | float] = []
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise ValueError(f"level {item!r} is not a number")
+        if isinstance(item, float) and not math.isfinite(item):
+            raise ValueError(f"level {item!r} is not finite")
+        if item <= 0:
+            raise ValueError(f"level {item!r} must be > 0")
+        if isinstance(item, float) and item.is_integer():
+            item = int(item)
+        if integer and not isinstance(item, int):
+            raise ValueError(f"level {item!r} must be an integer")
+        out.append(item)
+    if len(set(out)) != len(out):
+        raise ValueError("levels must be unique")
+    return out
+
+
+class LoadSweep(BaseModel):
+    """A request-rate or concurrency sweep. The two kinds are not
+    interchangeable: the selected profile must already use that load mode."""
+
+    model_config = STRICT
+
+    kind: Literal["request_rate", "concurrency"]
+    levels: list[StrictInt | StrictFloat]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check_levels(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "levels" in data:
+            data = {
+                **data,
+                "levels": _normalized_levels(
+                    data["levels"], integer=data.get("kind") == "concurrency"
+                ),
+            }
+        return data
+
+
+class TokenShapeSweep(BaseModel):
+    """An explicit token-length sweep. Omitted sides stay at the profile
+    default; at least one side must be supplied."""
+
+    model_config = STRICT
+
+    input_tokens: list[StrictInt] | None = None
+    output_tokens: list[StrictInt] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check_levels(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        for key in ("input_tokens", "output_tokens"):
+            if data.get(key) is not None:
+                data[key] = _normalized_levels(data[key], integer=True)
+        return data
+
+    @model_validator(mode="after")
+    def _require_a_side(self) -> TokenShapeSweep:
+        if self.input_tokens is None and self.output_tokens is None:
+            raise ValueError("token_shape must set input_tokens or output_tokens")
+        return self
+
+
+class SweepConfig(BaseModel):
+    """Caller-supplied sweep dimensions. Token-shape sweeps are never
+    implied by a load sweep."""
+
+    model_config = STRICT
+
+    load: LoadSweep | None = None
+    token_shape: TokenShapeSweep | None = None
+
+    @model_validator(mode="after")
+    def _require_bounded_product(self) -> SweepConfig:
+        lengths: list[int] = []
+        if self.load is not None:
+            lengths.append(len(self.load.levels))
+        if self.token_shape is not None:
+            if self.token_shape.input_tokens is not None:
+                lengths.append(len(self.token_shape.input_tokens))
+            if self.token_shape.output_tokens is not None:
+                lengths.append(len(self.token_shape.output_tokens))
+        if not lengths:
+            raise ValueError("sweep must set load or token_shape")
+        count = math.prod(lengths)
+        if count > MAX_SWEEP_TREATMENTS:
+            raise ValueError(
+                f"sweep would generate {count} treatments, above the "
+                f"{MAX_SWEEP_TREATMENTS} limit"
+            )
+        return self
+
+
+class SweepFactor(BaseModel):
+    """One sweep dimension after it has been mapped onto a profile field."""
+
+    model_config = READER
+
+    name: Literal["request_rate", "concurrency", "input_tokens", "output_tokens"]
+    key: str
+    unit: Literal["requests/s", "requests", "tokens"]
+    levels: list[int | float]
+
+
+class SweepOutput(BaseModel):
+    """The result of ``generate_sweep()``: run-treatment overrides, or
+    diagnostics when the selected profile cannot express the request."""
+
+    model_config = READER
+
+    agent_artifact_version: Literal["1"] = "1"
+    sweep_id: str
+    recommendation_id: str
+    harness: str
+    workload_profile: str
+    factors: list[SweepFactor]
+    treatments: list[dict[str, Any]]
+    diagnostics: list[Diagnostic]
 
 
 ###############################################################################
