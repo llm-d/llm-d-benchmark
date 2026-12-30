@@ -101,7 +101,7 @@ With `metricType: AverageValue` the HPA computes `ceil(value / threshold)`, so t
 
 ## Compare scaling strategies with it
 
-Give `run` the measured R, and each run of an autoscaled stack (KEDA, WVA or FMA) writes
+Give `run` the measured R, and each run of a stack with `eppKedaSaturation`, WVA or FMA enabled writes
 `autoscaling-efficiency.txt` / `.json` to `results/<experiment>/`. `run` renders its own plan, so R set
 only at standup (as `make pending-aware-standup` does) does not reach it:
 
@@ -110,7 +110,8 @@ llmdbenchmark --spec guides/<guide> run -p <ns> --monitoring \
     --set eppKedaSaturation.scaledObject.servingCapacity=1.8
 ```
 
-For a fixed pool, or any run that already finished, compute it from the results directory:
+For a fixed pool, a stack scaled only by `keda.scaledObjects`, or any run that already finished, compute it
+from the results directory:
 
 ```bash
 python -m llmdbenchmark.run.autoscaling_efficiency <workspace>/results \
@@ -140,6 +141,11 @@ strategy is measured against the same number:
 - It needs `--monitoring` for the replica counts, but no Prometheus or Thanos. Arrivals are the
   scheduled rate of `poisson` and `constant` stages. Other load types use the measured sends, which come
   from inference-perf only; `arrivals` in the JSON says which was used.
+- If the load generator cannot keep to the schedule, the pool gets less load than the demand says, and the
+  run does not compare with others. inference-perf keeps at most `load.num_workers` x
+  `load.worker_max_concurrency` requests in flight, so a pool that is far too small can cause this. The report
+  names each stage whose requests went out late by more than 10% of its duration (p99), also in
+  `lateSendSeconds` in the JSON.
 - The run ends with its last stage. To include the scale-down, end the load with a low-rate stage that
   is longer than the scale-down takes.
 - Replica counts are sampled every 15 s, so each scaling step can be off by that much, and a shorter peak

@@ -8,6 +8,8 @@ Behavior under test:
   is called out;
 - each role of a prefill/decode stack is measured on its own, with its own
   accelerator count;
+- a stage whose requests went out well behind schedule is called out, because the
+  pool did not get the load its demand is computed from;
 - the harness pods of one treatment add their load up, never mix with another
   treatment's, and the two reports of a session-replay stage count once;
 - a run that cannot be measured says why instead of reporting zeros;
@@ -246,6 +248,45 @@ def test_closed_loop_load_is_flagged(tmp_path):
         load_generator={"loop": "closed"},
     )
     assert "Closed-loop" in _explained(tmp_path)
+
+
+def _delays(**p99):
+    """Stage summaries as load_series writes them; every report has all stages."""
+    delays = {k.removeprefix("s"): {"max": v, "p99": v} for k, v in p99.items()}
+    return {"loop": "open", "schedule_delay_seconds": delays}
+
+
+def test_a_stage_sent_late_is_called_out(tmp_path):
+    # Stage 0 is 5 s behind over 100 s, stage 1 is 86 s behind over 90 s.
+    stages = [(0, 100, 2, 100), (100, 300, 8, 90)]
+    pool = [_pool([(0, 2)])]
+    _write(tmp_path, stages, pool, load_generator=_delays(s0=5.0, s1=85.73), pod=1)
+    _write(tmp_path, stages, pool, load_generator=_delays(s0=5.0, s1=60.0), pod=2)
+    text = _explained(tmp_path)
+    assert "fell behind its schedule (stage 1 by 85.7s, p99)" in text
+    report = json.loads((tmp_path / "autoscaling-efficiency.json").read_text())
+    assert report["runs"][0]["lateSendSeconds"] == {"stage 1": 85.7}
+    # Demand stays what was scheduled, the same for every strategy.
+    assert report["runs"][0]["pools"][0]["peakDemand"] == 16
+
+
+@pytest.mark.parametrize(
+    ("load", "load_generator"),
+    [
+        ({}, _delays(s0=10.0)),  # at the limit
+        ({}, {"loop": "open", "schedule_delay_seconds": None}),
+        ({}, _delays(s0=None)),
+        # Demand is what was really sent, so late sends do not distort it.
+        ({"type": "trace_replay"}, _delays(s0=80.0)),
+    ],
+)
+def test_sends_on_schedule_or_measured_are_not_called_out(
+    tmp_path, load, load_generator
+):
+    components = [_pool([(0, 2)]), _sends([(0, 60), (30, 60), (60, 60), (90, 20)])]
+    stages = [(0, 100, 2, 100)]
+    _write(tmp_path, stages, components, load, load_generator=load_generator)
+    assert "!" not in _explained(tmp_path)
 
 
 def test_the_dry_run_shadow_is_not_part_of_the_pool(tmp_path):

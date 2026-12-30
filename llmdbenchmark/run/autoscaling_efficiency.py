@@ -23,7 +23,9 @@ bottleneck needs less than that, and its idle time is a lower bound.
 
 Arrivals are the scheduled rate of a ``poisson`` or ``constant`` stage. The sends
 measured in 30 s bins would add noise to it, and the noisiest bin would set the
-peak. Other load types have no scheduled rate and use the measured sends.
+peak. Other load types have no scheduled rate and use the measured sends. A load
+generator that reaches its concurrency limit sends later than scheduled, so the
+pool gets less than this demand. Such stages are named in the output.
 
 Replicas catching up are not idle. Arrivals above capacity (ready x R) queue, and
 until that backlog is served every Ready replica counts as busy, also after the
@@ -61,6 +63,8 @@ LOAD_COMPONENT_ID = "inference-perf"
 DRY_RUN_SUFFIX = "(autoscaling dry-run)"
 PREFILL_POOL = "prefill-engine"
 OUTPUT_STEM = "autoscaling-efficiency"
+# A stage is late once its p99 send delay passes this fraction of its duration.
+LATE_FRACTION = 0.1
 
 
 class NotMeasurable(ValueError):
@@ -100,6 +104,8 @@ class Run:
     models: set[str] = field(default_factory=set)
     measured_arrivals: bool = False  # some stage had no scheduled rate
     closed_loop: bool = False
+    # stage -> p99 seconds its sends were behind schedule, late stages only
+    late: dict[int, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -142,6 +148,12 @@ def _scheduled_rate(report: dict, stage: int) -> tuple[float, float] | None:
     if rate is None or duration is None:
         return None
     return float(rate), float(duration)
+
+
+def _send_delay(load_generator: dict, stage: int) -> float:
+    """p99 seconds between a request's scheduled and actual send, 0 if unknown."""
+    delays = load_generator.get("schedule_delay_seconds") or {}
+    return float((delays.get(str(stage)) or {}).get("p99") or 0)
 
 
 def _measured_rates(
@@ -194,14 +206,18 @@ def _add_stage(run: Run, stage: int, report: dict) -> None:
     run.stages[stage] = (min(known[0], start), max(known[1], end))
 
     components = obs.get("components") or []
+    load_generator = obs.get("load_generator") or {}
     if scheduled := _scheduled_rate(report, stage):
         rate, duration = scheduled
         run.arrivals.append((start, min(end, start + duration), rate))
+        delay = _send_delay(load_generator, stage)
+        if delay > LATE_FRACTION * duration:
+            run.late[stage] = max(delay, run.late.get(stage, 0.0))
     else:
         run.arrivals += _measured_rates(components, stage, end)
         run.measured_arrivals = True
     _add_replicas(run, components)
-    if (obs.get("load_generator") or {}).get("loop") == "closed":
+    if load_generator.get("loop") == "closed":
         run.closed_loop = True
     for status in (obs.get("replica_status") or {}).get("controllers") or []:
         run.models.add(status.get("model") or "")
@@ -376,6 +392,15 @@ def explain(report: dict) -> str:
                 "  ! Closed-loop load slows down with the pool, so demand is what the "
                 "pool let through, not what was asked for"
             )
+        if run["lateSendSeconds"]:
+            late = ", ".join(
+                f"{k} by {v:g}s" for k, v in run["lateSendSeconds"].items()
+            )
+            lines.append(
+                f"  ! The load generator fell behind its schedule ({late}, p99), so "
+                "the pool got less load than the demand below. Do not compare this "
+                "run; raise load.worker_max_concurrency"
+            )
         for pool in run["pools"]:
             lines += _explain_pool(pool)
     lines += [
@@ -452,6 +477,10 @@ def write_efficiency(
                 "experiment": exp_id,
                 "arrivals": "measured" if run.measured_arrivals else "scheduled",
                 "closedLoop": run.closed_loop,
+                "lateSendSeconds": {
+                    f"stage {stage}": round(delay, 1)
+                    for stage, delay in sorted(run.late.items())
+                },
                 "pools": measure(run, capacity, accelerators),
             }
         )
