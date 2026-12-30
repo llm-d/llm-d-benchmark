@@ -632,43 +632,47 @@ class RenderProfilesStep(Step):
 
         # --experiments file takes precedence
         if context.experiment_treatments_file:
+            exp_path = Path(context.experiment_treatments_file)
+            if not exp_path.is_file():
+                raise ValueError(
+                    f"Experiments file not found: {exp_path}. "
+                    "Refusing to fall back to the original workload profile."
+                )
             groups = read_treatment_groups(context.experiment_treatments_file)
             if groups:
                 context.treatment_groups = groups
                 return [t for group in groups for t in group.treatments]
 
-            exp_path = Path(context.experiment_treatments_file)
-            if exp_path.exists():
-                with open(exp_path, encoding="utf-8") as f:
-                    exp_data = yaml.safe_load(f)
-                if isinstance(exp_data, dict):
-                    constants: dict[str, Any] = {}
-                    raw_constants = exp_data.get("constants")
-                    if isinstance(raw_constants, dict):
-                        constants = {str(k): v for k, v in raw_constants.items()}
+            with open(exp_path, encoding="utf-8") as f:
+                exp_data = yaml.safe_load(f)
+            if isinstance(exp_data, dict):
+                constants: dict[str, Any] = {}
+                raw_constants = exp_data.get("constants")
+                if isinstance(raw_constants, dict):
+                    constants = {str(k): v for k, v in raw_constants.items()}
 
-                    # Look for 'treatments' or 'run' key
-                    raw = exp_data.get("treatments") or exp_data.get("run", [])
-                    if isinstance(raw, list):
-                        for i, item in enumerate(raw):
-                            if isinstance(item, dict):
-                                # Constants first, then treatment overrides
-                                overrides = dict(constants)
-                                overrides.update(
-                                    {
-                                        str(k): v
-                                        for k, v in item.items()
-                                        if k not in {"name", "profile"}
-                                    }
-                                )
-                                treatment = {
-                                    "name": item.get("name", f"t{i}"),
-                                    "overrides": overrides,
+                # Look for 'treatments' or 'run' key
+                raw = exp_data.get("treatments") or exp_data.get("run", [])
+                if isinstance(raw, list):
+                    for i, item in enumerate(raw):
+                        if isinstance(item, dict):
+                            # Constants first, then treatment overrides
+                            overrides = dict(constants)
+                            overrides.update(
+                                {
+                                    str(k): v
+                                    for k, v in item.items()
+                                    if k not in {"name", "profile"}
                                 }
-                                if item.get("profile"):
-                                    treatment["profile"] = str(item["profile"])
-                                treatments.append(treatment)
-                return treatments
+                            )
+                            treatment = {
+                                "name": item.get("name", f"t{i}"),
+                                "overrides": overrides,
+                            }
+                            if item.get("profile"):
+                                treatment["profile"] = str(item["profile"])
+                            treatments.append(treatment)
+            return treatments
 
         # --overrides creates a single treatment. Values are parsed as YAML,
         # same as --set, so a map or list value works too.

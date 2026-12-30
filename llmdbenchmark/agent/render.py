@@ -2,7 +2,8 @@
 
 Neither function calls Kubernetes. Both are pure: given a Recommendation
 Output and Execution Facts, they produce data structures a caller may
-submit, dump, or inspect.
+submit, dump, or inspect. An optional sweep adds ``--experiments`` to the
+run command; the Job manifest reuses that argv.
 """
 
 from __future__ import annotations
@@ -17,7 +18,9 @@ from llmdbenchmark.agent.facts import (
     RecommendationOutput,
     SecretEnvReference,
     SecretFileReference,
+    SweepOutput,
 )
+from llmdbenchmark.agent.sweep import require_usable_sweep
 
 _LABEL_PREFIX = "llmdbenchmark.llm-d.ai"
 
@@ -62,12 +65,48 @@ def _argv(
     return argv
 
 
+def sweep_experiments_path(execution_facts: ExecutionFacts) -> str:
+    """Container path of the sweep file written under the workspace volume."""
+    mount = execution_facts.benchmark_workspace_volume.mount_path.rstrip("/")
+    return f"{mount}/agent-sessions/{execution_facts.benchmark_session_id}/sweep.yaml"
+
+
+def _require_experiments_path(path: str) -> str:
+    """Return a non-empty experiments path.
+
+    Existence is checked at run time, not here: the path may refer to a
+    filesystem that exists only inside the benchmark container.
+    """
+    if not path or path.startswith("-"):
+        raise ValueError("experiments path must be a non-empty file path")
+    return path
+
+
 def render_run_command(
     recommendation: RecommendationOutput,
     execution_facts: ExecutionFacts,
+    *,
+    sweep: SweepOutput | None = None,
+    experiments_file: str | None = None,
 ) -> AgentRenderedRunCommand:
-    """Render the Agent-Rendered Run Command."""
+    """Render the Agent-Rendered Run Command.
+
+    Passing ``sweep`` appends ``--experiments``. ``experiments_file`` is the
+    in-container path of that file; the default is
+    ``sweep_experiments_path(execution_facts)``. A sweep with no treatments
+    is rejected so a failed generation cannot be rendered as a single run.
+    """
     argv = _argv(recommendation, execution_facts)
+    if sweep is not None:
+        require_usable_sweep(sweep, recommendation)
+        argv += [
+            "--experiments",
+            _require_experiments_path(
+                experiments_file or sweep_experiments_path(execution_facts)
+            ),
+        ]
+    elif experiments_file is not None:
+        raise ValueError("experiments_file requires a sweep")
     return AgentRenderedRunCommand(argv=argv, rendered=shlex.join(argv))
 
 

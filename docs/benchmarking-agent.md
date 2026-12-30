@@ -3,8 +3,8 @@
 `llmdbenchmark/agent/` is the first slice of a Benchmarking Agent MVP for
 Run-Only Benchmark Sessions, tracked in
 [#1058](https://github.com/llm-d/llm-d-benchmark/issues/1058). It is a
-library-level Python package: four pure functions plus one versioned YAML
-map. There is no CLI subcommand, no FastAPI service, no database, and no
+library-level Python package: recommendation, rendering, scoring, and
+sweep generation, plus one versioned YAML map. There is no CLI subcommand, no FastAPI service, no database, and no
 Kubernetes client anywhere in the package. Everything it produces is a
 plain Python object, a `dict`, or a file the caller writes -- submitting a
 rendered manifest to a real cluster, watching it, and collecting its
@@ -80,6 +80,12 @@ to `<session_root>/<Benchmark Session ID>/`:
   Command, as a copy-pasteable string and as an argv list.
 - `benchmark-job.yaml` -- the `batch/v1` Job manifest.
 - `slo-goodput.yaml` -- only written when a `SloGoodput` is supplied.
+- `sweep.yaml` -- only written when a usable `SweepOutput` is supplied.
+  The run command must match the recommendation, execution facts, and
+  sweep, carry `--experiments` with a non-empty path, and agree with the
+  Job manifest argv. These checks run before any session file is written.
+  The renderer does not check whether that path exists: it may refer to a
+  filesystem inside the benchmark container.
 
 `session_root` has no default. The PRD is explicit that it is not the
 workspace root, but does not name a path, so the caller supplies one.
@@ -204,6 +210,115 @@ the maximum `output_token_rate.mean` among the reports that passed all
 gates -- one function's choice of aggregation, not something the PRD
 specifies, and flagged here as a second open question.
 
+## Load and Token-Shape Sweeps
+
+`generate_sweep(recommendation, sweep)` turns a harness-agnostic
+`SweepConfig` into run-treatment overrides for the profile that
+`recommend()` already selected. Load sweeps are optional. Token-shape
+sweeps happen only when `token_shape` is set. The function does not
+invent levels: the caller supplies every rate, concurrency, and token
+count.
+
+```python
+from llmdbenchmark.agent import (
+    LoadSweep,
+    SweepConfig,
+    TokenShapeSweep,
+    generate_sweep,
+    recommend,
+    render_run_command,
+    RecommendationFacts,
+    WorkloadIntent,
+)
+
+recommendation = recommend(
+    RecommendationFacts(workload_intent=WorkloadIntent.BATCH_THROUGHPUT)
+)
+sweep = generate_sweep(
+    recommendation,
+    SweepConfig(
+        load=LoadSweep(kind="request_rate", levels=[1, 2]),
+        token_shape=TokenShapeSweep(input_tokens=[512]),
+    ),
+)
+# execution_facts is the same ExecutionFacts used in the worked example.
+run_command = render_run_command(recommendation, execution_facts, sweep=sweep)
+```
+
+The same input always produces the same treatment order and the same
+`sweep_id`. The ID includes the selected harness and workload profile, so
+a fallback profile does not reuse the primary profile's sweep ID.
+Dimensions expand as a full factorial, in the order load,
+input tokens, output tokens. A request that would produce more than 64
+treatments is rejected when the `SweepConfig` is constructed, and
+`generate_sweep()` revalidates the complete configuration so an in-place
+edit such as `levels.extend(...)` cannot bypass that limit. The caller's
+`SweepConfig` is not modified.
+
+A sweep can be attached only when its recommendation ID, harness, and
+workload profile all match the recommendation. The recommendation ID
+alone is not enough: Batch Throughput can keep the same ID after falling
+back from `summarization_synthetic.yaml` to `sanity_concurrent.yaml`.
+Sweeps that carry error diagnostics are rejected.
+
+Supported combinations:
+
+| Harness | Load | Token shape |
+| --- | --- | --- |
+| `inference-perf` | `request_rate` on `constant`/`poisson` profiles; `concurrency` on `concurrent` profiles | `random`/`synthetic` distributions, or `shared_prefix` `question_len`/`output_len` |
+| `guidellm` | `request_rate` via `spec.profile.rate`; `concurrency` via `spec.profile.streams` | one `synthetic_text` entry's `prompt_tokens` / `output_tokens` |
+
+Request rate and concurrency are not interchangeable. A profile that
+already uses one load mode is not rewritten into the other. Other
+harnesses, including `vllm-benchmark`, return `unsupported_harness`.
+
+Token-shape sweeps use a fixed length. For `shared_prefix`, the input
+length is `question_len` and does not include `system_prompt_len`. An
+inference-perf concurrency sweep keeps the first stage's
+requests-per-concurrency ratio by scaling `num_requests`. A load-only
+sweep runs one stage per treatment.
+
+Invalid levels raise `ValidationError`. A valid request that the selected
+profile cannot express returns a `SweepOutput` with no treatments and an
+error diagnostic: `invalid_recommendation`, `unsupported_harness`,
+`invalid_workload_profile`, `unsupported_load_profile`,
+`unsupported_data_profile`, `override_key_not_found`, or
+`override_not_applied`. Treatment names keep ordinary values such as
+`rate1`, `rate0p5`, and `conc4`, and they keep enough floating-point
+precision that distinct levels stay distinct, including values such as
+`1.0000001` and `0.0000001`. Names stay Kubernetes-safe and at most 56
+characters.
+
+A fixed `load.num_workers` or `spec.profile.max_concurrency` can add the
+warning `fixed_worker_capacity` without dropping the treatments. That
+warning is about a configured setting, not a measured harness capacity.
+inference-perf v0.7.1 splits a stage's concurrency across workers in
+`_set_worker_concurrency()`, so `num_workers * worker_max_concurrency` is
+not a hard cap, and the profile's original request rate is not evidence
+of the load the harness can actually reach. The requested sweep level is
+the configured workload; whether the harness achieves it is a runtime
+question this generator does not answer.
+
+`render_run_command(..., sweep=sweep)` appends `--experiments` with the
+in-container path
+`<mount_path>/agent-sessions/<session_id>/sweep.yaml`. Pass
+`experiments_file` to use a different in-container path. The caller must
+place the written `sweep.yaml` at that path. `llmdbenchmark run` and
+profile rendering now fail if `--experiments` names a missing file,
+instead of running the original workload profile. Setup-only experiment
+files remain valid: the file must exist, and a file with no run
+treatments still renders the selected profile as a single run. This
+package does not upload the file.
+
+The generated file contains `experiment`, informational `design`, and
+`treatments` only. It never contains `setup` treatments, so a sweep
+changes workload parameters and leaves the serving stack alone.
+
+Known limits: the generator does not check the model's maximum context
+length, does not change a profile's load mode, and does not support
+trace replay, ShareGPT, multi-turn, or guidellm profiles that carry a
+top-level `benchmarks` list.
+
 ## Run-Only Benchmark RBAC (documented, not rendered)
 
 This slice does not render a `Role`/`RoleBinding`. The permission set a
@@ -223,12 +338,6 @@ later slice, or is documentation-only sufficient for the MVP?
 
 ## What this slice deliberately does not do
 
-- No Load Sweeps, Token-Shape Sweeps, or Run-Treatment Sweep generation.
-  The override key needed to vary load is harness-specific (`load.stages[N].rate`
-  for inference-perf, `rate` for guidellm, `max-concurrency` for
-  vllm-benchmark) and a wrong key silently no-ops through
-  `profile_renderer.apply_overrides`. No field on any model in this slice
-  names a sweep, so a later slice can add one without a migration.
 - No rendered Run-Treatment RBAC YAML (see above).
 - No Kubernetes API calls of any kind. `import llmdbenchmark.agent` never
   puts `kubernetes` in `sys.modules`.
@@ -238,9 +347,10 @@ later slice, or is documentation-only sufficient for the MVP?
 
 ## Testing
 
-`tests/test_agent_recommend.py`, `tests/test_agent_render.py`, and
-`tests/test_agent_score.py` are offline, exercise only the public API, and
-pass under `python -m pytest tests/test_agent_*.py -q`. They do not
+`tests/test_agent_recommend.py`, `tests/test_agent_render.py`,
+`tests/test_agent_score.py`, and `tests/test_agent_sweep.py` are offline,
+exercise only the public API, and pass under
+`python -m pytest tests/test_agent_*.py -q`. They do not
 exercise a live cluster, a GPU, or a model endpoint, and none of that is
 claimed. `python -m pytest tests/ -x -q` does not currently complete on
 this checkout for reasons unrelated to this package
