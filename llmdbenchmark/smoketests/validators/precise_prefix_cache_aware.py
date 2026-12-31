@@ -1,8 +1,12 @@
 """Validator for the precise-prefix-cache-routing well-lit path."""
 
+import json
+import time
 from pathlib import Path
 
+from llmdbenchmark.executor.command import CommandExecutor
 from llmdbenchmark.executor.context import ExecutionContext
+from llmdbenchmark.experiment.bands import find_endpoint_picker_config
 from llmdbenchmark.smoketests.base import BaseSmoketest, _load_config, _nested_get
 from llmdbenchmark.smoketests.report import CheckResult, SmoketestReport
 
@@ -120,6 +124,7 @@ class PrecisePrefixCacheAwareValidator(BaseSmoketest):
                 message=f"EPP pod {'running' if epp_pods else 'not found'}",
             )
         )
+        report.add(self._check_tokenizer_pool(cmd, namespace, config))
 
         if decode_pods:
             # Shared memory volume -- only check if scenario defines it
@@ -138,3 +143,58 @@ class PrecisePrefixCacheAwareValidator(BaseSmoketest):
                 )
 
         return report
+
+    def _check_tokenizer_pool(
+        self, cmd: CommandExecutor, namespace: str, config: dict
+    ) -> CheckResult:
+        """Tokenize a prompt where the router's token-producer sends it.
+
+        The router only logs a failed tokenization and then routes without
+        token IDs. The inference test passes in that case, although no prompt
+        ever matches the KV-event index.
+        """
+        picker = find_endpoint_picker_config(config) or {}
+        parameters: dict = next(
+            (
+                plugin.get("parameters") or {}
+                for plugin in picker.get("plugins") or []
+                if plugin.get("type") == "token-producer"
+            ),
+            {},
+        )
+        url = _nested_get(parameters, "vllm", "url")
+        payload = {"model": parameters.get("modelName"), "prompt": "San Francisco is a"}
+
+        # The pool may still be starting when the model servers are ready.
+        for attempt in range(1, self._DEFAULT_INFERENCE_MAX_RETRIES + 1):
+            body, err = self._curl_post(
+                cmd, namespace, f"{url}/v1/completions/render", payload, config, 30
+            )
+            if not err or attempt == self._DEFAULT_INFERENCE_MAX_RETRIES:
+                break
+            time.sleep(
+                self._compute_backoff(
+                    attempt,
+                    self._DEFAULT_INFERENCE_RETRY_BASE,
+                    self._DEFAULT_INFERENCE_RETRY_MAX,
+                )
+            )
+
+        token_ids: list = []
+        if not err:
+            try:
+                # kubectl >= 1.36 can print a fast pod's output twice;
+                # parse only the first JSON document.
+                rendered, _ = json.JSONDecoder().raw_decode(body)
+                token_ids = rendered[0]["token_ids"]
+            except ValueError, LookupError, TypeError:
+                err = f"unexpected reply {body[:200]!r}"
+        return CheckResult(
+            "tokenizer_pool",
+            bool(token_ids),
+            message=(
+                f"Prompt rendered to {len(token_ids)} tokens at {url}"
+                if token_ids
+                else f"Prompts are routed without token IDs: {err or 'empty token_ids'}"
+            ),
+        )

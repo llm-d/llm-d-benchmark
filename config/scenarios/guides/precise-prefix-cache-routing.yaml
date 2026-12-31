@@ -95,6 +95,96 @@ scenario:
           pod:
 #            k8s.v1.cni.cncf.io/networks: multi-nic-inference
 
+      # -------------------------------------------------------------------------
+      # Tokenizer pool: CPU-only `vllm launch render` servers. The router's
+      # token-producer renders every prompt on them, as in the guide
+      # (guides/precise-prefix-cache-routing/tokenizer in llm-d). Without the
+      # pool, requests still succeed, but the router has no token IDs and never
+      # matches the KV-event index.
+      # The pods must not carry the pool's `llm-d.ai/guide` label, or the router
+      # would send them inference requests.
+      # -------------------------------------------------------------------------
+      extraObjects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: precise-prefix-cache-routing-tokenizer
+          spec:
+            replicas: 2
+            selector:
+              matchLabels:
+                app.kubernetes.io/component: tokenizer
+                app.kubernetes.io/part-of: precise-prefix-cache-routing
+            template:
+              metadata:
+                labels:
+                  app.kubernetes.io/component: tokenizer
+                  app.kubernetes.io/part-of: precise-prefix-cache-routing
+              spec:
+                automountServiceAccountToken: false
+                containers:
+                  - name: tokenizer
+                    # The CPU build of the vLLM release that defaults.yaml pins.
+                    image: docker.io/vllm/vllm-openai-cpu:${images.vllmOpenai.tag}
+                    command: ["vllm", "launch", "render"]
+                    args:
+                      - "${model.huggingfaceId}"
+                      - "--served-model-name=${model.name}"
+                      - "--max-model-len=${model.maxModelLen}"
+                      - "--port=8000"
+                      # One render per worker at a time, one core each.
+                      - "--renderer-num-workers=4"
+                    ports:
+                      - name: http
+                        containerPort: 8000
+                    env:
+                      - name: HF_HOME
+                        value: /tmp/hf
+                      - name: HF_TOKEN
+                        valueFrom:
+                          secretKeyRef:
+                            name: ${huggingface.secretName}
+                            key: ${huggingface.tokenKey}
+                            optional: true
+                      - name: DO_NOT_TRACK
+                        value: "1"
+                    resources:
+                      requests:
+                        cpu: "2"
+                        memory: 4Gi
+                      limits:
+                        cpu: "4"
+                        memory: 12Gi
+                    startupProbe:
+                      httpGet:
+                        path: /health
+                        port: http
+                      periodSeconds: 5
+                      failureThreshold: 120
+                    readinessProbe:
+                      httpGet:
+                        path: /health
+                        port: http
+                      periodSeconds: 5
+                    volumeMounts:
+                      - name: hf-cache
+                        mountPath: /tmp/hf
+                volumes:
+                  - name: hf-cache
+                    emptyDir: {}
+        - apiVersion: v1
+          kind: Service
+          metadata:
+            name: precise-prefix-cache-routing-tokenizer
+          spec:
+            selector:
+              app.kubernetes.io/component: tokenizer
+              app.kubernetes.io/part-of: precise-prefix-cache-routing
+            ports:
+              - name: http
+                port: 8000
+                targetPort: http
+
     # =========================================================================
     # KUSTOMIZE DEPLOY METHOD   (scope: the ENTIRE stack)
     # -------------------------------------------------------------------------
@@ -206,9 +296,8 @@ scenario:
                   parameters:
                     modelName: ${model.name}
                     vllm:
-                      # Standalone render Service (../render/), not a loopback sidecar.
-                      # `precise-prefix-cache-routing-` namePrefix + Service name `render`.
-                      url: "http://precise-prefix-cache-routing-render:8000"
+                      # The Service of the tokenizer pool under extraObjects below.
+                      url: "http://precise-prefix-cache-routing-tokenizer:8000"
                 - type: endpoint-notification-source
                 - type: precise-prefix-cache-producer # `precise-prefix-cache-scorer` is deprecated
                   parameters:
