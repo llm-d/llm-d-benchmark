@@ -10,7 +10,7 @@ from llmdbenchmark.utilities.endpoint import (
     _rand_suffix,
     _build_overrides,
     _ephemeral_label_args,
-    CURL_IMAGE,
+    _curl_image_args,
     cleanup_ephemeral_pods,
     find_standalone_endpoint,
     find_gateway_endpoint,
@@ -311,7 +311,7 @@ class SmoketestStep(Step):
         """
         protocol = "https" if str(port) == "443" else "http"
         url = f"{protocol}://{host}:{port}/health"
-        curl_image = CURL_IMAGE
+        image_args = _curl_image_args(plan_config)
         override_args = _build_overrides(plan_config)
 
         context.logger.log_info(
@@ -342,7 +342,7 @@ class SmoketestStep(Step):
                     "--restart=Never",
                     "--namespace",
                     namespace,
-                    f"--image={curl_image}",
+                    *image_args,
                 ]
                 + _ephemeral_label_args()
                 + override_args

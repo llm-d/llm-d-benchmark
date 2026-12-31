@@ -442,6 +442,13 @@ images:
 #    sourceRepo: https://github.com/llm-d/llm-d-kv-cache
 #    sourcePath: services/uds_tokenizer
 
+  curl:
+    repository: quay.io/fedora/fedora
+    tag: "45"
+    digest: ""
+    pullPolicy: *pull_if_not_present
+    sourceRepo: https://quay.io/repository/fedora/fedora
+
   python:
     repository: python
     tag: "3.10"
