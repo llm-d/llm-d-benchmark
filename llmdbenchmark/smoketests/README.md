@@ -104,7 +104,7 @@ The base class (`validate_role_pods`) handles the common checks that apply to ev
 | Stack name | Validator | Scenario-specific checks |
 |------------|-----------|--------------------------|
 | `pd-disaggregation` | `PdDisaggregationValidator` | Both prefill + decode pods, KV transfer with NixlConnector, role markers |
-| `precise-prefix-cache-routing` | `PrecisePrefixCacheAwareValidator` | No routing proxy, EPP pod running, `--prefix-caching-hash-algo sha256_cbor`, KV events port 5557 |
+| `precise-prefix-cache-routing` | `PrecisePrefixCacheAwareValidator` | No routing proxy, EPP pod running, `--prefix-caching-hash-algo sha256_cbor`, KV events port 5557, tokenizer pool renders a prompt to token IDs |
 | `optimized-baseline` | `OptimizedBaselineValidator` | Decode-only, metrics port exposed, routing proxy present |
 | `tiered-prefix-cache` | `TieredPrefixCacheValidator` | KV transfer with OffloadingConnector, LMCACHE env vars, `--max-num-seq`, EPP pod |
 | `wide-ep` | `WideEpValidator` | LWS env vars (LWS_GROUP_SIZE, DP_SIZE_LOCAL), expert parallelism flags, RDMA network resource |
