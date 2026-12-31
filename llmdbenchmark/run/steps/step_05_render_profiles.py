@@ -304,6 +304,7 @@ class RenderProfilesStep(Step):
                 )
         else:
             # Multiple treatments -- render one profile per treatment
+            first_treatment: dict[Path, int] = {}
             for i, treatment in enumerate(treatments):
                 treatment_name = treatment.get("name", f"treatment-{i}")
                 treatment_overrides = treatment.get("overrides", {})
@@ -328,6 +329,13 @@ class RenderProfilesStep(Step):
                 stem = Path(out_name).stem
                 suffix = Path(out_name).suffix
                 dest_file = output_dir / f"{stem}-{treatment_name}{suffix}"
+                if dest_file in first_treatment:
+                    errors.append(
+                        f"Treatments {first_treatment[dest_file]} and {i + 1} "
+                        f"both render to '{dest_file.name}'"
+                    )
+                    continue
+                first_treatment[dest_file] = i + 1
 
                 if context.dry_run:
                     context.logger.log_info(

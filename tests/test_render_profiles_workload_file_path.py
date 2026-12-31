@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 _STEP_PATH = (
@@ -150,6 +151,49 @@ def test_render_profiles_returns_error_for_missing_local_workload_file(
     assert result.errors == [f"Workload profile file not found: {missing_file}"]
 
 
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize(
+    ("profile", "name"),
+    [
+        ("load.yaml", "low-rate"),
+        ("load.yaml.in", "low-rate"),
+        ("load-low.yaml", "rate"),
+    ],
+)
+def test_rejects_colliding_treatment_profiles(
+    tmp_path: Path, profile: str, name: str, dry_run: bool
+) -> None:
+    profiles = tmp_path / "workload" / "profiles" / "inference-perf"
+    profiles.mkdir(parents=True)
+    for source in ("load.yaml.in", "load-low.yaml.in"):
+        (profiles / source).write_text("rate: 0\n", encoding="utf-8")
+    experiments = tmp_path / "experiments.yaml"
+    experiments.write_text(
+        "treatments:\n"
+        "  - {name: low-rate, rate: 1}\n"
+        "  - {name: mid, rate: 4}\n"
+        f"  - {{name: {name}, profile: {profile}, rate: 8}}\n",
+        encoding="utf-8",
+    )
+    context = _Context(
+        workspace=tmp_path / "workspace",
+        base_dir=tmp_path,
+        harness_profile="load.yaml",
+        experiment_treatments_file=str(experiments),
+        dry_run=dry_run,
+    )
+
+    result = RenderProfilesStep().execute(context, _write_stack(tmp_path))
+
+    assert not result.success
+    assert result.errors == ["Treatments 1 and 3 both render to 'load-low-rate.yaml'"]
+    target = context.workload_profiles_dir() / "inference-perf" / "load-low-rate.yaml"
+    if dry_run:
+        assert not target.exists()
+    else:
+        assert yaml.safe_load(target.read_text(encoding="utf-8"))["rate"] == 1
+
+
 def test_treatment_profile_overrides_base_profile(tmp_path: Path) -> None:
     """A treatment with `profile:` uses its own source file, not the base profile."""
     base_dir = tmp_path / "base"
@@ -167,6 +211,7 @@ def test_treatment_profile_overrides_base_profile(tmp_path: Path) -> None:
         "treatments:\n"
         "  - name: prefix\n"
         "  - name: concurrent\n"
+        "  - name: concurrent\n"
         "    profile: concurrent_sessions.yaml\n",
         encoding="utf-8",
     )
@@ -178,11 +223,17 @@ def test_treatment_profile_overrides_base_profile(tmp_path: Path) -> None:
         experiment_treatments_file=str(experiments_file),
     )
 
-    result = RenderProfilesStep().execute(context, _write_stack(tmp_path))
-
-    assert result.success
+    stack = _write_stack(tmp_path)
+    step = RenderProfilesStep()
+    # Distinct outputs can reuse a treatment name, even on a rerun.
+    for _ in range(2):
+        result = step.execute(context, stack)
+        assert result.success
     out_dir = context.workload_profiles_dir() / "inference-perf"
     assert (out_dir / "shared_prefix-prefix.yaml").read_text(
+        encoding="utf-8"
+    ) == "workload: shared-prefix\n"
+    assert (out_dir / "shared_prefix-concurrent.yaml").read_text(
         encoding="utf-8"
     ) == "workload: shared-prefix\n"
     assert (out_dir / "concurrent_sessions-concurrent.yaml").read_text(
