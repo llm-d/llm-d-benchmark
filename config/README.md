@@ -1812,6 +1812,9 @@ Each image key has `repository`, `tag`, and `pullPolicy` sub-fields. The one exc
 
 For ephemeral curl pods, set `images.curl.digest` to a digest such as `sha256:<hash>` to use `repository@digest`. With an empty digest, the pod uses `repository:tag`. The default pull policy is `IfNotPresent`.
 
+A custom curl image must include `sh`, `base64`, and curl 7.71 or newer for `--retry-all-errors` support.
+If the registry requires authentication, set `vllmCommon.pullSecret` to the name of the Kubernetes image pull secret in the pod's namespace.
+
 ### Which Template Uses Which Image
 
 | Template | Image Config | Component |
