@@ -218,3 +218,23 @@ def test_debug_render_profiles_includes_all_harness_workloads(tmp_path: Path) ->
     assert (context.workload_profiles_dir() / "guidellm" / "chat.yaml").read_text(
         encoding="utf-8"
     ) == "profile: constant\n"
+
+
+def test_step_renders_responses_trial_by_explicit_path(tmp_path: Path) -> None:
+    template = "responses_stateful_smoke.yaml.in"
+    root = Path(__file__).resolve().parents[1]
+    source = root / "experimental/multi-turn/responses/profiles" / template
+    context = _Context(
+        workspace=tmp_path / "workspace",
+        base_dir=root,
+        workload_file_path=str(source),
+        deployed_endpoints={"stack": "http://localhost:8000"},
+        model_name="fixture",
+    )
+    result = RenderProfilesStep().execute(context, _write_stack(tmp_path))
+    assert result.success
+    assert context.harness_profile == template.removesuffix(".in")
+    path = context.workload_profiles_dir() / "inference-perf" / context.harness_profile
+    config = yaml.safe_load(path.read_text())
+    assert config["server"]["base_url"] == "http://localhost:8000"
+    assert config["api"]["responses"]["stateful"] is True
