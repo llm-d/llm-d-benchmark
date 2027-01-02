@@ -36,6 +36,41 @@ jobs:
       - name: Run unit tests
         run: python -m pytest tests/ benchmark-report/tests/ -x -q -n4
 
+  # Keep the default v0.7.1 image unchanged until it includes Responses sessions.
+  responses-smoke:
+    name: Paired HTTP Responses (CPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: kubernetes-sigs/inference-perf
+          ref: 4ffa042b3181062f90a88a5901b731f66c7909ed
+          path: .inference-perf
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Run the stateless and stateful HTTP profiles
+        working-directory: .inference-perf
+        env:
+          PDM_CHECK_UPDATE: "false"
+          PDM_IGNORE_ACTIVE_VENV: "1"
+          HF_HUB_DISABLE_IMPLICIT_TOKEN: "1"
+        run: |
+          command -v bc || sudo apt-get install -y bc
+          python -m pip install pdm==2.30.1 uv==0.13.17 agentic-api==0.11.0
+          uv venv --python 3.12 .venv
+          pdm config --local use_uv true
+          pdm use -f .venv/bin/python
+          pdm sync --prod
+          pdm run python ../experimental/multi-turn/responses/smoke.py
+
   # -- Standalone deployment (own Kind cluster) --
   benchmark-standalone:
     name: Benchmark - Standalone (Kind)

@@ -1,0 +1,44 @@
+# Requires inference-perf at 4ffa042b3181062f90a88a5901b731f66c7909ed (default v0.7.1 lacks session chaining).
+# Run both profiles against the same isolated Responses endpoint with storage and session affinity.
+# Use a deterministic text model. Verify eight successful turns and full histories before comparing metrics.
+load:
+  type: concurrent
+  num_workers: 1
+  worker_max_concurrency: 1
+  base_seed: 54
+  stages:
+  - concurrency_level: 1
+    num_requests: 8
+api:
+  type: responses
+  session_id_header_key: x-session-id
+  streaming: true
+  responses:
+    stateful: true
+server:
+  type: vllm
+  model_name: REPLACE_ENV_LLMDBENCH_DEPLOY_CURRENT_MODEL
+  base_url: REPLACE_ENV_LLMDBENCH_HARNESS_STACK_ENDPOINT_URL
+  ignore_eos: false
+  wait_timeout: 10
+tokenizer:
+  pretrained_model_name_or_path: REPLACE_ENV_LLMDBENCH_DEPLOY_CURRENT_TOKENIZER
+  trust_remote_code: false
+data:
+  type: shared_prefix
+  shared_prefix:
+    num_groups: 1
+    num_prompts_per_group: 1
+    system_prompt_len: 64
+    question_len: 16
+    output_len: 64
+    max_model_len: 8192
+    enable_multi_turn_chat: true
+report:
+  request_lifecycle:
+    summary: true
+    per_stage: true
+    per_request: true
+storage:
+  local_storage:
+    path: /workspace
